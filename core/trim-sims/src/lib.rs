@@ -36,12 +36,13 @@ pub fn all() -> Vec<Box<dyn Sim>> {
 type Logger = Box<dyn Fn(&str) + Send>;
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
 
-/// Where the sims' log lines go (the app's log file). Until set they go to stderr.
+/// Where the sims' and links' log lines go (the app's log file). Until set they go to stderr.
 pub fn set_logger(f: impl Fn(&str) + Send + 'static) {
     *LOGGER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
 }
 
-pub(crate) fn log(s: &str) {
+/// A line to the same log (trim-link uses it too).
+pub fn log(s: &str) {
     match LOGGER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         Some(f) => f(s),
         None => eprintln!("{s}"),
