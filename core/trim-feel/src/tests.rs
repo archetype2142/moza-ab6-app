@@ -940,14 +940,14 @@ fn trim_follow_moves_the_spring_centre_with_the_sims_trim() {
     r.i.trim_follow_ratio = 0.2;
     let o = r.steps(100);
     assert!(near(o.stick_centre[1], 0.06, 1e-12), "{:?}", o.stick_centre);
-    // nose-down trim the other way, aileron trim, the profile's share, and the cap at full travel
+    // nose-down trim the other way, aileron trim, the profile's share, and the cap at 0.9 of travel
     r.i.trim_follow_ratio = 1.0;
     r.sim().trim_elevator = -1.0;
     r.i.profile.trim_pitch = 1.5;
     r.sim().trim_aileron = 0.4;
     r.i.profile.trim_roll = 0.5;
     let o = r.steps(200);
-    assert!(near(o.status.trim_centre.y, -1.0, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
+    assert!(near(o.status.trim_centre.y, -0.9, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
     // switched off (or ratio 0): the centre glides home
     r.i.trim_follow_ratio = 0.0;
     assert_eq!(r.steps(100).stick_centre, [0.0, 0.0]);
@@ -1016,18 +1016,18 @@ fn trim_follow_is_msfs_only_and_not_for_fly_by_wire() {
 fn droop_rests_the_stick_aft_until_airflow_lifts_it() {
     let parked = SimData { on_ground: true, ias: 0.0, ground_kt: 0.0, rpm: 0.0, throttle: 0.0, vs1: 48.0, ..cruise() };
     // engine off, no airflow: the whole droop, 0.15 × the knob, pushing back
-    assert!(near(flight::droop_push(&parked, 0.6), 0.09, 1e-12));
+    assert!(near(flight::droop_push(&parked, 0.6, 0.0), 0.09, 1e-12));
     // idle: a little prop wash
     let idle = SimData { rpm: 700.0, throttle: 0.1, ..parked.clone() };
-    assert!(near(flight::droop_push(&idle, 0.6), 0.09 * (1.0 - 0.08f64.powi(2)), 1e-12));
+    assert!(near(flight::droop_push(&idle, 0.6, 0.0), 0.09 * (1.0 - 0.08f64.powi(2)), 1e-12));
     // full power on the brakes: prop wash lifts most of it
     let runup = SimData { rpm: 2300.0, throttle: 1.0, ..parked.clone() };
-    assert!(near(flight::droop_push(&runup, 0.6), 0.09 * (1.0 - 0.64), 1e-12));
+    assert!(near(flight::droop_push(&runup, 0.6, 0.0), 0.09 * (1.0 - 0.64), 1e-12));
     // flying at the stall speed or faster: gone
-    assert_eq!(flight::droop_push(&SimData { ias: 48.0, ..parked.clone() }, 0.6), 0.0);
-    assert_eq!(flight::droop_push(&SimData { ias: 120.0, rpm: 2300.0, ..parked.clone() }, 0.6), 0.0);
+    assert_eq!(flight::droop_push(&SimData { ias: 48.0, ..parked.clone() }, 0.6, 0.0), 0.0);
+    assert_eq!(flight::droop_push(&SimData { ias: 120.0, rpm: 2300.0, ..parked.clone() }, 0.6, 0.0), 0.0);
     // without VS1 the stall speed is taken as 50 kt
-    assert!(near(flight::droop_push(&SimData { vs1: 0.0, ias: 25.0, ..parked.clone() }, 1.0), 0.15 * 0.75, 1e-12));
+    assert!(near(flight::droop_push(&SimData { vs1: 0.0, ias: 25.0, ..parked.clone() }, 1.0, 0.0), 0.15 * 0.75, 1e-12));
 
     // through the engine: smoothed into the "controls" part
     let mut r = Run::new(parked.clone(), c172_msfs());
@@ -1071,7 +1071,7 @@ fn stick_shaker_rattles_at_the_stall_warning_on_aircraft_that_have_one() {
     assert!((50..=54).contains(&n), "{n}");
     assert!(near(peak, 0.12 * 0.8, 0.004), "{peak}");
     // exact shape: near-square, mostly fore and aft
-    let s = flight::shaker_force(1.0 / 104.0, 1.0, 1.0); // a quarter period: the top
+    let s = flight::shaker_force(1.0 / 104.0, 1.0, 1.0, 0.0); // a quarter period: the top
     assert!(near(s.y, 0.12, 1e-12) && near(s.x, 0.15 * 0.12, 1e-12));
     // separate from the buffet: the buffet still comes from the stall itself
     assert!(r.step().parts.buffet == V2::default(), "quiet() has the buffet knob at 0");
@@ -1097,12 +1097,14 @@ fn nosewheel_shimmy_wobbles_roll_at_a_brisk_taxi() {
     r.i.dt = 0.001;
     r.steps(50);
     let (n, peak) = crossings(&mut r, 1000, |p| p.wheels.x);
-    // 12 Hz + 3 × 18/40 = 13.35 Hz: about 27 crossings a second
-    assert!((25..=29).contains(&n), "{n}");
+    // 12 Hz + 3 × 18/80 = 12.7 Hz: about 25 crossings a second
+    assert!((24..=27).contains(&n), "{n}");
     assert!(peak > 0.02 && peak <= 0.06 * 0.6 + 1e-12, "{peak}");
     assert_eq!(r.step().parts.wheels.y, 0.0, "roll only without brakes");
-    // gone by 40 kt, and below a walking pace
-    for kt in [45.0, 4.0] {
+    // still there at 60 kt (MOZA's 5–80 kt), gone by 80 kt, and below a walking pace
+    let mut r = Run::new(SimData { ground_kt: 60.0, ..taxi.clone() }, feel);
+    assert!((0..100).map(|_| r.step().parts.wheels.x.abs()).fold(0.0, f64::max) > 0.01);
+    for kt in [85.0, 4.0] {
         let mut r = Run::new(SimData { ground_kt: kt, ..taxi.clone() }, feel);
         assert_eq!(r.steps(100).parts.wheels, V2::default(), "{kt} kt");
     }
@@ -1174,7 +1176,12 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     // through the engine: MSFS's rot_x + is nose down and rot_z + left wing down (RATE_SIGN), so pitching up at
     // 15°/s is rot_x = −15 and rolling right at 45°/s is rot_z = −45
     let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6);
+    // off until the rate checks confirm the signs
+    assert!(!FeelOptions::default().rate_damping);
     let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    r.i.options.rate_damping = true;
     let o = r.steps(100);
     assert!(near(o.parts.controls.x, -0.045, 1e-9) && near(o.parts.controls.y, -0.045, 1e-9), "{:?}", o.parts.controls);
     // without the rates in the packet, or with the knob off: none
@@ -1182,4 +1189,340 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     assert_eq!(r.steps(100).parts.controls, V2::default());
     let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d }, quiet());
     assert_eq!(r.steps(100).parts.controls, V2::default());
+}
+
+#[test]
+fn shaker_from_its_own_aoa_and_at_its_own_rate() {
+    // the jet class shakes from 17° AoA even before the sim's warning, at 28 Hz
+    let jet = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, rate_damping: 0.0, ..find("jet").feel };
+    assert_eq!((jet.shaker_aoa, jet.shaker_hz), (17.0, 28.0));
+    let mut r = Run::new(SimData { aoa: 16.0, stall_aoa: 0.0, ..cruise() }, jet);
+    assert_eq!(r.steps(50).parts.shaker, V2::default());
+    r.sim().aoa = 17.5;
+    r.steps(10);
+    r.i.dt = 0.001;
+    let (n, _) = crossings(&mut r, 1000, |p| p.shaker.y);
+    assert!((54..=58).contains(&n), "28 Hz: {n}");
+    // rates are kept to 5–30 Hz
+    let top = |hz: f64| flight::shaker_force(1.0 / (4.0 * hz.clamp(5.0, 30.0)), 1.0, 1.0, hz).y;
+    assert!(near(top(40.0), 0.12, 1e-12) && near(top(2.0), 0.12, 1e-12));
+    // a profile without its own AoA waits for the warning (the SF50, the PC-12)
+    assert_eq!(find("sf50").feel.shaker_aoa, 0.0);
+    let mut r = Run::new(SimData { aoa: 25.0, ..cruise() }, quiet().msfs(0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0));
+    assert_eq!(r.steps(50).parts.shaker, V2::default());
+}
+
+#[test]
+fn braking_deceleration_pushes_the_stick_forward() {
+    let roll = SimData { on_ground: true, ias: 40.0, ground_kt: 40.0, ..cruise() };
+    // exact: 1.5 ft/s² of drag is nothing, 10 ft/s² (≈0.3 G) is the full 0.12 × knob
+    assert_eq!(flight::decel_push(&SimData { az: -1.0, ..roll.clone() }, 1.0), 0.0);
+    assert!(near(flight::decel_push(&SimData { az: -5.75, ..roll.clone() }, 0.6), -0.12 * 0.6 * 0.5, 1e-12));
+    assert!(near(flight::decel_push(&SimData { az: -20.0, ..roll.clone() }, 0.6), -0.072, 1e-12));
+    assert_eq!(flight::decel_push(&SimData { az: 8.0, ..roll.clone() }, 0.6), 0.0, "accelerating");
+    assert_eq!(flight::decel_push(&SimData { az: -8.0, ground_kt: 0.5, ..roll.clone() }, 0.6), 0.0, "stopped");
+    // through the engine, in the controls part; not in the air
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.6, 0.0, 0.0);
+    let mut r = Run::new(SimData { az: -20.0, ..roll.clone() }, feel);
+    let o = r.steps(100);
+    assert!(near(o.parts.controls.y, -0.072, 1e-9), "{:?}", o.parts.controls);
+    let mut r = Run::new(SimData { az: -20.0, on_ground: false, ..roll }, feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+}
+
+#[test]
+fn dcs_titles_pick_the_su25t_and_the_tf51d() {
+    // DCS's unit types: the user's main DCS aircraft, and the TF-51D trainer (a P-51 warbird)
+    assert_eq!(crate::profile::matching("Su-25T").unwrap().id, "su25");
+    assert_eq!(crate::profile::matching("Su-25").unwrap().id, "su25");
+    assert_eq!(crate::profile::matching("TF-51D").unwrap().id, "warbird");
+    assert_eq!(crate::profile::matching("P-51D-30-NA").unwrap().id, "warbird");
+    let su = find("su25").feel;
+    assert_eq!((su.onset_aoa, su.stall_aoa, su.g_range, su.stall_on_warning), (12.0, 18.0, 5.5, false));
+}
+
+#[test]
+fn profile_aoa_numbers_when_the_sim_gives_no_stall_aoa() {
+    // DCS: stall_aoa 0. The F-16's 18/24 instead of Trim's 12/16
+    let f16 = SimFeel { buffet: 0.0, ..quiet().aoa(18.0, 24.0) };
+    let at = |aoa: f64, f: SimFeel| {
+        let mut r = Run::new(SimData { aoa, stall_aoa: 0.0, ..cruise() }, f);
+        let o = r.steps(300);
+        (o.status.live.unwrap().onset, o.status.stall)
+    };
+    let (onset, stall) = at(21.0, f16);
+    assert!(near(onset, 0.5, 1e-6) && stall < 1e-9, "{onset} {stall}");
+    let (onset, stall) = at(25.5, f16);
+    assert!(near(onset, 1.0, 1e-6) && near(stall, 0.5, 1e-3), "{onset} {stall}");
+    // without profile numbers: Trim's 12/16 as before
+    let (onset, _) = at(14.0, quiet());
+    assert!(near(onset, 0.5, 1e-6), "{onset}");
+    // the sim's own stall AoA still wins when it gives one (MSFS)
+    let mut r = Run::new(SimData { aoa: 21.0, stall_aoa: 16.0, ..cruise() }, SimFeel { stall_on_warning: false, ..f16 });
+    assert!(r.steps(300).status.stall > 0.9);
+}
+
+#[test]
+fn helicopter_rotor_translational_lift_vrs_and_blade_slap() {
+    let helo = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, rate_damping: 0.0,
+                         ..find("helo").feel };
+    assert_eq!(helo.rotor, 0.8);
+    let hover = SimData { ias: 0.0, vs: 0.0, g: 1.0, ay: 0.5, on_ground: false, ..cruise() };
+    let peak = |sim: SimData, f: SimFeel| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        let (_, x) = crossings(&mut r, 1000, |p| p.rotor.x);
+        let (n, y) = crossings(&mut r, 1000, |p| p.rotor.y);
+        (n, x.max(y))
+    };
+    // a steady hover: nothing
+    assert_eq!(peak(hover.clone(), helo).1, 0.0);
+    // translational lift at 20 kt: a 2-per-rev shudder (10.8 Hz: ~22 crossings a second)
+    let (n, p) = peak(SimData { ias: 20.0, ..hover.clone() }, helo);
+    assert!((20..=24).contains(&n) && p > 0.03 && p <= 0.08 * 0.7 * 0.8 + 1e-9, "{n} {p}");
+    // gone again in cruise (70 kt, level)
+    assert_eq!(peak(SimData { ias: 70.0, ..hover.clone() }, helo).1, 0.0);
+    // vortex ring state: 1300 ft/min down at 5 kt
+    let (_, p) = peak(SimData { ias: 5.0, vs: -1300.0, ..hover.clone() }, helo);
+    assert!(p > 0.05, "{p}");
+    // blade slap: descending at 70 kt, or pulling 2.5 G
+    let (_, p) = peak(SimData { ias: 70.0, vs: -700.0, ..hover.clone() }, helo);
+    assert!(p > 0.04, "{p}");
+    let (_, p) = peak(SimData { ias: 70.0, g: 2.5, ..hover.clone() }, helo);
+    assert!(p > 0.04, "{p}");
+    // only helicopters, and not on the ground
+    assert_eq!(peak(SimData { ias: 20.0, ..hover.clone() }, c172_msfs()).1, 0.0);
+    assert_eq!(peak(SimData { ias: 20.0, on_ground: true, ..hover }, helo).1, 0.0);
+    assert!(PROFILES_WITHOUT_ROTOR.iter().all(|id| find(id).feel.rotor == 0.0));
+}
+
+const PROFILES_WITHOUT_ROTOR: &[&str] = &["fa18", "f16", "a10", "f14", "su25", "warbird", "c172", "sf50", "c408", "pc12", "da40",
+                                          "piston", "turboprop", "jet", "other"];
+
+#[test]
+fn the_sims_own_state_ends_live_at_once() {
+    use trim_proto::sim::SimState;
+    for st in [SimState::Paused, SimState::Menu, SimState::Cinematic, SimState::Crashed] {
+        let mut r = Run::new(cruise(), quiet());
+        assert!(r.step().status.live_now);
+        r.sim().state = Some(st);
+        let o = r.step();
+        assert!(!o.status.live_now && o.notes.contains(&Note::Live(false)), "{st:?}");
+    }
+    // flying: live, and the guesses stay as the fallback (still for 0.4 s, 0°/0°)
+    let mut r = Run::new(SimData { state: Some(SimState::Flying), ..cruise() }, quiet());
+    assert!(r.step().status.live_now);
+    r.sim().lat = Some(0.0);
+    r.sim().lon = Some(0.0);
+    assert!(!r.step().status.live_now);
+    assert!(in_menu(&SimData { state: Some(SimState::Paused), ..cruise() }));
+    assert!(!in_menu(&SimData { state: Some(SimState::Flying), ..cruise() }));
+}
+
+#[test]
+fn dynamic_pressure_sets_the_speed_feel_when_the_sim_sends_it() {
+    // q at the reference speed: 0.5 × 0.0023769 × (120 kt in ft/s)² ≈ 48.8 psf
+    assert!(near(flight::q_at_kt(120.0), 0.5 * 0.002_376_9 * (120.0f64 * 1.687_81).powi(2), 1e-9));
+    let base = SimData { ias: 120.0, vc: 120.0, ..cruise() };
+    let speed = |sim: SimData, dyn_q: bool| {
+        let mut r = Run::new(sim, quiet());
+        r.i.options.dyn_pressure = dyn_q;
+        r.steps(300).status.live.unwrap().speed
+    };
+    // the same q as the IAS says: the same feel as today
+    let q120 = flight::q_at_kt(120.0);
+    assert!(near(speed(SimData { dyn_pressure: Some(q120), ..base.clone() }, true), 160.0, 1e-6));
+    // high and fast (IAS 120 but q of 150 kt, e.g. compressibility): stiffer, by q
+    let q150 = flight::q_at_kt(150.0);
+    assert!(near(speed(SimData { dyn_pressure: Some(q150), ..base.clone() }, true), 200.0, 1e-6));
+    // option off, or no q in the packet: today's (IAS/Vref)
+    assert!(near(speed(SimData { dyn_pressure: Some(q150), ..base.clone() }, false), 160.0, 1e-6));
+    assert!(near(speed(base, true), 160.0, 1e-6));
+    assert!(FeelOptions::default().dyn_pressure && !FeelOptions::default().travel_shrink);
+}
+
+#[test]
+fn travel_shrinks_with_speed_when_asked() {
+    let fast = SimData { ias: 1.57 * 120.0, vc: 120.0, ..cruise() };
+    let held = |stick: [f64; 2], shrink: bool, sim: SimData| {
+        let mut r = Run::new(sim, quiet());
+        r.i.options.travel_shrink = shrink;
+        r.i.stick = stick;
+        r.steps(300).parts.held
+    };
+    // at 1.57 × Vref the pitch wall is at 0.58: past it, a stiff push back (3 per travel)
+    let off = held([0.0, 0.8], false, fast.clone());
+    let on = held([0.0, 0.8], true, fast.clone());
+    assert!(near(on.y - off.y, -3.0 * (0.8 - 0.58), 1e-9), "{on:?} {off:?}");
+    // roll to 0.79
+    let off = held([-0.9, 0.0], false, fast.clone());
+    let on = held([-0.9, 0.0], true, fast.clone());
+    assert!(near(on.x - off.x, 3.0 * (0.9 - 0.79), 1e-9), "{on:?} {off:?}");
+    // inside the walls, or at Vref and below: nothing
+    assert_eq!(held([0.0, 0.5], true, fast.clone()), held([0.0, 0.5], false, fast));
+    let slow = SimData { ias: 110.0, vc: 120.0, ..cruise() };
+    assert_eq!(held([0.0, 0.95], true, slow.clone()), held([0.0, 0.95], false, slow));
+}
+
+#[test]
+fn prop_wash_from_thrust_lifts_the_droop() {
+    let parked = SimData { on_ground: true, ias: 0.0, ground_kt: 0.0, rpm: 2300.0, throttle: 1.0, vs1: 48.0, ..cruise() };
+    // a C172's ~600 lbf static thrust through its 1.905 m propeller: a wake of ~76 kt, more than the stall speed
+    let w = flight::prop_wash_kt2(&SimData { prop_thrust: Some(600.0), ..parked.clone() }, 1.905).unwrap();
+    assert!((70.0..80.0).contains(&w.sqrt()), "{}", w.sqrt());
+    assert_eq!(flight::droop_push(&SimData { prop_thrust: Some(600.0), ..parked.clone() }, 0.6, 1.905), 0.0);
+    // idle thrust (~60 lbf): ~24 kt of wash, most of the droop stays
+    let idle = flight::droop_push(&SimData { prop_thrust: Some(60.0), ..parked.clone() }, 0.6, 1.905);
+    assert!(idle > 0.06 && idle < 0.09, "{idle}");
+    // thinner air, less wash
+    let high = flight::prop_wash_kt2(&SimData { prop_thrust: Some(600.0), density: Some(0.9), ..parked.clone() }, 1.905).unwrap();
+    assert!(near(high / w, 1.225 / 0.9, 1e-9));
+    // no thrust in the packet, or no diameter: the throttle as before
+    assert!(near(flight::droop_push(&parked, 0.6, 1.905), 0.09 * (1.0 - 0.64), 1e-12));
+    assert!(near(flight::droop_push(&SimData { prop_thrust: Some(600.0), ..parked }, 0.6, 0.0), 0.09 * (1.0 - 0.64), 1e-12));
+    assert_eq!(find("c172").feel.prop_diameter, 1.905);
+}
+
+#[test]
+fn transonic_buffet_from_mach() {
+    let jet = SimFeel { transonic: 0.5, transonic_mach: 0.85, ..quiet() };
+    let peak = |sim: SimData, f: SimFeel| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.aero.y).1
+    };
+    let at = |m: f64| SimData { mach: Some(m), ias: 300.0, vc: 300.0, ..cruise() };
+    assert_eq!(peak(at(0.84), jet), 0.0);
+    let half = peak(at(0.925), jet);
+    let full = peak(at(0.98), jet);
+    assert!(full > 0.03 && full <= 0.08 * 0.5 + 1e-9 && near(half, full / 2.0, 0.004), "{half} {full}");
+    assert_eq!(peak(at(1.12), jet), 0.0, "smooth again past Mach 1.1");
+    // the start from MACH MAX OPERATE when the profile has none
+    let jet_mmo = SimFeel { transonic_mach: 0.0, ..jet };
+    assert_eq!(peak(SimData { mmo: Some(0.82), ..at(0.76) }, jet_mmo), 0.0);
+    assert!(peak(SimData { mmo: Some(0.82), ..at(0.9) }, jet_mmo) > 0.03);
+    // no Mach in the packet, or the knob off: nothing
+    assert_eq!(peak(SimData { mach: None, ..at(0.95) }, jet), 0.0);
+    assert_eq!(peak(at(0.95), quiet()), 0.0);
+}
+
+#[test]
+fn spoiler_speedbrake_and_canopy_buffet() {
+    let f = SimFeel { systems: 0.6, ..quiet() };
+    let peak = |sim: SimData| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.aero.y).1
+    };
+    let fast = SimData { ias: 120.0, vc: 120.0, ..cruise() };
+    assert_eq!(peak(fast.clone()), 0.0);
+    // full speedbrake at q = 1: up to 0.05 × systems
+    let sb = peak(SimData { speedbrake: Some(1.0), ..fast.clone() });
+    assert!(sb > 0.02 && sb <= 0.05 * 0.6 + 1e-9, "{sb}");
+    // MSFS spoilers: the handle, else the larger surface
+    assert!(near(peak(SimData { spoiler_handle: Some(1.0), ..fast.clone() }), sb, 1e-9));
+    assert!(near(peak(SimData { spoiler_left: Some(0.2), spoiler_right: Some(1.0), ..fast.clone() }), sb, 1e-9));
+    // slower, less (q)
+    assert!(peak(SimData { speedbrake: Some(1.0), ias: 60.0, ..fast.clone() }) < sb / 3.0);
+    // the canopy open at 120 kt
+    let c = peak(SimData { canopy: Some(1.0), ..fast.clone() });
+    assert!(c > 0.01 && c <= 0.04 * 0.6 + 1e-9, "{c}");
+    assert_eq!(peak(SimData { canopy: Some(0.0), ..fast }), 0.0);
+}
+
+#[test]
+fn each_leg_thumps_as_it_touches() {
+    let f = SimFeel { ground: 0.6, ..quiet() };
+    let air = SimData { on_ground: false, vs: -500.0, ias: 60.0, ..cruise() };
+    let size = 0.2f64.min(500.0 / 2500.0) * 0.9;
+    // the left main first, then the right, then the nose
+    let mut r = Run::new(SimData { contact_compress_0: Some(0.0), contact_compress_1: Some(0.0), contact_compress_2: Some(0.0), ..air }, f);
+    r.steps(20);
+    r.sim().on_ground = true;
+    r.sim().contact_compress_1 = Some(0.3);
+    let j1 = r.step().parts.jolt;
+    assert!(j1.x < 0.0 && near(j1.x / j1.y, 0.3 / 0.5, 1e-9), "{j1:?}");
+    let decayed = r.f().jolt;
+    r.sim().contact_compress_2 = Some(0.3);
+    let j2 = r.step().parts.jolt - decayed * (-DT / 0.12f64).exp();
+    assert!(near(j2.x, size * 0.3 * (-DT / 0.12f64).exp(), 1e-6), "{j2:?}");
+    // no single Swift thump on top: the first leg's jolt is exactly its own share
+    assert!(near(j1.y, -size * 0.5 * (-DT / 0.12f64).exp(), 1e-6), "{j1:?}");
+    // without compression data: the Swift's one thump as before
+    let mut r = Run::new(SimData { on_ground: false, vs: -500.0, ias: 60.0, ..cruise() }, f);
+    r.steps(20);
+    r.sim().on_ground = true;
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, -size * (-DT / 0.12f64).exp(), 1e-6) && j.x == 0.0, "{j:?}");
+}
+
+#[test]
+fn weapon_releases_and_countermeasures_kick_and_the_gun_rattles() {
+    let f = SimFeel { weapons: 0.8, ..quiet() };
+    let armed = SimData { gun_rounds: Some(250), stores: Some(6), chaff: Some(64), flares: Some(64), source: trim_proto::sim::Source::Dcs, ..cruise() };
+    let mut r = Run::new(armed, f);
+    r.steps(10);
+    assert_eq!(r.step().parts.jolt, V2::default());
+    // a store released: a kick up
+    r.sim().stores = Some(5);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.10 * 0.8 * (-DT / 0.12f64).exp(), 1e-9) && j.x == 0.0, "{j:?}");
+    r.steps(100);
+    // two flares at once: a small tap, √2 of one
+    r.sim().flares = Some(62);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.03 * 0.8 * 2f64.sqrt() * (-DT / 0.12f64).exp(), 1e-4) && j.x > 0.0, "{j:?}"); // the store's kick has ~gone
+    r.steps(100);
+    // a salvo of 6 stores: capped at twice one release
+    r.sim().stores = Some(0);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.2 * 0.8 * (-DT / 0.12f64).exp(), 1e-4), "{j:?}");
+    r.sim().stores = Some(5);
+    r.steps(100);
+    // the gun firing (rounds falling): its rattle for 0.15 s after each drop
+    r.sim().gun_rounds = Some(240);
+    let o = r.step();
+    assert!(o.parts.rattle.length() > 0.01, "{:?}", o.parts.rattle);
+    let o = r.steps(20);
+    assert_eq!(o.parts.rattle, V2::default());
+    // rearmed (counts go up): nothing
+    r.sim().stores = Some(6);
+    r.sim().gun_rounds = Some(250);
+    let o = r.steps(2);
+    assert!(o.parts.rattle == V2::default() && r.f().jolt.length() < 1e-3);
+    // DCS's own force feedback driving: the kicks stay (it makes none), the gun is left to DCS
+    let mut r = Run::new(SimData { gun_rounds: Some(250), stores: Some(6), source: trim_proto::sim::Source::Dcs, ..cruise() }, f);
+    let heartbeat = |r: &mut Run| {
+        let t = r.i.t + DT;
+        r.feel.apply_ffb(t, &FfbOp::Heartbeat);
+        r.step()
+    };
+    for _ in 0..10 {
+        heartbeat(&mut r);
+    }
+    r.sim().gun_rounds = Some(240);
+    r.sim().stores = Some(5);
+    let o = heartbeat(&mut r);
+    assert!(o.status.dcs_active);
+    assert_eq!(o.parts.rattle, V2::default());
+    assert!(o.parts.jolt.y > 0.05);
+}
+
+#[test]
+fn rotor_rate_from_the_sims_rotor_rpm() {
+    let helo = SimFeel { rotor: 0.8, ..quiet() };
+    let etl = SimData { ias: 20.0, on_ground: false, ..cruise() };
+    let count = |sim: SimData| {
+        let mut r = Run::new(sim, helo);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.rotor.y).0
+    };
+    // 240 rpm, two blades: 8 Hz, 16 crossings
+    assert!((15..=17).contains(&count(SimData { rotor_rpm: Some(240.0), ..etl.clone() })));
+    // none from the sim: the UH-1H's 324 rpm (10.8 Hz)
+    assert!((20..=23).contains(&count(etl)));
 }

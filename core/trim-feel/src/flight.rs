@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use crate::v2::{clamp01, glide, V2, ZERO};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
-use trim_proto::{SimData, Source};
+use trim_proto::{SimData, SimState, Source};
 
 /// `FlightSim.LiveFeel`: what the forces read instead of the demo's own speed and stall maths.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +66,10 @@ pub struct Parts {
     pub shaker: V2,
     /// Brake shudder and nosewheel shimmy.
     pub wheels: V2,
+    /// Helicopters: translational lift, vortex ring state, blade slap.
+    pub rotor: V2,
+    /// Air loads beyond the Swift: transonic buffet, spoiler/speedbrake buffet, an open canopy in the wind.
+    pub aero: V2,
     /// What the Swift's force log calls "total": everything above before the hum, airframe and jolt.
     pub log_total: V2,
     /// The whole flight force (`simForce`), before the mixer.
@@ -112,13 +116,38 @@ pub struct FlightIn<'a> {
     /// Trim follow's ratio: 1 = the centre moves 1:1 with ELEVATOR/AILERON TRIM PCT in full-travel units (as MOZA's
     /// firmware does on the AB6), 0.2 = a fifth of that. "Full" is 1, "Custom" any 0…1, "Off" is `trim_follow` false.
     pub trim_follow_ratio: f64,
+    pub options: FeelOptions,
+}
+
+/// Trim's own MSFS options beyond the Swift (settings; `Default` is the behaviour before them, except where a
+/// default is noted: the sim's own numbers replacing a guess).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeelOptions {
+    /// Speed stiffness from DYNAMIC PRESSURE (against the pressure at the aircraft's reference speed) instead of
+    /// (IAS/Vref)², when the sim sends it. On by default; without the value it is today's formula.
+    pub dyn_pressure: bool,
+    /// The stick's travel shrinks with speed (a stiff wall closing in from ~Vref to 1.57 × Vref, pitch to 0.58 of
+    /// travel, roll to 0.79). Off by default.
+    pub travel_shrink: bool,
+    /// Rate damping from the sim's body rates. Off by default until the PC agents' "rate check" confirms the rot_*
+    /// signs in a real flight (MSFS) and mission (DCS): a flipped axis would turn damping into anti-damping and push
+    /// the stick along with the motion.
+    pub rate_damping: bool,
+}
+
+impl Default for FeelOptions {
+    fn default() -> FeelOptions {
+        FeelOptions { dyn_pressure: true, travel_shrink: false, rate_damping: false }
+    }
 }
 
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
 /// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
 pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
-/// Trim follow moves the stick's centre at most this far: full travel (1:1 with a full trim).
-pub const TRIM_FOLLOW_CAP: f64 = 1.0;
+/// Trim follow moves the stick's centre at most this far: 0.9 of travel (1:1 up to 90% trim). trim-core's sender
+/// stretches each side by 1/(1 ∓ centre), so the centre must stay short of the wall; the two caps match.
+pub const TRIM_FOLLOW_CAP: f64 = 0.9;
 /// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
 pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
@@ -130,10 +159,14 @@ pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 /// - or the position is within 0.5° of 0°, 0° in both latitude and longitude, as the PC agent's own check
 ///   (trim-sims msfs.rs, "nowhere"); an agent that doesn't send `menu` yet is caught this way. Only a position that
 ///   is present counts: DCS and older packets without `lat`/`lon` are never "nowhere".
+/// - or the sim itself says it isn't flying (`state`: paused, menu, a cinematic, crashed), at once. Without `state`
+///   (DCS, older agents) the guesses above are all there is; with it they stay as the fallback for MSFS 2024's
+///   screens that still report a running sim.
 pub fn in_menu(d: &SimData) -> bool {
     let still = d.ax == 0.0 && d.ay == 0.0 && d.az == 0.0 && d.g.abs() < 0.3;
     let nowhere = d.lat.is_some_and(|v| v.abs() < 0.5) && d.lon.is_some_and(|v| v.abs() < 0.5);
-    (d.menu && !still) || nowhere
+    let not_flying = d.state.is_some_and(|s| s != SimState::Flying);
+    (d.menu && !still) || nowhere || not_flying
 }
 
 pub const LIVE_HELD_NOTE: &str = "The stick started to oscillate, so force is off for a few seconds.";
@@ -209,10 +242,18 @@ pub struct Flight {
     pub droop: f64,
     /// Rate damping's push, smoothed.
     pub damping: V2,
+    /// The braking deceleration's push (+ back; braking pushes forward), smoothed.
+    pub decel: f64,
     /// The stick shaker's on-level (0…1), and the wheel effects' phases.
     pub shaker_level: f64,
     pub(crate) shudder_phase: f64,
     pub(crate) shimmy_phase: f64,
+    pub(crate) blade_phase: f64,
+    /// Contact-point compression last seen per leg (0 nose/tail, 1, 2 the mains).
+    pub(crate) legs: [f64; 3],
+    /// Weapon counters last seen: gun rounds, stores, chaff, flares; and the gun firing until.
+    pub(crate) counters: [Option<i64>; 4],
+    pub(crate) guns_until: f64,
 }
 
 impl Default for Flight {
@@ -228,7 +269,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
-            trim_centre: ZERO, droop: 0.0, damping: ZERO, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
+            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0, blade_phase: 0.0, legs: [0.0; 3], counters: [None; 4], guns_until: f64::NEG_INFINITY,
         }
     }
 }
@@ -304,6 +345,7 @@ impl Flight {
             self.trim_centre = glide(self.trim_centre, ZERO, TRIM_FOLLOW_RATE * dt);
             self.droop = 0.0;
             self.damping = ZERO;
+            self.decel = 0.0;
             self.shaker_level = 0.0;
         }
         if self.live_now {
@@ -380,7 +422,11 @@ impl Flight {
 
         // feel: the aircraft's own numbers in the demos' scale
         let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
-        let feel_speed = 160.0 * d.ias / v_ref;
+        let mut feel_speed = 160.0 * d.ias / v_ref;
+        // Trim's own option (not in the Swift): the sim's dynamic pressure against the pressure at v_ref
+        if let (true, Some(q)) = (i.options.dyn_pressure, d.dyn_pressure) {
+            feel_speed = 160.0 * (q.max(0.0) / q_at_kt(v_ref)).sqrt();
+        }
         let (mut onset, mut stalled) = (0.0, 0.0);
         if !d.on_ground && d.ias > 25.0 {
             if d.stall_aoa > 2.0 {
@@ -394,6 +440,10 @@ impl Flight {
                     onset = clamp01((r - 0.8) / 0.2);
                     stalled = clamp01((r - 1.0) / 0.15);
                 }
+            } else if f.stall_aoa > f.onset_aoa && f.onset_aoa > 0.0 {
+                // Trim's own (not in the Swift): the profile's onset and stall AoA, for sims that give none (DCS)
+                onset = clamp01((d.aoa - f.onset_aoa) / (f.stall_aoa - f.onset_aoa));
+                stalled = clamp01((d.aoa - f.stall_aoa) / 3.0);
             } else {
                 onset = clamp01((d.aoa - 12.0) / 4.0);
                 stalled = clamp01((d.aoa - 16.0) / 3.0);
@@ -437,10 +487,16 @@ impl Flight {
         if !d.on_ground {
             self.air_vs = d.vs;
         }
-        if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 {
+        // Trim's own: with the sim's contact-point compression, each leg thumps as it touches (below)
+        let per_leg = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2].iter().any(Option::is_some);
+        if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 && !per_leg {
             self.jolt += V2::new(0.0, -(0.2f64.min(-self.air_vs / 2500.0))) * (f.ground * 1.5).min(1.0);
         }
         self.was_on_ground = d.on_ground;
+        if per_leg {
+            self.leg_touchdowns(d, f);
+        }
+        self.weapon_kicks(d, f, i.t);
 
         self.follow_autopilot(d, dt, i);
         self.follow_msfs(d, dt, k, i);
@@ -466,17 +522,22 @@ impl Flight {
         self.trim_centre = glide(self.trim_centre, goal, TRIM_FOLLOW_RATE * dt);
         // droop: the elevator's weight pulls the stick aft until airflow over the tail holds it up; prop wash
         // (throttle, with the engine running) counts like airspeed. Gone by the stall speed.
-        let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop) } else { 0.0 };
+        let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop, f.prop_diameter) } else { 0.0 };
         self.droop += (droop - self.droop) * k;
         // rate damping: the stick resists the aircraft's own pitch and roll rate, as air loads do (scaled by
         // dynamic pressure against the aircraft's reference speed)
-        let damping = match (msfs && f.rate_damping > 0.0, body_rates(d)) {
+        let damping = match (msfs && i.options.rate_damping && f.rate_damping > 0.0, body_rates(d)) {
             (true, Some(rates)) => damping_push(rates, d, f.rate_damping),
             _ => ZERO,
         };
         self.damping += (damping - self.damping) * k;
-        // the shaker runs while the sim's stall warning is on, in the air (shakers are inhibited on the ground)
-        let shaking = msfs && f.shaker > 0.0 && d.stall_warning && !d.on_ground;
+        // braking: the deceleration pushes the stick forward, on the ground (the brakes knob sizes it)
+        let decel = if msfs && f.brakes > 0.0 && d.on_ground { decel_push(d, f.brakes) } else { 0.0 };
+        self.decel += (decel - self.decel) * k;
+        // the shaker runs while the sim's stall warning is on, or from the profile's own shaker AoA, in the air
+        // (shakers are inhibited on the ground)
+        let at_aoa = f.shaker_aoa > 0.0 && d.aoa >= f.shaker_aoa && d.ias > 25.0;
+        let shaking = msfs && f.shaker > 0.0 && (d.stall_warning || at_aoa) && !d.on_ground;
         self.shaker_level += ((if shaking { 1.0 } else { 0.0 }) - self.shaker_level) * (dt / 0.03).min(1.0);
         if !shaking && self.shaker_level < 1e-3 {
             self.shaker_level = 0.0; // the motor stops
@@ -696,6 +757,12 @@ impl Flight {
                 out -= V2::new((rel.x / 0.06).tanh(), (rel.y / 0.06).tanh()) * bo * slack;
             }
             live_spring = true;
+            // Trim's own option: the travel shrinks with speed (a stiff wall), pitch to 0.58, roll to 0.79
+            if i.options.travel_shrink {
+                let shrink = clamp01((l.speed / 160.0 - 1.0) / 0.57);
+                let wall = |v: f64, limit: f64| -3.0 * (v.abs() - limit).max(0.0) * v.signum();
+                out += V2::new(wall(stick.x, 1.0 - 0.21 * shrink), wall(stick.y, 1.0 - 0.42 * shrink));
+            }
         } else {
             // heavier controls: a spring on top of the base's own, scaled by G and speed
             let k = self.springs(f);
@@ -748,18 +815,38 @@ impl Flight {
         out += fx;
 
         // Trim's own MSFS additions (not in the Swift), each zero while its profile knob is 0
-        let (mut controls, mut shaker, mut wheels) = (ZERO, ZERO, ZERO);
+        let (mut controls, mut shaker, mut wheels, mut rotor, mut aero) = (ZERO, ZERO, ZERO, ZERO, ZERO);
+        if self.live_now {
+            if let Some(d) = self.live_data.take() {
+                aero = self.aero_effects(&d, f, t);
+                // the gun, when DCS's own force feedback doesn't already carry it
+                if !self.dcs_driving && t < self.guns_until && f.weapons > 0.0 {
+                    let r = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
+                    let gun = V2::new((t * 2.0 * PI * 23.0).sin() * 0.02, r * 0.07 + 0.03) * f.weapons;
+                    rattle += gun; // the gun is the rattle part, as in the demos
+                    out += gun;
+                }
+                self.live_data = Some(d);
+            }
+        }
+        // helicopters (any sim): the rotor's effects; DCS's own force feedback present, they step back like the bumps
+        if self.live_now && f.rotor > 0.0 {
+            if let Some(d) = self.live_data.take() {
+                rotor = self.rotor_effects(&d, dt, f.rotor, t) * if self.dcs_driving { 0.3 } else { 1.0 };
+                self.live_data = Some(d);
+            }
+        }
         if self.live_now && !self.dcs_driving {
             if live_spring {
-                controls = (V2::new(0.0, self.droop) + self.damping).clamp(-0.2, 0.2);
+                controls = (V2::new(0.0, self.droop + self.decel) + self.damping).clamp(-0.2, 0.2);
             }
-            shaker = shaker_force(t, self.shaker_level, f.shaker);
+            shaker = shaker_force(t, self.shaker_level, f.shaker, f.shaker_hz);
             if let Some(d) = self.live_data.take() {
                 wheels = self.wheel_effects(&d, dt, f, t);
                 self.live_data = Some(d);
             }
         }
-        out += controls + shaker + wheels;
+        out += controls + shaker + wheels + rotor + aero;
         let mid_total = out;
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
@@ -782,7 +869,7 @@ impl Flight {
         out += self.jolt;
         self.force = out;
         self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt, controls,
-                             shaker, wheels, log_total: mid_total, total: out };
+                             shaker, wheels, rotor, aero, log_total: mid_total, total: out };
         out
     }
 }
@@ -809,11 +896,11 @@ impl Flight {
             let s = self.shudder_phase.sin() * 0.1 * f.brakes * level * uneven;
             out += V2::new(s * (0.2 + 0.3 * (right - left)), s);
         }
-        // shimmy: the nose wheel's wobble, in roll, strongest at a brisk taxi (≈12–25 kt), gone by ~40 kt and when the
-        // nose wheel lifts
+        // shimmy: the nose wheel's wobble, in roll, from 5 kt, full from 12 to 50 kt, gone by 80 kt and when the nose
+        // wheel lifts
         if f.shimmy > 0.0 && nose_on_ground(d) != Some(false) {
-            let bell = clamp01((gs - 5.0) / 7.0) * clamp01((40.0 - gs) / 15.0);
-            let hz = 12.0 + 3.0 * clamp01(gs / 40.0);
+            let bell = clamp01((gs - 5.0) / 7.0) * clamp01((80.0 - gs) / 30.0);
+            let hz = 12.0 + 3.0 * clamp01(gs / 80.0);
             self.shimmy_phase = (self.shimmy_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
             let beat = 0.6 + 0.4 * (t * 2.0 * PI * 0.7).sin();
             out += V2::new(self.shimmy_phase.sin() * 0.06 * f.shimmy * bell * beat, 0.0);
@@ -821,6 +908,130 @@ impl Flight {
         out.clamp(-0.2, 0.2)
     }
 }
+
+impl Flight {
+    /// A helicopter's rotor through the cyclic (Trim's own), in the air, `size` from the profile:
+    /// - translational lift: a 2-per-rev shudder as the airspeed passes ~10–40 kt (MOZA: 5–20 m/s), most at 15–25;
+    /// - vortex ring state: sinking faster than 500 ft/min below ~30 kt, a heavy irregular low shake (3–7 Hz);
+    /// - blade slap: descending (or pulling G) at 40–100 kt, a sharp knock twice per rev.
+    ///
+    /// The rotor turns at ~11 Hz two-per-rev (the UH-1H's 324 rpm, two blades) until the sims send rotor RPM.
+    fn rotor_effects(&mut self, d: &SimData, dt: f64, size: f64, t: f64) -> V2 {
+        if d.on_ground {
+            return ZERO;
+        }
+        let ias = d.ias.max(0.0);
+        // two blades: twice the rotor's rpm, from the sim when it sends it
+        let hz = d.rotor_rpm.filter(|r| *r > 50.0).map(|r| r / 60.0 * 2.0).unwrap_or(ROTOR_2REV_HZ);
+        self.blade_phase = (self.blade_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
+        let two_rev = self.blade_phase.sin();
+        let mut out = ZERO;
+        let etl = clamp01((ias - 10.0) / 6.0) * clamp01((40.0 - ias) / 15.0);
+        if etl > 0.0 {
+            out += V2::new(two_rev * 0.7, two_rev * 0.5) * 0.08 * etl;
+        }
+        let vrs = clamp01((-d.vs - 500.0) / 800.0) * clamp01((30.0 - ias) / 15.0);
+        if vrs > 0.0 {
+            let w = |hz: f64, p: f64| (t * 2.0 * PI * hz + p).sin();
+            let lurch = V2::new(w(3.1, 0.0) * 0.6 + w(7.3, 1.0) * 0.4, w(4.7, 2.0) * 0.6 + w(5.9, 0.5) * 0.4);
+            out += lurch * 0.12 * vrs;
+        }
+        let speed_band = clamp01((ias - 40.0) / 10.0) * clamp01((100.0 - ias) / 15.0);
+        let slap = speed_band * clamp01(clamp01((-d.vs - 200.0) / 500.0) + clamp01((d.g - 1.5) / 1.0));
+        if slap > 0.0 {
+            let knock = two_rev.max(0.0).powi(8);
+            out += V2::new(knock * 0.3, knock) * 0.07 * slap;
+        }
+        (out * size).clamp(-0.2, 0.2)
+    }
+}
+
+impl Flight {
+    /// Air loads beyond the Swift (any sim, each zero without its data):
+    /// - transonic buffet: from the profile's Mach (or MACH MAX OPERATE − 0.05, else 0.8) rising over 0.15 Mach, full
+    ///   to Mach 1.0, gone by 1.1; 18 + 29 Hz, mostly pitch. DCS's own force feedback driving: 30%;
+    /// - spoilers or speedbrake out: a rumble (11 + 18 Hz) growing with their extension × dynamic pressure;
+    /// - the canopy open in the wind: a slow shake (6.5 + 9 Hz) growing with airspeed.
+    ///
+    /// The last two are sized by the profile's systems knob, at full size in DCS too (its force feedback makes
+    /// neither).
+    fn aero_effects(&mut self, d: &SimData, f: &SimFeel, t: f64) -> V2 {
+        let w = |hz: f64| (t * 2.0 * PI * hz).sin();
+        let mut out = ZERO;
+        if let (true, Some(m)) = (f.transonic > 0.0, d.mach) {
+            let m0 = if f.transonic_mach > 0.0 {
+                f.transonic_mach
+            } else {
+                d.mmo.filter(|x| *x > 0.3).map(|x| x - 0.05).unwrap_or(0.8)
+            };
+            let level = clamp01((m - m0) / 0.15) * clamp01((1.1 - m) / 0.1);
+            if level > 0.0 {
+                let s = w(18.0) * 0.6 + w(29.0) * 0.4;
+                out += V2::new(s * 0.35, s) * 0.08 * f.transonic * level * if self.dcs_driving { 0.3 } else { 1.0 };
+            }
+        }
+        let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
+        let q = ((d.ias.max(0.0) / v_ref) * (d.ias.max(0.0) / v_ref)).min(1.5);
+        let spoilers = d.spoiler_handle.or_else(|| match (d.spoiler_left, d.spoiler_right) {
+            (None, None) => None,
+            (l, r) => Some(l.unwrap_or(0.0).max(r.unwrap_or(0.0))),
+        });
+        let brakes = clamp01(spoilers.unwrap_or(0.0).max(d.speedbrake.unwrap_or(0.0)));
+        if brakes > 0.0 && !d.on_ground {
+            let s = w(11.3) * 0.6 + w(17.9) * 0.4;
+            out += V2::new(s * 0.4, s) * 0.05 * f.systems * brakes * q;
+        }
+        let canopy = clamp01(d.canopy.unwrap_or(0.0));
+        if canopy > 0.0 {
+            let s = w(6.5) * 0.6 + w(9.1) * 0.4;
+            out += V2::new(s * 0.6, s) * 0.04 * f.systems * canopy * clamp01(d.ias / 120.0);
+        }
+        out.clamp(-0.2, 0.2)
+    }
+
+    /// Per-leg touchdowns (CONTACT POINT COMPRESSION): each leg thumps as it first compresses, sized like the
+    /// Swift's single thump by the sink rate just before. The nose (or tail) wheel thumps in pitch; the mains split
+    /// between pitch and a twist in roll (1 left, 2 right: a left main first rolls the stick left).
+    fn leg_touchdowns(&mut self, d: &SimData, f: &SimFeel) {
+        let now = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2];
+        let size = 0.2f64.min(-self.air_vs / 2500.0).max(0.0) * (f.ground * 1.5).min(1.0);
+        for (leg, c) in now.iter().enumerate() {
+            let Some(c) = *c else { continue };
+            if self.legs[leg] < 0.01 && c >= 0.01 && self.air_vs < -60.0 {
+                self.jolt += match leg {
+                    0 => V2::new(0.0, -size * 0.6),
+                    1 => V2::new(-size * 0.3, -size * 0.5),
+                    _ => V2::new(size * 0.3, -size * 0.5),
+                };
+            }
+            self.legs[leg] = c;
+        }
+    }
+
+    /// DCS's weapon counters: a store released kicks the stick (the aircraft lightens), a flare or chaff drop
+    /// taps it, and falling gun rounds mean the gun is firing (its rattle, in `forces`). DCS's own force feedback
+    /// makes none of the kicks, so they come at full size.
+    fn weapon_kicks(&mut self, d: &SimData, f: &SimFeel, t: f64) {
+        let now = [d.gun_rounds, d.stores, d.chaff, d.flares];
+        for (k, (was, n)) in self.counters.iter().zip(now).enumerate() {
+            let (Some(was), Some(n)) = (*was, n) else { continue };
+            if n >= was || f.weapons <= 0.0 {
+                continue;
+            }
+            // a salvo kicks harder than one release: √(how many), up to 2×
+            let many = ((was - n) as f64).sqrt().min(2.0);
+            match k {
+                0 => self.guns_until = t + 0.15,
+                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons * many),
+                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons * many,
+            }
+        }
+        self.counters = now;
+    }
+}
+
+/// A two-bladed rotor's two-per-rev, Hz (324 rpm).
+pub const ROTOR_2REV_HZ: f64 = 324.0 / 60.0 * 2.0;
 
 /// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1); 0 when the packet doesn't say.
 fn brake_pedals(d: &SimData) -> (f64, f64) {
@@ -852,24 +1063,59 @@ pub fn damping_push(rates: V2, d: &SimData, size: f64) -> V2 {
     r * (-0.15 * size * q)
 }
 
+/// The braking deceleration's push (+ back): forward, from 1.5 ft/s² of deceleration along the nose (rolling drag
+/// is less) to full at 10 ft/s² (≈0.3 G, hard braking), × 0.12 × the brakes knob.
+pub fn decel_push(d: &SimData, size: f64) -> f64 {
+    if d.ground_kt <= 1.0 {
+        return 0.0;
+    }
+    let decel = (-d.az).max(0.0);
+    -0.12 * size * clamp01((decel - 1.5) / 8.5)
+}
+
+/// Dynamic pressure, pounds per square foot, at `kt` equivalent airspeed (sea-level density).
+pub fn q_at_kt(kt: f64) -> f64 {
+    let fps = kt * 1.687_81;
+    0.5 * 0.002_376_9 * fps * fps
+}
+
+/// The propeller's wash over the tail, as an airspeed² (kt²): momentum theory's far-wake gain 2T/(ρA) from PROP
+/// THRUST and the profile's diameter (and AMBIENT DENSITY, else sea level). None without both.
+pub fn prop_wash_kt2(d: &SimData, diameter: f64) -> Option<f64> {
+    let thrust = d.prop_thrust?;
+    if diameter <= 0.0 {
+        return None;
+    }
+    let rho = d.density.filter(|r| *r > 0.1).unwrap_or(1.225);
+    let area = PI * (diameter / 2.0) * (diameter / 2.0);
+    let ms2 = 2.0 * thrust.max(0.0) * 4.448_22 / (rho * area);
+    Some(ms2 * 1.943_84 * 1.943_84)
+}
+
 /// Elevator droop's push (+ back): `size` × the share of the tail not yet held up by airflow. Airflow is airspeed
-/// plus prop wash (up to 0.8 of the stall speed's worth at full throttle, with the engine running), against the
-/// stall speed (VS1, else 50 kt).
-pub fn droop_push(d: &SimData, size: f64) -> f64 {
+/// plus prop wash, against the stall speed (VS1, else 50 kt). The wash comes from PROP THRUST and the propeller's
+/// diameter when the sim sends it; otherwise up to 0.8 of the stall speed's worth at full throttle, with the engine
+/// running.
+pub fn droop_push(d: &SimData, size: f64, prop_diameter: f64) -> f64 {
     let v_fly = if d.vs1 > 20.0 { d.vs1 } else { 50.0 };
     let running = d.rpm > 300.0 || d.n1 > 20.0;
-    let wash = if running { 0.8 * clamp01(d.throttle) * v_fly } else { 0.0 };
-    let v2 = d.ias.max(0.0) * d.ias.max(0.0) + wash * wash;
+    let wash2 = prop_wash_kt2(d, prop_diameter).unwrap_or_else(|| {
+        let wash = if running { 0.8 * clamp01(d.throttle) * v_fly } else { 0.0 };
+        wash * wash
+    });
+    let v2 = d.ias.max(0.0) * d.ias.max(0.0) + wash2;
     let held = clamp01(v2 / (v_fly * v_fly));
     0.15 * size * (1.0 - held)
 }
 
-/// The stick shaker: a near-square 26 Hz rattle, mostly fore and aft, at `level` (0…1) × the profile's `size`.
-pub fn shaker_force(t: f64, level: f64, size: f64) -> V2 {
+/// The stick shaker: a near-square rattle at `hz` (5…30, 0 = 26), mostly fore and aft, at `level` (0…1) × the
+/// profile's `size`.
+pub fn shaker_force(t: f64, level: f64, size: f64, hz: f64) -> V2 {
     if level <= 0.0 || size <= 0.0 {
         return ZERO;
     }
-    let s = (3.0 * (t * 2.0 * PI * 26.0).sin()).tanh() / 3.0f64.tanh();
+    let hz = if hz > 0.0 { hz.clamp(5.0, 30.0) } else { 26.0 };
+    let s = (3.0 * (t * 2.0 * PI * hz).sin()).tanh() / 3.0f64.tanh();
     V2::new(0.15 * s, s) * 0.12 * size * level
 }
 

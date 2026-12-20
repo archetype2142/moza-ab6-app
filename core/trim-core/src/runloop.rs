@@ -287,6 +287,7 @@ impl Loop {
                 // "Stick follows sim trim": the sender sends stick − stick_centre (trimfollow.rs)
                 trim_follow: s.settings.follow_sim_trim,
                 trim_follow_ratio: s.settings.follow_sim_trim_ratio,
+                options: s.settings.feel_options(),
             };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);
