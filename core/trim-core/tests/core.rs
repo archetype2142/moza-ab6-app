@@ -355,3 +355,95 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     assert!(v1["profiles"][0]["bindings"].get("30").is_none());
     assert_eq!(v1["profiles"][0]["bindings"].as_object().unwrap().len(), a.profiles[0].bindings.len());
 }
+
+/// A scripted MSFS on the other end of the link: sends `sim` as live telemetry every 20 ms, keeps every stick
+/// frame Trim sends to the PC.
+struct ScriptedMsfs {
+    sim: Arc<Mutex<trim_proto::sim::SimData>>,
+    sent: Arc<Mutex<Vec<trim_proto::StickFrame>>>,
+    seq: i64,
+    last: std::time::Instant,
+}
+
+impl trim_link::Link for ScriptedMsfs {
+    fn poll(&mut self) -> Vec<trim_proto::Message> {
+        if self.last.elapsed() < Duration::from_millis(20) {
+            return vec![];
+        }
+        self.last = std::time::Instant::now();
+        self.seq += 1;
+        let sim = self.sim.lock().unwrap().clone();
+        vec![trim_proto::Message::Telemetry(trim_proto::Telemetry { session: Some(1), seq: self.seq, sim, extra: Default::default() })]
+    }
+    fn send(&mut self, m: trim_proto::Message) {
+        if let trim_proto::Message::Stick(f) = m {
+            self.sent.lock().unwrap().push(f);
+        }
+    }
+}
+
+#[test]
+fn trim_follow_sends_a_stick_resting_at_the_trimmed_centre_as_neutral() {
+    let dir = temp("trimfollow");
+    let dev = Arc::new(FakeDevice::new());
+    let at = |v: f64| StickState { axes: [32768, (32767.5 + v * 32767.5).round() as u16, 32768, 32768, 32768, 32768, 0, 0], hat: None, buttons: 0 };
+    dev.set_state(at(0.0));
+    // a Cessna 172 in cruise, trimmed nose up: ELEVATOR TRIM PCT +0.3
+    let sim = Arc::new(Mutex::new(trim_proto::sim::SimData {
+        ias: 120.0, g: 1.0, aoa: 3.0, ay: 0.5, vs1: 50.0, title: "Cessna Skyhawk 172".into(), flying: Some(true),
+        trim_elevator: 0.3, ..Default::default()
+    }));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let link = ScriptedMsfs { sim: sim.clone(), sent: sent.clone(), seq: 0, last: std::time::Instant::now() };
+    let core = Core::with_link(config(&dir, None), Arc::new(NoHost), dev.clone(), Box::new(link));
+    let cfg = core.config();
+    assert!(cfg.follow_sim_trim && cfg.follow_sim_trim_ratio == 1.0, "on and Full by default");
+    core.command(Command::SetRecording { on: true });
+    // the profile settles after 1 s; the centre then glides in at 1.4 travel/s
+    std::thread::sleep(Duration::from_millis(1800));
+    assert_eq!(core.config().aircraft, "c172");
+    let want = 0.3 * trim_feel::profile::find("c172").feel.trim_pitch;
+    assert!(want > 0.05, "the C172 follows its elevator trim");
+    let c = core.snapshot().feel.trim_centre_y;
+    assert!((c - want).abs() < 0.01, "the spring's centre moved aft with the trim: {c} (want {want})");
+    let last_pitch = || sent.lock().unwrap().last().map(|f| f.axes[1]).unwrap();
+
+    // the stick resting at that centre goes to the sim as neutral elevator (MSFS adds the trim itself)
+    dev.set_state(at(c));
+    std::thread::sleep(Duration::from_millis(300));
+    let p = last_pitch();
+    assert!((p as i64 - 32768).abs() <= 1, "sent pitch {p}, want centred");
+    // full aft still reaches full aft
+    dev.set_state(at(1.0));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(last_pitch(), 65535);
+
+    // MOZA's 20%: the centre comes forward, the same resting stick now reads a little aft
+    dev.set_state(at(c));
+    core.command(Command::SetFollowSimTrimRatio { ratio: 0.2 });
+    std::thread::sleep(Duration::from_millis(800));
+    let c2 = core.snapshot().feel.trim_centre_y;
+    assert!((c2 - want * 0.2).abs() < 0.01, "centre at 20%: {c2}");
+    let p = last_pitch() as f64;
+    let expect = 32767.5 + (c - c2) / (1.0 - c2) * 32767.5;
+    assert!((p - expect).abs() <= 2.0, "sent pitch {p}, want {expect}");
+
+    // off: the centre glides home and the stick goes out exactly as it is
+    core.command(Command::SetFlag { flag: Flag::FollowSimTrim, on: false });
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(core.snapshot().feel.trim_centre_y, 0.0);
+    assert_eq!(last_pitch(), at(c).axes[1] as u32);
+
+    // the recording's settings lines carry the setting, as trim-replay reads it
+    core.command(Command::SetRecording { on: false });
+    wait();
+    core.shutdown();
+    let rec = std::fs::read_dir(format!("{dir}/logs/recordings")).unwrap().next().unwrap().unwrap().path();
+    let cfgs: Vec<serde_json::Value> = std::fs::read_to_string(rec).unwrap().lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["k"] == "cfg")
+        .collect();
+    assert!(cfgs.iter().any(|c| c["trimFollow"] == true && c["trimFollowRatio"] == 1.0), "{cfgs:?}");
+    assert!(cfgs.iter().any(|c| c["trimFollowRatio"] == 0.2));
+    assert!(cfgs.iter().any(|c| c["trimFollow"] == false));
+}
