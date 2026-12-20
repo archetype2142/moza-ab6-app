@@ -186,7 +186,7 @@ const SIM_KEYS: &[&str] = &[
     "dest_ete", "xtk", "com1", "com1_sb", "nav1", "nav1_sb", "xpdr", "ff", "oil_t", "oil_p", "fuel_cap", "title",
     "atc_id", "eng", "n_eng", "route", "route_v", "plan", "fs_pump1", "bat", "alt_sw", "avionics", "fuel_pump",
     "mag_l", "mag_r", "starter", "mixture", "pitot", "running", "gear_retract", "eng_type", "volts", "menu", "joy",
-    "flying", "src",
+    "flying", "src", "brake_l", "brake_r", "rot_x", "rot_y", "rot_z", "nose_gnd",
 ];
 
 /// The keys each FFB op reads besides `t` and `op` (and `id` on per-effect ops).
@@ -578,6 +578,12 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
         || (s.ax == 0.0 && s.ay == 0.0 && s.az == 0.0 && s.g.abs() < 0.3 && r.has("ax"));
     s.joy = r.string("joy");
     s.flying = r.o("flying").map(|x| x != 0.0);
+    s.brake_left = r.o("brake_l");
+    s.brake_right = r.o("brake_r");
+    s.rot_x = r.o("rot_x");
+    s.rot_y = r.o("rot_y");
+    s.rot_z = r.o("rot_z");
+    s.nose_on_ground = r.ob("nose_gnd");
     s.source = match src.or_else(|| r.s("src")) {
         Some("dcs") => Source::Dcs,
         _ => Source::Msfs,
@@ -740,6 +746,12 @@ fn sim_typed(s: &SimData) -> Map<String, Value> {
     w.b("menu", s.menu);
     w.s("joy", &s.joy);
     w.ob("flying", s.flying);
+    w.o("brake_l", s.brake_left);
+    w.o("brake_r", s.brake_right);
+    w.o("rot_x", s.rot_x);
+    w.o("rot_y", s.rot_y);
+    w.o("rot_z", s.rot_z);
+    w.ob("nose_gnd", s.nose_on_ground);
     w.0
 }
 
