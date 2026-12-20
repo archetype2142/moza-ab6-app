@@ -67,3 +67,12 @@ Files:
    Mac or iPad over the LAN.
 3. Buttons and lights.
 4. Base settings (the Force page).
+
+## DCS World
+
+With the base plugged into this PC, DCS drives the force itself through DirectInput. While `DCS.exe` runs, Trim hands the base over:
+- It stops and frees only its own three effects, then sends nothing to the base: no reset and no stop-all, so DCS's force is never cut.
+- When DCS exits, Trim clears the base's effects once and ramps its own force back in.
+- Ctrl+. still stops all force while DCS runs, DCS's included.
+
+Trim also reads DCS telemetry on UDP 127.0.0.1:47619 and shows the aircraft, speed and G. The data comes from the single `Export.lua` that remote-desk installs, which also sends it to 47618 for the base-on-Mac path. The packet format is in `docs/dcs-contract.md`.

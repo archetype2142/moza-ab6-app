@@ -48,7 +48,7 @@
     <h2>Status</h2>
     <div class="links">
       <div class="link"><div class="dot" id="d-base"></div><div><b>Base</b><span id="t-base">–</span></div></div>
-      <div class="link"><div class="dot" id="d-sim"></div><div><b>MSFS</b><span id="t-sim">–</span></div></div>
+      <div class="link"><div class="dot" id="d-sim"></div><div><b id="n-sim">MSFS</b><span id="t-sim">–</span></div></div>
       <div class="link"><div class="dot" id="d-force"></div><div><b>Force</b><span id="t-force">–</span></div></div>
     </div>
     <div class="note" id="note" style="margin-top:8px"></div>
@@ -130,10 +130,20 @@ async function poll() {
   const m = s.sim, fresh = m.age != null && m.age < 0.6;
   dot($("d-sim"), fresh ? "ok" : m.status && m.status !== "MSFS isn't running" ? "warn" : "bad");
   $("t-sim").textContent = fresh ? (m.title || "Connected") + (m.ias != null ? ` · ${Math.round(m.ias)} kt` : "") : (m.status || "–");
+  // DCS: it drives the base's force itself while it runs
+  const d = s.dcs || {}, dfresh = d.age != null && d.age < 1.5;
+  if (d.running) {
+    $("n-sim").textContent = "DCS";
+    dot($("d-sim"), dfresh ? "ok" : "warn");
+    $("t-sim").textContent = dfresh && d.flying !== false
+      ? (d.title || "In the cockpit") + (d.ias != null ? ` · ${Math.round(d.ias)} kt` : "") + (d.g != null ? ` · ${d.g.toFixed(1)} G` : "")
+      : dfresh ? "In the menus" : "Running (no telemetry yet)";
+  } else { $("n-sim").textContent = "MSFS"; }
   // force
   const f = s.force, r = f.readout;
   let fcls = "bad", ftxt = "Off";
-  if (f.stopped) { fcls = "bad"; ftxt = "Stopped"; }
+  if (f.dcs) { fcls = "ok"; ftxt = "DCS is driving the force"; }
+  else if (f.stopped) { fcls = "bad"; ftxt = "Stopped"; }
   else if (r.live && r.envelope > 0.99) { fcls = "ok"; ftxt = r.ap_flying ? "On · autopilot flying" : "On"; }
   else if (r.live) { fcls = "warn"; ftxt = "Ramping in"; }
   else { fcls = ""; ftxt = r.why_not || "Waiting"; }

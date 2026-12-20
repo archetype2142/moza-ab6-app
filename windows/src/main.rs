@@ -8,6 +8,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod dcs;
 mod feel;
 mod ffb;
 mod force;
@@ -106,6 +107,7 @@ struct App {
     started: Instant,
     stick: Arc<hid::Stick>,
     ffb: Arc<ffb::Ffb>,
+    dcs: Arc<dcs::Dcs>,
     sim: Mutex<SimState>,
     settings: Mutex<Settings>,
     /// Ctrl+. or Stop: no force until Resume.
@@ -180,7 +182,17 @@ fn force_loop(app: Arc<App>) {
         };
         let connected = app.stick.connected.load(Ordering::SeqCst);
         let stopped = app.stopped.load(Ordering::SeqCst);
-        let force_ok = connected && !stopped;
+        // DCS drives the base itself (DirectInput): hand it over while DCS runs, take it back when DCS exits
+        let dcs = app.dcs.running();
+        if dcs && !app.ffb.handed_over() {
+            app.ffb.hand_over();
+            streaming = false;
+            log("force: handed to DCS");
+        } else if !dcs && app.ffb.handed_over() {
+            app.ffb.take_back();
+            log("force: DCS closed; Trim drives force again (it ramps back in)");
+        }
+        let force_ok = connected && !stopped && !dcs;
         let st = app.stick.state();
         let stick = [st.normalized(0), st.normalized(1)];
 
@@ -298,7 +310,9 @@ fn state_json(app: &App) -> Value {
             "on_ground": sim.latest.as_ref().map(|d| d.on_ground),
             "efb": sim.efb,
         },
+        "dcs": app.dcs.status(),
         "force": {
+            "dcs": app.ffb.handed_over(),
             "stopped": app.stopped.load(Ordering::SeqCst),
             "strength": s.strength,
             "feel_sim": s.feel_sim,
@@ -419,6 +433,7 @@ fn main() {
         started: Instant::now(),
         stick: stick.clone(),
         ffb: ffb.clone(),
+        dcs: dcs::Dcs::start(),
         sim: Mutex::new(SimState { status: "starting".into(), ..Default::default() }),
         settings: Mutex::new(load_settings()),
         stopped: AtomicBool::new(false),

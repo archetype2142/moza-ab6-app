@@ -31,6 +31,8 @@ struct Blocks {
 struct Inner {
     enabled: bool,
     wiped: bool,
+    /// Another program (DCS) drives the base: Trim sends nothing until `take_back`.
+    handed_over: bool,
     strength: f64,
     blocks: Option<Blocks>,
     running: bool,
@@ -73,6 +75,7 @@ impl Ffb {
             inner: Mutex::new(Inner {
                 enabled: false,
                 wiped: false,
+                handed_over: false,
                 strength: 0.35,
                 blocks: None,
                 running: false,
@@ -101,6 +104,9 @@ impl Ffb {
     /// Starts Trim's effect channel. Never turns the motors off and never touches the base's own feel.
     pub fn enable(&self, strength: f64) {
         let mut i = self.lock();
+        if i.handed_over {
+            return;
+        }
         if !i.enabled {
             if !i.wiped {
                 // once per launch: clear every effect the base still holds (earlier runs, crashes, or another
@@ -142,7 +148,7 @@ impl Ffb {
     /// x: + pushes right, y: + pushes back (towards the pilot); each −1…1 before strength.
     pub fn stream(&self, x: f64, y: f64) {
         let mut i = self.lock();
-        if !i.enabled {
+        if !i.enabled || i.handed_over {
             return;
         }
         let b = match i.blocks {
@@ -190,6 +196,41 @@ impl Ffb {
             failures: i.failures,
             error: i.last_error.clone(),
         }
+    }
+
+    /// A game (DCS) drives the base through DirectInput: stop and free only Trim's own three effects, then send
+    /// nothing until `take_back`. Never a Device Reset or Stop All here: either would cut the game's own force.
+    pub fn hand_over(&self) {
+        let mut i = self.lock();
+        if i.handed_over {
+            return;
+        }
+        if let Some(b) = i.blocks.take() {
+            for blk in [b.left, b.right, b.pitch] {
+                self.send(&mut i, &[0x15, blk, 0, 0]);
+                self.send(&mut i, &[0x1A, blk, 3, 0]);
+                self.send(&mut i, &[0x1B, blk]);
+            }
+            log(&format!("ffb: freed blocks {} {} {} for the game", b.left, b.right, b.pitch));
+        }
+        i.enabled = false;
+        i.running = false;
+        i.sent = (0, 0, 0);
+        i.handed_over = true;
+    }
+
+    /// The game is gone. It may have left effects behind (a crash leaves them running), so the next `enable`
+    /// clears the base's effects once before Trim drives force again.
+    pub fn take_back(&self) {
+        let mut i = self.lock();
+        if i.handed_over {
+            i.handed_over = false;
+            i.wiped = false;
+        }
+    }
+
+    pub fn handed_over(&self) -> bool {
+        self.lock().handed_over
     }
 
     /// The base was unplugged: its effects are gone with it.
