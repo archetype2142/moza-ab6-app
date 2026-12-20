@@ -1,9 +1,13 @@
+use crate::Ingest;
+use std::time::Instant;
 use trim_proto::Message;
 use trim_sims::Sim;
 
 /// The sims on this machine (Trim for Windows with the base on the PC).
 pub struct Local {
     sims: Vec<Box<dyn Sim>>,
+    ingest: Ingest,
+    clock: Instant,
 }
 
 impl Local {
@@ -14,7 +18,7 @@ impl Local {
 
     /// The given sims (tests).
     pub fn with(sims: Vec<Box<dyn Sim>>) -> Local {
-        Local { sims }
+        Local { sims, ingest: Ingest::new(), clock: Instant::now() }
     }
 }
 
@@ -26,11 +30,21 @@ impl Default for Local {
 
 impl crate::Link for Local {
     fn poll(&mut self) -> Vec<Message> {
-        let _ = &self.sims;
-        todo!()
+        let mut out = Vec::new();
+        for s in &mut self.sims {
+            out.extend(s.poll());
+        }
+        let now = self.clock.elapsed().as_secs_f64();
+        crate::filter(&mut self.ingest, now, out)
     }
 
-    fn send(&mut self, _m: Message) {
-        todo!()
+    /// Sim events go to every sim (each ignores what isn't its own). Stick frames are for a joystick on another
+    /// machine; here the sims read the base directly, so they're dropped.
+    fn send(&mut self, m: Message) {
+        if let Message::Event(e) = &m {
+            for s in &mut self.sims {
+                s.event(e);
+            }
+        }
     }
 }

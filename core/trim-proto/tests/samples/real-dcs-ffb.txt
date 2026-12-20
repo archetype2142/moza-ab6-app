@@ -1,0 +1,17 @@
+# real: copied unchanged from the DCS relay session's dcs-ffb.txt (verbatim agent.log lines, 2026-12-20).
+{"cmd":"reset","op":"device","t":"ffb"}
+{"cmd":"stopall","op":"device","t":"ffb"}
+{"gain":255,"op":"gain","t":"ffb"}
+{"id":1,"op":"new","t":"ffb","type":"spring"}
+{"axis":0,"cp":0,"dead":0,"id":1,"neg":0,"nsat":10000,"op":"condition","pos":0,"psat":10000,"t":"ffb","type":"spring"}
+{"axes":3,"delay":0,"dir":8999,"dur":-1,"gain":255,"id":1,"op":"effect","raw":{"bits":4,"d1":8191,"d2":0,"polar":true},"t":"ffb","type":"spring"}
+{"id":2,"op":"new","t":"ffb","type":"constant"}
+{"id":2,"mag":10000,"op":"constant","t":"ffb","type":"constant"}
+{"id":3,"op":"new","t":"ffb","type":"square"}
+{"id":3,"mag":0,"offset":0,"op":"periodic","period":0,"phase":0,"t":"ffb","type":"square"}
+{"id":1,"loops":1,"op":"start","t":"ffb","type":"spring"}
+{"axis":1,"cp":-2500,"dead":0,"id":1,"neg":9900,"nsat":10000,"op":"condition","pos":9900,"psat":10000,"t":"ffb","type":"spring"}
+{"id":3,"loops":1,"op":"start","t":"ffb","type":"square"}
+{"id":3,"mag":2383,"offset":0,"op":"periodic","period":83,"phase":0,"t":"ffb","type":"square"}
+{"axes":3,"delay":0,"dir":15820,"dur":-1,"gain":127,"id":3,"op":"effect","raw":{"bits":4,"d1":14399,"d2":0,"polar":true},"t":"ffb","type":"square"}
+{"id":3,"loops":0,"op":"stop","t":"ffb","type":"square"}

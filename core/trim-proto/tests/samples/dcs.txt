@@ -1,0 +1,10 @@
+# shaped (not a capture): keys as host/dcs/TrimExport.lua and the dcs-relay notes list them; values made up
+# except the Su-25T AoA 5.1 seen on 2026-12-20.
+# 0: Export.lua → 127.0.0.1:47618 / 47619
+{"src":"dcs","sim":{"pitch":-2.3,"bank":4.1,"hdg":88.5,"hdg_t":94.2,"ias":322.4,"tas":340.1,"gs":335,"vs":-120,"aoa":5.1,"g":1.02,"ax":0.3,"ay":0.6,"az":-1.1,"alt":4210,"agl":3870,"gnd":false,"lat":42.17,"lon":41.92,"title":"Su-25T","gear":0,"gear_pct":0,"flaps":0,"elev":-0.04,"ail":0.01,"n1":82.4,"flying":true,"joy":"vjoy 1"}}
+
+# 1: the agent's 47615 form (serde_json sorts the keys)
+{"n":88,"s":1797730000,"sim":{"aoa":5.1,"g":1.02,"ias":322.4,"title":"Su-25T","flying":true},"src":"dcs"}
+
+# 2: paused or no aircraft, once a second
+{"src":"dcs","sim":{"flying":false}}

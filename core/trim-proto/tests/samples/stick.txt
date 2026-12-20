@@ -1,0 +1,6 @@
+# shaped: exactly what Sources/Fly/StickLink.swift writes (release, send, event)
+{"t":"j","a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1}
+
+{"t":"j","a":[40000,30000,32768,32768,32768,32768,0,0],"b":[5,0,0,0],"h":2}
+
+{"t":"se","e":"AP_MASTER","v":0}
