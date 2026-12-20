@@ -19,4 +19,6 @@ pub struct GameList {
     pub games: Vec<PcGame>,
     /// `"s"`: the sender's session.
     pub session: Option<i64>,
+    /// The packet as received (each game's own keys too).
+    pub extra: crate::Extra,
 }

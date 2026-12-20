@@ -14,6 +14,8 @@ pub struct EfbData {
     pub values: BTreeMap<String, f64>,
     /// `pl_names`: the payload stations' names, station 1 first.
     pub station_names: Vec<String>,
+    /// The `"efb"` object as received.
+    pub extra: crate::Extra,
 }
 
 impl EfbData {
@@ -81,6 +83,8 @@ pub struct EfbNearby {
     pub dist_nm: f64,
     /// `brg`: true bearing, degrees.
     pub bearing: f64,
+    /// The entry as received.
+    pub extra: crate::Extra,
 }
 
 /// `apt`: `icao`, `name`, `lat`, `lon`, `elev` ft, `runways`, `freqs`.
@@ -95,6 +99,8 @@ pub struct EfbAirport {
     pub elev_ft: f64,
     pub runways: Vec<EfbRunway>,
     pub frequencies: Vec<EfbFrequency>,
+    /// The `"apt"` object as received (its runways' and frequencies' own keys too).
+    pub extra: crate::Extra,
 }
 
 /// One runway as MSFS's facility data gives it (`runways[i]`). Number 1–36 is a heading, 37–44 a compass point

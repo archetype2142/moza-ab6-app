@@ -109,7 +109,38 @@ impl DeviceCmd {
     }
 }
 
-/// One `{"t":"ffb",…}` line. Every line, whatever its op, is a sign of life for the 1.5 s relay timeout.
+/// One `{"t":"ffb",…}` line: the operation, plus everything else the line carried (the relay's `"type"` on every
+/// per-effect line, `"raw"` on `effect`, `"loops"` on `stop`, …), kept so the line re-encodes unchanged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FfbLine {
+    pub op: FfbOp,
+    pub extra: crate::Extra,
+}
+
+impl FfbLine {
+    /// The effect type the line names: a `new` line's type, or the relay's `"type"` on other per-effect lines.
+    pub fn effect_type(&self) -> Option<EffectKind> {
+        match &self.op {
+            FfbOp::New { kind, .. } => *kind,
+            _ => self.extra.get("type").and_then(|v| v.as_str()).and_then(EffectKind::from_name),
+        }
+    }
+}
+
+impl From<FfbOp> for FfbLine {
+    fn from(op: FfbOp) -> FfbLine {
+        FfbLine { op, extra: crate::Extra::default() }
+    }
+}
+
+impl std::ops::Deref for FfbLine {
+    type Target = FfbOp;
+    fn deref(&self) -> &FfbOp {
+        &self.op
+    }
+}
+
+/// One `{"t":"ffb",…}` operation. Every line, whatever its op, is a sign of life for the 1.5 s relay timeout.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FfbOp {
     /// `new`: an effect block was created. `kind` is None for a type this crate doesn't know (DCSForce ignores

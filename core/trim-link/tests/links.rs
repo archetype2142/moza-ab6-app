@@ -49,8 +49,8 @@ fn remote_receives_telemetry_and_ffb() {
     assert_eq!(tm.sim.ias, 120.0);
     assert!(tm.sim.is_dcs());
     assert!(matches!(&got[1], Message::Games(g) if g.games[0].id == "dcs"));
-    assert_eq!(got[2], Message::Ffb(FfbOp::Heartbeat));
-    assert_eq!(got[3], Message::Ffb(FfbOp::Gain(128.0)));
+    assert_eq!(got[2], Message::Ffb(FfbOp::Heartbeat.into()));
+    assert_eq!(got[3], Message::Ffb(FfbOp::Gain(128.0).into()));
     assert!(r.poll().is_empty());
 }
 
@@ -58,8 +58,8 @@ fn remote_receives_telemetry_and_ffb() {
 fn remote_sends_stick_and_events_only() {
     let (mut r, viewer) = remote();
     r.send(Message::Stick(StickFrame::RELEASED));
-    r.send(Message::Ffb(FfbOp::Heartbeat)); // not for the PC: ignored
-    r.send(Message::Event(SimEvent { name: "GEAR_TOGGLE".into(), value: 0 }));
+    r.send(Message::Ffb(FfbOp::Heartbeat.into())); // not for the PC: ignored
+    r.send(Message::Event(SimEvent::new("GEAR_TOGGLE", 0)));
     let mut buf = [0u8; 2048];
     let n = viewer.recv(&mut buf).unwrap();
     assert_eq!(
@@ -97,12 +97,12 @@ impl trim_sims::Sim for Fake {
 #[test]
 fn local_polls_sims_and_forwards_events() {
     let events = Arc::new(Mutex::new(Vec::new()));
-    let tel = |n| Message::Telemetry(Telemetry { session: Some(1), seq: n, sim: SimData::default() });
+    let tel = |n| Message::Telemetry(Telemetry { session: Some(1), seq: n, ..Default::default() });
     let fake = Fake { queue: vec![tel(1), tel(1), tel(2)], events: events.clone() };
     let mut l = Local::with(vec![Box::new(fake)]);
     let got = l.poll();
     assert_eq!(got, vec![tel(1), tel(2)], "the duplicate is dropped");
-    l.send(Message::Event(SimEvent { name: "AP_MASTER".into(), value: 0 }));
+    l.send(Message::Event(SimEvent::new("AP_MASTER", 0)));
     l.send(Message::Stick(StickFrame::RELEASED));
-    assert_eq!(events.lock().unwrap().as_slice(), &[SimEvent { name: "AP_MASTER".into(), value: 0 }]);
+    assert_eq!(events.lock().unwrap().as_slice(), &[SimEvent::new("AP_MASTER", 0)]);
 }
