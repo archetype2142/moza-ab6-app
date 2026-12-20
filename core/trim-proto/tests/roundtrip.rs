@@ -536,3 +536,16 @@ fn dcs_extras() {
     assert!(String::from_utf8_lossy(&bytes).contains(r#""gun_rounds":0"#), "{}", String::from_utf8_lossy(&bytes));
     round_trip(&[Message::Telemetry(fresh)]);
 }
+
+#[test]
+fn addon_autopilot_hint() {
+    let line = br#"{"n":1,"s":9,"sim":{"ap":1.0,"ap_moves_stick":false,"ap_src":"fbw","title":"FlyByWire A320neo (LEAP)"}}"#;
+    let t = tel(line);
+    assert!(t.sim.autopilot);
+    assert_eq!(t.sim.ap_moves_stick, Some(false));
+    assert_eq!(encode(&Message::Telemetry(t)), line.to_vec());
+    assert_eq!(tel(br#"{"n":2,"s":9,"sim":{"ap":1.0}}"#).sim.ap_moves_stick, None);
+    let mut fresh = Telemetry { seq: 1, ..Default::default() };
+    fresh.sim.ap_moves_stick = Some(true);
+    round_trip(&[Message::Telemetry(fresh)]);
+}

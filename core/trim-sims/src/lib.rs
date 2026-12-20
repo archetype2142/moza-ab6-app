@@ -5,6 +5,7 @@
 //! Both produce exactly the messages the Mac gets through PC Viewer today, so trim-link's `Local` (sims on this
 //! machine) and `Remote` (sims on the PC) hand trim-core the same thing.
 
+pub mod addon_ap;
 pub mod dcs;
 #[cfg(windows)]
 pub mod msfs;

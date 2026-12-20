@@ -189,7 +189,7 @@ const SIM_KEYS: &[&str] = &[
     "flying", "src", "brake_l", "brake_r", "rot_x", "rot_y", "rot_z", "nose_gnd",
     "q", "rho", "mach", "mmo", "rw_x", "rw_y", "rw_z", "elev_deg", "ail_l_deg", "ail_r_deg", "spoil_h", "spoil_l", "spoil_r", "prop_thr", "prop_rpm", "comp0", "comp1", "comp2",
     "state", "beta", "spdbrk", "canopy", "gun_rounds", "stores", "chaff", "flares",
-    "rotor_rpm",
+    "rotor_rpm", "ap_moves_stick",
 ];
 
 /// The keys each FFB op reads besides `t` and `op` (and `id` on per-effect ops).
@@ -614,6 +614,7 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
     s.contact_compress_2 = r.o("comp2");
     s.state = r.s("state").and_then(SimState::from_name);
     s.rotor_rpm = r.o("rotor_rpm");
+    s.ap_moves_stick = r.ob("ap_moves_stick");
     s.beta = r.o("beta");
     s.speedbrake = r.o("spdbrk");
     s.canopy = r.o("canopy");
@@ -815,6 +816,7 @@ fn sim_typed(s: &SimData) -> Map<String, Value> {
     w.oi("chaff", s.chaff);
     w.oi("flares", s.flares);
     w.o("rotor_rpm", s.rotor_rpm);
+    w.ob("ap_moves_stick", s.ap_moves_stick);
     if let Some(st) = s.state {
         w.put("state", Value::from(st.name()));
     }

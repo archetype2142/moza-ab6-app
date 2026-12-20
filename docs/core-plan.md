@@ -82,6 +82,14 @@ How it runs:
 - One field per quantity across sims: MSFS also sends `canopy` (CANOPY OPEN) and `rotor_rpm` (ROTOR RPM:1; DCS has
   no generic source). The speedbrake is `speedbrake` from DCS and `spoiler_handle` from MSFS (SPOILERS HANDLE
   POSITION, the same lever in most aircraft): kept apart as raw values; trim-feel can take whichever is present.
+- Add-on autopilots (2026-12-20): `ap` (`autopilot`) is true if AUTOPILOT MASTER or the matching add-on's own
+  AP-engaged L:vars say engaged; the add-on is picked by title words (trim-sims `addon_ap::ADDON_AP`), and the raw
+  L:vars are dropped from the packet (an undefined L:var reads 0, so they're only believed with the title). Names
+  only from sources we could read: FBW A32NX `A32NX_FMGC_{1,2}_AP_ENGAGED` and `A32NX_AUTOPILOT_ACTIVE`
+  (docs.flybywiresim.com systems API); Fenix `I_FCU_AP1/2` and PMDG 737 `ngx_MCP_CMDA/B` (MOZA Cockpit's list, from
+  the on-PC survey). None for PMDG 777, iFly, FSLabs, INIBuilds, BBS. `ap_moves_stick: Option<bool>` is false for
+  FBW and Fenix (sidesticks don't move with the AP: skip AP follow, keep takeover), true for PMDG 737, None
+  otherwise (as before). `ap_src` names the add-on on the wire (not modelled).
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back

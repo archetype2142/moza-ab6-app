@@ -223,6 +223,21 @@ const DATUMS: &[(&str, &str, &str)] = &[
     // for "state" (with the system events below): a real-time cinematic, and whether the user is in an aircraft
     ("IS IN RTC", "bool", "rtc"),
     ("IS AIRCRAFT", "bool", "is_ac"),
+    // add-on airliners' own autopilot-engaged L:vars, folded into "ap" by ADDON_AP below and then dropped from the
+    // packet. An L:var the aircraft doesn't define reads 0, so these are only believed when the title matches.
+    // FlyByWire A32NX: docs.flybywiresim.com/aircraft/a32nx/a32nx-api/a32nx-systems-api/ (read 2026-12-20):
+    // A32NX_FMGC_{number}_AP_ENGAGED ("Indicates if the AP of this FMGC is engaged", Boolean) and the deprecated
+    // A32NX_AUTOPILOT_ACTIVE ("Indicates if any Autopilot is engaged", 0/1)
+    ("L:A32NX_FMGC_1_AP_ENGAGED", "number", "lv_fbw_ap1"),
+    ("L:A32NX_FMGC_2_AP_ENGAGED", "number", "lv_fbw_ap2"),
+    ("L:A32NX_AUTOPILOT_ACTIVE", "number", "lv_fbw_ap"),
+    // Fenix A320 (AP1/AP2 pushbutton lights) and PMDG 737 (CMD A/B): MOZA Cockpit's own add-on AP list, as recorded by
+    // the on-PC survey in moza-msfs-compare.md (2026-12-20); not in a public doc we could open
+    ("L:I_FCU_AP1", "number", "lv_fenix_ap1"),
+    ("L:I_FCU_AP2", "number", "lv_fenix_ap2"),
+    ("L:ngx_MCP_CMDA", "number", "lv_pmdg_cmda"),
+    ("L:ngx_MCP_CMDB", "number", "lv_pmdg_cmdb"),
+    // not here, as no name could be confirmed: PMDG 777, iFly 737, FSLabs, INIBuilds, BBS 757
     // each engine, gathered into "eng": [{...}] up to NUMBER OF ENGINES (engine 1 also keeps the plain keys above)
     ("NUMBER OF ENGINES", "number", "n_eng"),
     ("GENERAL ENG RPM:1", "rpm", "e1_rpm"),
@@ -899,6 +914,7 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
     let mut fac_size_warned = false;
     let mut plan_airports = String::new();
     let mut ac_logged = String::new();
+    let mut last_addon_ap: Option<(&str, bool)> = None;
     let mut last_lever_log = Instant::now() - Duration::from_secs(10);
     // in the menus the mission's planned route is the useful thing: read it every 15 s while there
     let mut last_menu_save = Instant::now() - Duration::from_secs(60);
@@ -1275,6 +1291,15 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
             m.insert("joy".into(), json!(joy_kind()));
             for (k, v) in &texts {
                 m.insert(k.clone(), v.clone());
+            }
+            let addon = crate::addon_ap::fold(&mut m);
+            if addon != last_addon_ap {
+                match addon {
+                    Some((name, on)) => log(&format!("sim: add-on autopilot {name}: {}", if on { "engaged" } else { "off" })),
+                    None if last_addon_ap.is_some() => log("sim: no add-on autopilot (default AUTOPILOT MASTER only)"),
+                    None => {}
+                }
+                last_addon_ap = addon;
             }
             // the whole route: its version in every packet, the waypoints every 2 s (the Mac keeps the last list)
             m.insert("route_v".into(), json!(route_v));
