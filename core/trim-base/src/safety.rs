@@ -60,6 +60,11 @@ pub mod pid {
     pub const MAX_BLOCK: u8 = 80;
     /// Set Effect is 22 bytes on the AB6, report id included.
     pub const SET_EFFECT_LEN: usize = 22;
+    /// The longest an effect may run, start delay included, so it ends on its own if Trim stops talking.
+    /// Trim's own effects run 3000 ms and are restarted every second.
+    pub const MAX_EFFECT_MS: u16 = 5000;
+    /// Effect Operation loop count for a start: once. 255 would be infinite.
+    pub const LOOP_ONCE: u8 = 1;
 }
 
 /// One thing about to go to the base.
@@ -90,6 +95,9 @@ pub enum Refusal {
     OutOfRange(String),
     /// The connection was opened read-only (the probe): no writes at all.
     ReadOnly,
+    /// A PID effect that would not end on its own within [`pid::MAX_EFFECT_MS`]: infinite or too long a duration,
+    /// a start delay or trigger repeat, or a loop count other than once.
+    NoExpiry(String),
 }
 
 impl fmt::Display for Refusal {
@@ -102,6 +110,7 @@ impl fmt::Display for Refusal {
             Refusal::WrongWidth(s) => write!(f, "wrong width: {s}"),
             Refusal::OutOfRange(s) => write!(f, "out of range: {s}"),
             Refusal::ReadOnly => write!(f, "opened read-only: writes are refused"),
+            Refusal::NoExpiry(s) => write!(f, "the effect would not end on its own within {} ms: {s}", pid::MAX_EFFECT_MS),
         }
     }
 }
@@ -290,8 +299,17 @@ fn check_pid_output(r: &[u8]) -> Result<(), Refusal> {
             if r[2] != pid::ET_CONSTANT {
                 return Err(Refusal::NotDocumented(what()));
             }
+            // [3..5] duration, [5..7] trigger repeat interval, [7..9] sample period, [9..11] start delay (ms, LE).
+            // Every effect must end on its own: a finite duration (0xFFFF is infinite, and 0 is left to the
+            // firmware, so neither), no trigger repeat, and delay + duration within MAX_EFFECT_MS. Trim's 3 s
+            // release then holds whatever a caller does.
+            let le = |i: usize| u16::from_le_bytes([r[i], r[i + 1]]);
+            let (duration, repeat, delay) = (le(3), le(5), le(9));
+            if duration == 0 || duration as u32 + delay as u32 > pid::MAX_EFFECT_MS as u32 || repeat != 0 {
+                return Err(Refusal::NoExpiry(what()));
+            }
             // [11] gain, [12] trigger button (none), [13] axes and direction enable, [14..16] direction 0–35999
-            let dir = u16::from_le_bytes([r[14], r[15]]);
+            let dir = le(14);
             if r[12] != 0xFF || r[13] & !0b111 != 0 || dir > 35999 {
                 return Err(Refusal::OutOfRange(what()));
             }
@@ -304,8 +322,13 @@ fn check_pid_output(r: &[u8]) -> Result<(), Refusal> {
         pid::EFFECT_OP => {
             len(4)?;
             block_ok(r[1])?;
-            // 1 start, 2 start solo, 3 stop
-            if (1..=3).contains(&r[2]) { Ok(()) } else { Err(Refusal::OutOfRange(what())) }
+            // [2] 1 start, 2 start solo, 3 stop; [3] loop count: a start runs exactly once (255 would loop
+            // forever, and 2+ would outlast the duration), a stop carries 0 or 1
+            match (r[2], r[3]) {
+                (1 | 2, pid::LOOP_ONCE) | (3, 0..=1) => Ok(()),
+                (1..=3, _) => Err(Refusal::NoExpiry(what())),
+                _ => Err(Refusal::OutOfRange(what())),
+            }
         }
         pid::BLOCK_FREE => {
             len(2)?;
@@ -484,6 +507,7 @@ mod tests {
         eff[0] = 0x11;
         eff[1] = 1;
         eff[2] = 1;
+        eff[3..5].copy_from_slice(&3000u16.to_le_bytes());
         eff[12] = 0xFF;
         eff[13] = 0b111;
         eff[14..16].copy_from_slice(&27000u16.to_le_bytes());
@@ -497,6 +521,54 @@ mod tests {
         let mut axes = eff;
         axes[13] = 0b1000;
         assert!(matches!(out(&axes), Err(Refusal::OutOfRange(_))));
+    }
+
+    /// A valid Set Effect, as Trim sends it: block 1, constant, 3000 ms, polar push right.
+    fn set_effect() -> [u8; 22] {
+        let mut eff = [0u8; 22];
+        eff[0] = pid::SET_EFFECT;
+        eff[1] = 1;
+        eff[2] = pid::ET_CONSTANT;
+        eff[3..5].copy_from_slice(&3000u16.to_le_bytes());
+        eff[11] = 255;
+        eff[12] = 0xFF;
+        eff[13] = 0b111;
+        eff[14..16].copy_from_slice(&27000u16.to_le_bytes());
+        eff
+    }
+
+    #[test]
+    fn rule_every_effect_ends_on_its_own() {
+        let with = |at: usize, v: u16| {
+            let mut e = set_effect();
+            e[at..at + 2].copy_from_slice(&v.to_le_bytes());
+            out(&e)
+        };
+        assert_eq!(out(&set_effect()), Ok(()));
+        // duration: 1–5000 ms; 0xFFFF is infinite, 0 is left to the firmware
+        assert_eq!(with(3, 1), Ok(()));
+        assert_eq!(with(3, 5000), Ok(()));
+        assert!(matches!(with(3, 0xFFFF), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(with(3, 5001), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(with(3, 0), Err(Refusal::NoExpiry(_))));
+        // trigger repeat interval: none
+        assert!(matches!(with(5, 1), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(with(5, 0xFFFF), Err(Refusal::NoExpiry(_))));
+        // start delay: delay + duration within 5000 ms
+        assert_eq!(with(9, 2000), Ok(()));
+        assert!(matches!(with(9, 2001), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(with(9, 0xFFFF), Err(Refusal::NoExpiry(_))));
+        // Effect Operation: a start loops exactly once; 255 is infinite
+        assert_eq!(out(&[0x1A, 1, 1, 1]), Ok(()));
+        assert_eq!(out(&[0x1A, 1, 2, 1]), Ok(()));
+        assert!(matches!(out(&[0x1A, 1, 1, 255]), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(out(&[0x1A, 1, 2, 255]), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(out(&[0x1A, 1, 1, 2]), Err(Refusal::NoExpiry(_))));
+        assert!(matches!(out(&[0x1A, 1, 1, 0]), Err(Refusal::NoExpiry(_))));
+        // a stop carries 0 or 1
+        assert_eq!(out(&[0x1A, 1, 3, 0]), Ok(()));
+        assert_eq!(out(&[0x1A, 1, 3, 1]), Ok(()));
+        assert!(matches!(out(&[0x1A, 1, 3, 255]), Err(Refusal::NoExpiry(_))));
     }
 
     #[test]

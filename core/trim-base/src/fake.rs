@@ -150,6 +150,9 @@ impl HidDevice for FakeHid {
     }
 }
 
+/// A test's look at each frame as the fake receives it.
+pub type FrameHook = Box<dyn FnMut(&Frame) + Send>;
+
 /// The fake serial side's state, shared between the link the Base owns and the test.
 pub struct SerialState {
     /// (device, address bytes) → value bytes.
@@ -162,6 +165,8 @@ pub struct SerialState {
     pub silent: bool,
     pub motor_calibration: Option<i32>,
     pub grip_calibrating: bool,
+    /// Called with every frame as it arrives (after it is recorded): lets a test see what else had happened by then.
+    pub on_frame: Option<FrameHook>,
     outbox: VecDeque<u8>,
     parser: FrameParser,
 }
@@ -185,6 +190,10 @@ impl SerialState {
             panic!("the gate let through a refused frame {f:02X?}: {e}");
         }
         self.frames.push(f.clone());
+        if let Some(mut hook) = self.on_frame.take() {
+            hook(&f);
+            self.on_frame = Some(hook);
+        }
         if self.silent {
             return;
         }
@@ -318,6 +327,7 @@ impl Default for SerialState {
             silent: false,
             motor_calibration: None,
             grip_calibrating: false,
+            on_frame: None,
             outbox: VecDeque::new(),
             parser: FrameParser::default(),
         }

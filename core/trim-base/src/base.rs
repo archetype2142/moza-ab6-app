@@ -115,6 +115,13 @@ pub struct Base {
     twist_deadzone: Mutex<f64>,
     /// Stop pressed: the force gate stays closed until `resume`.
     halted: AtomicBool,
+    /// Held while the force gate is opened or closed together with a decision about `halted`: `halt` closing it,
+    /// `resume` opening it, and `set` checking `halted` and reopening it, so a settings write can never reopen the
+    /// gate just after a halt. Never held across an Ffb call.
+    gate: Mutex<()>,
+    /// Tests: runs inside `set` after it decided to reopen the gate, before the reopen goes out.
+    #[cfg(test)]
+    pub(crate) before_reopen: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Base {
@@ -150,6 +157,9 @@ impl Base {
             input: Mutex::new(InputState { raw: StickState::default(), count: 0, window_start: Instant::now(), last_rate: 0 }),
             twist_deadzone: Mutex::new(0.0),
             halted: AtomicBool::new(false),
+            gate: Mutex::new(()),
+            #[cfg(test)]
+            before_reopen: Mutex::new(None),
         }
     }
 
@@ -264,6 +274,7 @@ impl Base {
         self.ffb.stop_all();
     }
 
+    /// A short test push, at most [`crate::ffb::MAX_PULSE_MS`] long whatever `ms` asks.
     pub fn pulse(&self, x: f64, y: f64, ms: u16) {
         self.ffb.pulse(x, y, ms);
     }
@@ -286,15 +297,22 @@ impl Base {
         self.ffb.status()
     }
 
-    /// The emergency stop: Trim's effects stop, then the base's own force gate closes (the stick goes loose) and
-    /// stays closed until `resume`.
+    /// The emergency stop: the base's own force gate closes first (the stick goes loose; one serial write, no
+    /// wait on the force loop, which can hold the Ffb for a reset), then Trim's effects stop. The gate stays
+    /// closed until `resume`. Effects are stopped even when the settings port is gone.
     pub fn halt(&self) -> Result<()> {
+        // seen at once by a `set` about to reopen the gate; the lock orders this close after any reopen in flight
         self.halted.store(true, Ordering::SeqCst);
+        let closed = {
+            let _g = Self::lock(&self.gate);
+            self.serial().and_then(|s| s.set(BaseParam::ForceGate, 1))
+        };
         self.ffb.stop_all();
-        self.serial()?.set(BaseParam::ForceGate, 1)
+        closed
     }
 
     pub fn resume(&self) -> Result<()> {
+        let _g = Self::lock(&self.gate);
         self.halted.store(false, Ordering::SeqCst);
         self.serial()?.set(BaseParam::ForceGate, 0)
     }
@@ -325,6 +343,7 @@ impl Base {
         }
         let s = self.serial()?;
         if p == BaseParam::ForceGate {
+            let _g = Self::lock(&self.gate);
             if v == 0 {
                 self.halted.store(false, Ordering::SeqCst);
             }
@@ -338,10 +357,19 @@ impl Base {
             s.set(BaseParam::ForceGate, 1)?;
         }
         let r = s.set(p, v);
-        if was_open && !self.halted() {
-            let reopened = s.set(BaseParam::ForceGate, 0);
-            r?;
-            return reopened;
+        if was_open {
+            // the check and the reopen under one lock: a halt either lands before (and the gate stays closed) or
+            // waits and closes it again after
+            let _g = Self::lock(&self.gate);
+            if !self.halted() {
+                #[cfg(test)]
+                if let Some(h) = Self::lock(&self.before_reopen).as_ref() {
+                    h();
+                }
+                let reopened = s.set(BaseParam::ForceGate, 0);
+                r?;
+                return reopened;
+            }
         }
         r
     }

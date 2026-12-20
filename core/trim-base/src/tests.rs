@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::fake::{FakeBase, Sent};
-use crate::ffb::{EFFECT_MS, REFRESH, RETRY_AFTER};
+use crate::ffb::{EFFECT_MS, MAX_PULSE_MS, REFRESH, RETRY_AFTER};
 use crate::lights::{GripLight, GripPart, Rgb, RowSetting};
 use crate::param::BaseParam;
 use crate::safety::{group, pid, Refusal, BASE, GRIP};
@@ -227,6 +227,34 @@ fn pulse_uses_its_own_effects() {
 }
 
 #[test]
+fn pulse_is_capped_inside_trim_base() {
+    let f = FakeBase::new();
+    f.base.enable_force(0.5);
+    f.hid.clear();
+    f.base.pulse(1.0, 1.0, 60_000);
+    f.base.pulse(1.0, 1.0, u16::MAX); // 0xFFFF would be an infinite effect
+    f.base.pulse(1.0, 1.0, 0);
+    let durations: Vec<u16> = effects(&f.hid.outputs()).iter().map(|e| e.1).collect();
+    assert_eq!(durations, [MAX_PULSE_MS, MAX_PULSE_MS, MAX_PULSE_MS, MAX_PULSE_MS, 1, 1]);
+    assert_eq!(MAX_PULSE_MS, 1000);
+}
+
+#[test]
+fn every_effect_trim_sends_ends_on_its_own() {
+    let f = FakeBase::new();
+    f.base.enable_force(1.0);
+    f.base.stream([0.5, -0.3], [0.1, 0.0], 1.0);
+    f.base.pulse(-1.0, 1.0, 500);
+    let outs = f.hid.outputs();
+    for (_, duration, _, _) in effects(&outs) {
+        assert!((1..=pid::MAX_EFFECT_MS).contains(&duration), "{duration}");
+    }
+    for r in outs.iter().filter(|r| r[0] == pid::EFFECT_OP) {
+        assert!(r[3] <= 1, "{r:02X?}");
+    }
+}
+
+#[test]
 fn dropping_an_enabled_base_stops_force() {
     let f = FakeBase::new();
     let hid = f.hid.clone();
@@ -325,6 +353,64 @@ fn halt_keeps_the_gate_closed() {
     f.base.resume().unwrap();
     assert_eq!(f.serial().reg(BASE, &[0xDE]), Some(&vec![0, 0]));
     assert!(!f.base.halted());
+}
+
+#[test]
+fn halt_closes_the_gate_before_stopping_effects() {
+    let f = FakeBase::new();
+    f.base.enable_force(1.0);
+    f.base.stream([0.5, 0.0], [0.0, 0.0], 1.0);
+    f.hid.clear();
+    // when the gate-close frame reaches the base, how many HID reports had gone out since the halt?
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (hid, at_close) = (f.hid.clone(), seen.clone());
+    f.serial().on_frame = Some(Box::new(move |fr| {
+        if fr.group == group::SET && fr.payload == [0xDE, 0, 1] {
+            *at_close.lock().unwrap() = Some(hid.outputs().len());
+        }
+    }));
+    f.base.halt().unwrap();
+    assert_eq!(*seen.lock().unwrap(), Some(0), "an effect report went out before the gate closed");
+    // then the effects stopped
+    assert_eq!(f.hid.outputs()[0], vec![0x1C, 3]);
+    assert_eq!(f.serial().reg(BASE, &[0xDE]), Some(&vec![0, 1]));
+}
+
+#[test]
+fn halt_stops_effects_without_a_settings_port() {
+    let hid = crate::fake::FakeHid::new();
+    let base = crate::Base::from_devices(Some(hid.clone()), None, false).with_fast_reset();
+    base.enable_force(1.0);
+    base.stream([0.5, 0.0], [0.0, 0.0], 1.0);
+    hid.clear();
+    assert!(base.halt().is_err());
+    assert!(base.halted());
+    assert_eq!(hid.outputs()[0], vec![0x1C, 3]);
+}
+
+#[test]
+fn a_halt_during_a_settings_write_keeps_the_gate_closed() {
+    // `set` has checked `halted` and is about to reopen the gate when Stop is pressed on another thread
+    let f = FakeBase::new();
+    assert_eq!(f.serial().reg(BASE, &[0xDE]), Some(&vec![0, 0]));
+    let (at_reopen_tx, at_reopen) = std::sync::mpsc::channel::<()>();
+    let (halted_tx, halted_rx) = std::sync::mpsc::channel::<()>();
+    let halted_rx = std::sync::Mutex::new(halted_rx);
+    *f.base.before_reopen.lock().unwrap() = Some(Box::new(move || {
+        let _ = at_reopen_tx.send(());
+        // give the halt every chance to finish before the reopen goes out
+        let _ = halted_rx.lock().unwrap().recv_timeout(Duration::from_millis(200));
+    }));
+    std::thread::scope(|s| {
+        let writer = s.spawn(|| f.base.set(BaseParam::Spring, 40));
+        at_reopen.recv_timeout(Duration::from_secs(5)).expect("set never reached the reopen");
+        f.base.halt().unwrap();
+        let _ = halted_tx.send(());
+        writer.join().unwrap().unwrap();
+    });
+    assert!(f.base.halted());
+    assert_eq!(f.serial().reg(BASE, &[0xDE]), Some(&vec![0, 1]), "the write reopened the gate after Stop");
+    assert_eq!(f.serial().reg(BASE, &[0xAF]), Some(&vec![0, 40]));
 }
 
 #[test]
