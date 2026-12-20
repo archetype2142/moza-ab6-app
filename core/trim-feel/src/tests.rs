@@ -1224,3 +1224,35 @@ fn braking_deceleration_pushes_the_stick_forward() {
     let mut r = Run::new(SimData { az: -20.0, on_ground: false, ..roll }, feel);
     assert_eq!(r.steps(100).parts.controls, V2::default());
 }
+
+#[test]
+fn dcs_titles_pick_the_su25t_and_the_tf51d() {
+    // DCS's unit types: the user's main DCS aircraft, and the TF-51D trainer (a P-51 warbird)
+    assert_eq!(crate::profile::matching("Su-25T").unwrap().id, "su25");
+    assert_eq!(crate::profile::matching("Su-25").unwrap().id, "su25");
+    assert_eq!(crate::profile::matching("TF-51D").unwrap().id, "warbird");
+    assert_eq!(crate::profile::matching("P-51D-30-NA").unwrap().id, "warbird");
+    let su = find("su25").feel;
+    assert_eq!((su.onset_aoa, su.stall_aoa, su.g_range, su.stall_on_warning), (12.0, 18.0, 5.5, false));
+}
+
+#[test]
+fn profile_aoa_numbers_when_the_sim_gives_no_stall_aoa() {
+    // DCS: stall_aoa 0. The F-16's 18/24 instead of Trim's 12/16
+    let f16 = SimFeel { buffet: 0.0, ..quiet().aoa(18.0, 24.0) };
+    let at = |aoa: f64, f: SimFeel| {
+        let mut r = Run::new(SimData { aoa, stall_aoa: 0.0, ..cruise() }, f);
+        let o = r.steps(300);
+        (o.status.live.unwrap().onset, o.status.stall)
+    };
+    let (onset, stall) = at(21.0, f16);
+    assert!(near(onset, 0.5, 1e-6) && stall < 1e-9, "{onset} {stall}");
+    let (onset, stall) = at(25.5, f16);
+    assert!(near(onset, 1.0, 1e-6) && near(stall, 0.5, 1e-3), "{onset} {stall}");
+    // without profile numbers: Trim's 12/16 as before
+    let (onset, _) = at(14.0, quiet());
+    assert!(near(onset, 0.5, 1e-6), "{onset}");
+    // the sim's own stall AoA still wins when it gives one (MSFS)
+    let mut r = Run::new(SimData { aoa: 21.0, stall_aoa: 16.0, ..cruise() }, SimFeel { stall_on_warning: false, ..f16 });
+    assert!(r.steps(300).status.stall > 0.9);
+}

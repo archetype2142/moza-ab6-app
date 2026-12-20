@@ -47,6 +47,10 @@ pub struct SimFeel {
     pub shaker_aoa: f64,
     /// The shaker's rate, Hz (5…30; 0 = 26).
     pub shaker_hz: f64,
+    /// When the sim gives no stall AoA (DCS): the buffet's onset and the stall, degrees (0 = Trim's 12°/16°).
+    /// Starting points from MOZA's presets: default 12/18, F-16 18/24, UH-1H 10/15, P-51 14/20.
+    pub onset_aoa: f64,
+    pub stall_aoa: f64,
 }
 
 impl Default for SimFeel {
@@ -73,6 +77,8 @@ impl Default for SimFeel {
             rate_damping: 0.0,
             shaker_aoa: 0.0,
             shaker_hz: 0.0,
+            onset_aoa: 0.0,
+            stall_aoa: 0.0,
         }
     }
 }
@@ -113,7 +119,8 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
     // guns keeps SimFeel's default: no profile sets it
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
               g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
-              rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0 }
+              rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0,
+              onset_aoa: 0.0, stall_aoa: 0.0 }
 }
 
 impl SimFeel {
@@ -128,6 +135,11 @@ impl SimFeel {
     pub const fn shaker_at(self, shaker_aoa: f64, shaker_hz: f64) -> SimFeel {
         SimFeel { shaker_aoa, shaker_hz, ..self }
     }
+
+    /// The buffet's onset and the stall AoA (degrees) for sims that don't give one (DCS).
+    pub const fn aoa(self, onset_aoa: f64, stall_aoa: f64) -> SimFeel {
+        SimFeel { onset_aoa, stall_aoa, ..self }
+    }
 }
 
 /// `AircraftProfile.all`, in the Swift's order (the first match wins).
@@ -141,7 +153,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "f16", name: "F-16C Viper",
         detail: "Fly-by-wire side stick: very firm centre that barely gives, heavy per G up to 9 G, light with speed.",
         matches: &["f-16", "f16"],
-        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.15) },
+        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.15).aoa(18.0, 24.0) },
     AircraftProfile { id: "a10", name: "A-10C Warthog",
         detail: "Hydraulic, conventional stick: solid centre, stiffens with speed, a big buffet before the stall, two fans humming behind you.",
         matches: &["a-10", "a10"],
@@ -150,18 +162,23 @@ pub static PROFILES: &[AircraftProfile] = &[
         detail: "Heavy mechanical stick: firm, loads up with G and speed, wing rock and buffet at high AoA.",
         matches: &["f-14", "f14"],
         feel: make(0.55, 0.85, 6.5, 0.65, 0.5, 0.6, 0.9, 0.75, 0.5, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5) },
+    // The user's main DCS aircraft. No MOZA preset exists for it: MOZA's default AoA numbers (12/18).
+    AircraftProfile { id: "su25", name: "Su-25T Frogfoot",
+        detail: "Armoured attack jet: a heavy mechanical elevator, boosted ailerons, firm with speed and G up to 6.5 G, a deep buffet before the stall.",
+        matches: &["su-25", "su25"],
+        feel: make(0.5, 0.75, 5.5, 0.65, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5).aoa(12.0, 18.0) },
     AircraftProfile { id: "warbird", name: "Warbird (P-51, Spitfire, Bf 109, Fw 190…)",
         detail: "Cable-driven fighter: light centre, very heavy at speed, a strong stall buffet, the big piston engine pounding through the stick.",
         matches: &["p-51", "tf-51", "spitfire", "bf-109", "fw-190", "p-47", "mosquito", "i-16"],
-        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6) },
+        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6).aoa(14.0, 20.0) },
     AircraftProfile { id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
         detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the rotor's beat through everything.",
         matches: &["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
-        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3) },
+        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3).aoa(10.0, 15.0) },
     AircraftProfile { id: "c172", name: "Cessna 172 Skyhawk",
         detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, the engine's beat and a bumpy fixed-gear roll.",
         matches: &["172", "skyhawk"],
-        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.6, 0.5) },
+        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.6, 0.5).aoa(12.0, 17.0) },
     AircraftProfile { id: "sf50", name: "Cirrus Vision Jet G2",
         detail: "Personal jet: medium weight, firm at speed, smooth turbine, gear that rumbles and clunks.",
         matches: &["vision", "sf50"],

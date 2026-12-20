@@ -397,6 +397,10 @@ impl Flight {
                     onset = clamp01((r - 0.8) / 0.2);
                     stalled = clamp01((r - 1.0) / 0.15);
                 }
+            } else if f.stall_aoa > f.onset_aoa && f.onset_aoa > 0.0 {
+                // Trim's own (not in the Swift): the profile's onset and stall AoA, for sims that give none (DCS)
+                onset = clamp01((d.aoa - f.onset_aoa) / (f.stall_aoa - f.onset_aoa));
+                stalled = clamp01((d.aoa - f.stall_aoa) / 3.0);
             } else {
                 onset = clamp01((d.aoa - 12.0) / 4.0);
                 stalled = clamp01((d.aoa - 16.0) / 3.0);
