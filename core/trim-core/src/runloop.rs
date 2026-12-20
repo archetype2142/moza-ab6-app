@@ -424,6 +424,15 @@ impl Loop {
                 _ => None,
             }
         };
+        // a status line every 10 s, so a run nobody is watching can still be checked (trim-core.log)
+        if (now / 10.0).floor() != ((now - 1.0) / 10.0).floor() {
+            let s = me.lock();
+            crate::log(&format!(
+                "status: connected {} reports/s {} stick {:+.3},{:+.3} force on {} now {:+.3},{:+.3} live {} dcs {} serial {} ffb error {}",
+                s.connected, s.reports_per_sec, s.raw_xy[0], s.raw_xy[1], s.force_on, s.force_now[0], s.force_now[1],
+                s.live_now, s.dcs_active, s.serial_ready, s.force_error.as_deref().unwrap_or("none")
+            ));
+        }
         if let Some(lines) = log {
             let _ = std::fs::create_dir_all(&me.log_dir);
             let _ = std::fs::write(me.log_dir.join("msfs-force.txt"), lines.join("\n") + "\n");

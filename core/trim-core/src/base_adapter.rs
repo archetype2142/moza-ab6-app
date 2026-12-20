@@ -89,8 +89,29 @@ fn their_rgb(c: Rgb) -> trim_base::Rgb {
     trim_base::Rgb::new(c.r, c.g, c.b)
 }
 
+/// trim-core's BaseParam to trim-base's, by variant. (2026-12-20: this went through the keys, but trim-core's are the
+/// Mac app's camelCase UserDefaults names and trim-base's are snake_case, so it panicked on the real base.)
 fn param(p: BaseParam) -> trim_base::BaseParam {
-    trim_base::BaseParam::from_key(p.key()).expect("trim-base knows every BaseParam")
+    use trim_base::BaseParam as B;
+    match p {
+        BaseParam::Overall => B::Overall,
+        BaseParam::MaxTorque => B::MaxTorque,
+        BaseParam::Spring => B::Spring,
+        BaseParam::Damper => B::Damper,
+        BaseParam::Inertia => B::Inertia,
+        BaseParam::Friction => B::Friction,
+        BaseParam::GameGain => B::GameGain,
+        BaseParam::StrengthRoll => B::StrengthRoll,
+        BaseParam::StrengthPitch => B::StrengthPitch,
+        BaseParam::RestRoll => B::RestRoll,
+        BaseParam::RestPitch => B::RestPitch,
+        BaseParam::AdaptiveCentering => B::AdaptiveCentering,
+        BaseParam::ForceGate => B::ForceGate,
+        BaseParam::WorkMode => B::WorkMode,
+        BaseParam::ShifterLayout => B::ShifterLayout,
+        BaseParam::ShiftAssist => B::ShiftAssist,
+        BaseParam::ShiftResistance => B::ShiftResistance,
+    }
 }
 
 fn row_setting(cmd: u8) -> Option<RowSetting> {
