@@ -46,6 +46,9 @@ pub struct Cfg {
     /// Its ratio, 0…1 (absent = 1, "Full").
     #[serde(default = "one", rename = "trimFollowRatio")]
     pub trim_follow_ratio: f64,
+    /// trim-core's recorder: `FeelOptions` with its own snake_case keys (absent: the defaults).
+    #[serde(default)]
+    pub options: Option<trim_feel::FeelOptions>,
 }
 
 fn one() -> f64 {
@@ -306,6 +309,7 @@ pub fn check_swift(rec: &SwiftRecording, seed: u64, tol: SwiftTolerance) -> Swif
                 i.profile = c.sim_feel;
                 i.trim_follow = c.trim_follow;
                 i.trim_follow_ratio = c.trim_follow_ratio;
+                i.options = c.options.unwrap_or_default();
             }
             SwiftLine::Sim { t, obj } => {
                 let bytes = serde_json::to_vec(obj).unwrap_or_default();
@@ -615,5 +619,20 @@ mod tests {
         // replaying it: one packet, one status packet skipped, one DCS line
         let rep = check_swift(&r, 1, SwiftTolerance::default());
         assert_eq!((rep.packets, rep.status_packets, rep.ffb_lines, rep.ticks), (1, 1, 1, 1));
+        // the Swift's cfg has no trim follow or options: off, and the defaults
+        assert!(!c.trim_follow && c.trim_follow_ratio == 1.0 && c.options.is_none());
+    }
+
+    #[test]
+    fn reads_trim_cores_cfg_extras() {
+        let line = r#"{"k":"cfg","t":1.0,"trimFollow":true,"trimFollowRatio":0.2,"options":{"dyn_pressure":false,"travel_shrink":true,"rate_damping":false}}"#;
+        let r = read_swift(line).unwrap();
+        let SwiftLine::Cfg(c) = &r.lines[0] else { panic!() };
+        assert!(c.trim_follow && c.trim_follow_ratio == 0.2);
+        assert_eq!(c.options, Some(trim_feel::FeelOptions { dyn_pressure: false, travel_shrink: true, rate_damping: false }));
+        // a key missing inside options takes its default
+        let r = read_swift(r#"{"k":"cfg","t":1.0,"options":{"travel_shrink":true}}"#).unwrap();
+        let SwiftLine::Cfg(c) = &r.lines[0] else { panic!() };
+        assert_eq!(c.options, Some(trim_feel::FeelOptions { travel_shrink: true, ..Default::default() }));
     }
 }
