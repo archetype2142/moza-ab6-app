@@ -5,451 +5,1148 @@
 <title>Trim</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { --bg:#0b0d10; --panel:#14181d; --line:#232a32; --text:#e8edf2; --dim:#8a96a3; --cyan:#35d0f5; --green:#3ddc84; --amber:#ffb020; --red:#ff4d4d; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
-  main { padding: 14px; display:grid; gap: 12px; }
-  .row { display:flex; gap:10px; align-items:center; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
-  h2 { margin:0 0 8px; font-size:12px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
-  .links { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
-  .link { display:flex; gap:8px; align-items:flex-start; }
-  .dot { width:9px; height:9px; border-radius:50%; margin-top:5px; flex:none; background:#444; }
-  .ok { background:var(--green); } .warn { background:var(--amber); } .bad { background:var(--red); }
-  .link b { display:block; font-weight:600; } .link span { color:var(--dim); font-size:12px; }
-  button { font: inherit; color:var(--text); background:#1f262e; border:1px solid #2e3843; border-radius:8px; padding:8px 14px; cursor:pointer; }
-  button:hover { background:#27303a; }
-  #stop { background:#5a1414; border-color:#8a2020; font-weight:700; flex:1; padding:12px; font-size:16px; }
-  #stop.resume { background:#14432a; border-color:#1f6b42; }
-  .hint { color:var(--dim); font-size:12px; }
-  .num { font-variant-numeric: tabular-nums; }
-  select { font:inherit; color:var(--text); background:#1f262e; border:1px solid #2e3843; border-radius:8px; padding:7px; width:100%; }
-  .slider { display:grid; grid-template-columns: 150px 1fr 44px; gap:8px; align-items:center; margin:5px 0; }
-  .slider label { color:var(--dim); }
-  input[type=range] { width:100%; accent-color: var(--cyan); }
-  .val { color:var(--cyan); text-align:right; }
-  .bars { display:grid; grid-template-columns: 70px 1fr; gap:6px 8px; align-items:center; }
-  .bar { position:relative; height:10px; background:#0e1114; border:1px solid var(--line); border-radius:5px; overflow:hidden; }
-  .bar i { position:absolute; top:0; bottom:0; background:var(--cyan); }
-  .bar .mid { position:absolute; left:50%; top:0; bottom:0; width:1px; background:#3a4450; }
-  .note { color:var(--amber); }
-  .toggles { display:flex; gap:18px; margin-top:8px; }
-  .toggles label { display:flex; gap:6px; align-items:center; cursor:pointer; }
-  .tabbar { display:flex; gap:6px; flex-wrap:wrap; }
-  .tabbar button.on { background:#16384a; border-color:var(--cyan); color:var(--cyan); }
-  .tabbar .deck { margin-left:auto; }
-  .page { display:grid; gap:12px; }
-  .kv { display:flex; justify-content:space-between; gap:10px; padding:2px 0; } .kv span:first-child { color:var(--dim); }
-  .keysgrid { display:grid; grid-template-columns: 1fr 1fr; gap:6px 24px; }
-  .keyrow { display:flex; align-items:center; gap:8px; }
-  .keyrow b { width:22px; text-align:center; background:#1f262e; border-radius:5px; padding:2px 0; }
-  input[type=color] { width:38px; height:28px; padding:0; border:1px solid #2e3843; border-radius:6px; background:none; cursor:pointer; }
-  select.small { width:auto; padding:4px 6px; }
-  .chips { display:flex; flex-wrap:wrap; gap:5px; min-height:26px; }
-  .chip { background:#1f262e; border:1px solid #2e3843; border-radius:6px; padding:2px 8px; font-size:12px; }
-  .chip.on { background:#14432a; border-color:var(--green); }
-  .prog { height:8px; background:#0e1114; border:1px solid var(--line); border-radius:4px; overflow:hidden; } .prog i { display:block; height:100%; background:var(--cyan); }
-  .bind { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); }
-  .warnbox { border:1px solid #6b4a10; background:#2a1f08; border-radius:8px; padding:8px 10px; color:#ffd27a; }
+/* The bay: dark graphite under a desk lamp; flat card strips; amber for anything live, vermilion only for
+   conflict and Stop. The same palette and measures as the Mac app (Sources/UI/Theme.swift). */
+@font-face { font-family: "Inter"; font-weight: 100 900; font-display: block; src: url("/fonts/inter.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: block; src: url("/fonts/mono.woff2") format("woff2"); }
+:root {
+  --ground:#141719; --rail:#1D2124; --well:#0F1213; --plate:#1B1F21; --rule:#2C3235; --rule-soft:#23282B;
+  --side:#1F2326;
+  --ink:#F3EFE4; --ink2:#B9B6AC; --ink3:#80877F; --ink4:#5C635E;
+  --live:#F2B33D; --stop:#C8402C; --conflict:#E0533C; --ok:#86C77F;
+  --strip-key:#E9DCB8; --strip-mouse:#BCD3E4; --strip-macro:#EFC0AD; --strip-pc:#C6DCC0; --strip-ink:#1F2325;
+  --link:#419CFF; --control:#2A2F32; --control-hi:#32383B; --control-edge:#3A4145;
+  --sans:"Inter", system-ui, sans-serif; --mono:"JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--ground); color:var(--ink); font:13px/1.35 var(--sans); overflow:hidden;
+  -webkit-font-smoothing:antialiased; font-feature-settings:"cv05", "cv08"; }
+::selection { background:rgba(242,179,61,.32); color:var(--ink); }
+:focus-visible { outline:2px solid rgba(65,156,255,.75); outline-offset:1px; }
+::-webkit-scrollbar { width:11px; height:11px; } ::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:#383E42; border-radius:6px; border:3px solid transparent; background-clip:padding-box; }
+::-webkit-scrollbar-thumb:hover { background:#4A5155; border:3px solid transparent; background-clip:padding-box; }
+button, input, select { font:inherit; color:inherit; }
+.mono { font-family:var(--mono); font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+
+/* ---- the window ---- */
+.app { display:grid; grid-template-columns: 200px 1fr; height:100vh; }
+.sidebar { background:var(--side); border-right:1px solid #111416; display:flex; flex-direction:column; padding:10px 10px 0; min-height:0; }
+.brand { display:flex; align-items:center; gap:8px; padding:4px 10px 14px; color:var(--ink2); font-size:12px; font-weight:600; letter-spacing:.01em; }
+.brand svg { color:var(--live); }
+.nav { display:flex; flex-direction:column; gap:2px; }
+.nav button { display:flex; align-items:center; gap:9px; height:30px; padding:0 10px; border-radius:6px; border:1px solid transparent;
+  background:none; color:var(--ink2); font-size:13px; text-align:left; cursor:default; }
+.nav button svg { width:18px; color:var(--ink3); flex:none; }
+.nav button:hover { background:var(--rail); }
+.nav button.on { background:var(--plate); border-color:var(--rule); color:var(--ink); font-weight:600; }
+.nav button.on svg { color:var(--live); }
+.nav .tail { margin-left:auto; width:6px; height:6px; border-radius:50%; }
+.device { margin-top:auto; padding:12px; display:flex; gap:8px; align-items:flex-start; }
+.device .dot { width:7px; height:7px; border-radius:50%; background:var(--ink4); margin-top:5px; flex:none; }
+.device b { display:block; font-size:11.5px; font-weight:500; color:var(--ink2); }
+.device span { display:block; font-family:var(--mono); font-size:10.5px; color:var(--ink3); margin-top:2px; }
+.quit { margin:0 12px 12px; align-self:flex-start; background:none; border:0; padding:0; color:var(--ink3); font-size:11.5px; cursor:default; }
+.quit:hover { color:var(--ink2); }
+
+.detail { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.toolbar { height:44px; flex:none; display:flex; align-items:center; gap:8px; padding:0 14px 0 20px; border-bottom:1px solid #101315; background:var(--ground); }
+.toolbar h1 { margin:0; font-size:13px; font-weight:700; color:var(--ink); letter-spacing:.005em; }
+.toolbar .grow { flex:1; }
+.pages { flex:1; min-height:0; position:relative; }
+.page { position:absolute; inset:0; display:none; }
+.page.on { display:flex; }
+.vrule { width:1px; background:var(--rule-soft); flex:none; }
+.scroll { overflow:auto; min-height:0; }
+
+/* ---- type and small parts ---- */
+.label { font-size:11.5px; font-weight:600; color:var(--ink3); }
+.h-page { font-size:17px; font-weight:600; color:var(--ink); margin:0; }
+.h-big { font-size:22px; font-weight:600; color:var(--ink); margin:0; }
+.sub { font-size:12.5px; color:var(--ink3); margin:4px 0 0; }
+.hint { font-size:11.5px; color:var(--ink3); }
+.faint { font-size:11.5px; color:var(--ink3); line-height:1.4; }
+.err { font-size:12px; color:var(--conflict); }
+.row { display:flex; align-items:center; gap:10px; }
+.between { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+
+/* grouped rows: plates on a 1px rule */
+.group { display:flex; flex-direction:column; gap:8px; }
+.rows { display:flex; flex-direction:column; gap:1px; background:var(--rule-soft); border:1px solid var(--rule-soft); border-radius:6px; overflow:hidden; }
+.rows.off { opacity:.5; pointer-events:none; }
+.set { display:flex; align-items:center; gap:18px; padding:13px 16px; background:var(--plate); min-height:52px; }
+.rt { width:230px; flex:none; }
+.rt b { display:block; font-size:13px; font-weight:600; color:var(--ink); }
+.rt span { display:block; font-size:11.5px; color:var(--ink3); margin-top:3px; }
+.rt span:empty { display:none; }
+.val { font:600 13px var(--mono); color:var(--ink); width:46px; text-align:right; flex:none; font-variant-numeric:tabular-nums; }
+.val.changed { color:var(--live); }
+.set input[type=range] { flex:1; }
+
+/* controls in the Mac's dark style */
+.btn { height:24px; padding:0 10px; border-radius:5px; border:1px solid var(--control-edge); background:var(--control); color:var(--ink);
+  font-size:12.5px; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:default; white-space:nowrap;
+  box-shadow:0 1px 0 rgba(255,255,255,.04) inset, 0 1px 1.5px rgba(0,0,0,.35); }
+.btn:hover { background:var(--control-hi); } .btn:active { background:#24292C; }
+.btn.lg { height:30px; padding:0 14px; font-size:13px; }
+.btn.prime { background:#3A6FD8; border-color:#4C80E8; }
+.btn.prime:hover { background:#4479E0; }
+.btn:disabled, .link:disabled, select:disabled, input:disabled { opacity:.45; pointer-events:none; }
+.btn svg { width:12px; height:12px; }
+.btn.stop { color:#F07A63; } .btn.stop svg { color:var(--stop); }
+.link { background:none; border:0; padding:0; color:var(--link); font-size:12px; cursor:default; }
+.link:hover { text-decoration:underline; text-underline-offset:2px; }
+select { appearance:none; height:22px; padding:0 24px 0 8px; border-radius:5px; border:1px solid var(--control-edge); background:var(--control)
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' fill='none' stroke='%23B9B6AC' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color:var(--ink); font-size:12.5px; box-shadow:0 1px 1.5px rgba(0,0,0,.35); cursor:default; }
+select.wide { height:26px; width:100%; font-size:13px; }
+select option { background:#2A2F32; color:var(--ink); }
+input[type=text], input[type=number] { height:24px; padding:0 8px; border-radius:5px; border:1px solid var(--control-edge); background:#16191B; color:var(--ink); font-size:12.5px; }
+input[type=range] { appearance:none; background:none; height:16px; margin:0; --p:0%; min-width:60px; }
+input[type=range]::-webkit-slider-runnable-track { height:4px; border-radius:2px; background:linear-gradient(to right, var(--fill, var(--live)) var(--p), #3A4044 var(--p)); }
+input[type=range]::-webkit-slider-thumb { appearance:none; width:15px; height:15px; border-radius:50%; margin-top:-5.5px; background:#E8E5DC;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.4), 0 1px 3px rgba(0,0,0,.5); }
+input[type=range].dim { --fill:var(--ink3); }
+input[type=color] { appearance:none; width:42px; height:22px; padding:2px; border:1px solid var(--control-edge); border-radius:5px; background:var(--control); cursor:default; flex:none; }
+input[type=color]::-webkit-color-swatch-wrapper { padding:0; } input[type=color]::-webkit-color-swatch { border:0; border-radius:3px; }
+.switch { position:relative; display:inline-block; width:32px; height:18px; flex:none; }
+.switch input { position:absolute; opacity:0; inset:0; margin:0; cursor:default; }
+.switch i { position:absolute; inset:0; border-radius:9px; background:#3A4044; transition:background .15s; box-shadow:0 0 0 .5px rgba(0,0,0,.35) inset; }
+.switch i::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#F3F1EA; box-shadow:0 1px 2px rgba(0,0,0,.45); transition:transform .18s cubic-bezier(.2,.8,.2,1); }
+.switch input:checked + i { background:var(--live); }
+.switch input:checked + i::after { transform:translateX(14px); }
+.switch input:focus-visible + i { outline:2px solid rgba(65,156,255,.75); outline-offset:1px; }
+.switch.sm { width:26px; height:15px; } .switch.sm i::after { width:11px; height:11px; } .switch.sm input:checked + i::after { transform:translateX(11px); }
+.check { display:inline-flex; align-items:center; gap:7px; font-size:11.5px; color:var(--ink3); cursor:default; }
+.check input { appearance:none; width:14px; height:14px; margin:0; border-radius:3.5px; border:1px solid #4A5155; background:var(--control); display:grid; place-content:center; }
+.check input:checked { background:#3A82F7; border-color:#3A82F7; }
+.check input:checked::after { content:""; width:8px; height:5px; border:solid #fff; border-width:0 0 1.6px 1.6px; transform:translateY(-1px) rotate(-45deg); }
+.radio { display:flex; flex-direction:column; gap:7px; }
+.radio label { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--ink); }
+.radio input { appearance:none; width:14px; height:14px; margin:0; border-radius:50%; border:1px solid #4A5155; background:var(--control); display:grid; place-content:center; }
+.radio input:checked { background:#3A82F7; border-color:#3A82F7; } .radio input:checked::after { content:""; width:5px; height:5px; border-radius:50%; background:#fff; }
+.seg { display:flex; gap:4px; }
+.seg button { height:22px; padding:0 10px; border-radius:3px; border:1px solid var(--rule); background:var(--rail); color:var(--ink2); font-size:11.5px; cursor:default; }
+.seg button.on { background:var(--ink2); border-color:transparent; color:var(--strip-ink); font-weight:600; }
+.prog { height:5px; border-radius:3px; background:#2E3437; overflow:hidden; } .prog i { display:block; height:100%; background:var(--live); border-radius:3px; transition:width .3s; }
+
+/* ---- Live ---- */
+.live-main { flex:1; min-width:460px; display:flex; flex-direction:column; gap:14px; padding:22px 26px; min-height:0; }
+.plotbox { flex:1; min-height:200px; position:relative; }
+.plotbox canvas { position:absolute; inset:0; width:100%; height:100%; }
+.notconn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); text-align:center; padding:16px 22px; background:var(--rail); border:1px solid var(--rule); border-radius:8px; }
+.notconn b { display:block; font-size:15px; font-weight:600; }
+.notconn span { display:block; font-size:12.5px; color:var(--ink3); margin-top:6px; }
+.tiles { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:1px; background:var(--rule-soft); border:1px solid var(--rule-soft); border-radius:6px; overflow:hidden; }
+.tile { background:var(--plate); padding:9px 12px; min-width:0; }
+.tile .k { font-size:11px; color:var(--ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tile .v { font:600 17px var(--mono); margin:5px 0; white-space:nowrap; overflow:hidden; font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+.tile .v.s { font-size:13px; margin:5px 0 6px; }
+.tile .v.dim { color:var(--ink4); }
+.meter { height:3px; background:var(--rule); position:relative; overflow:hidden; }
+.meter i { position:absolute; top:0; bottom:0; background:var(--live); }
+.meter i.r { background:rgba(92,99,94,.6); }
+.meter i.c { left:50%; width:1px; background:var(--ink3); }
+.tile.thumb { display:flex; align-items:center; gap:12px; }
+.tile.thumb canvas { width:40px; height:40px; flex:none; }
+
+.rack { width:380px; flex:none; display:flex; flex-direction:column; gap:12px; padding:22px 0; min-height:0; }
+.rack-head { display:flex; align-items:center; justify-content:space-between; padding:0 22px; }
+.rack-body { flex:1; min-height:0; overflow:auto; padding:0 22px; }
+.strips { background:var(--well); border:1px solid var(--rule-soft); border-radius:6px; padding:8px 8px 8px 26px; display:flex; flex-direction:column; gap:4px; }
+.strip { position:relative; display:flex; align-items:center; height:32px; padding:0 12px; border-radius:3px; background:var(--rail);
+  border:1px dashed var(--rule); color:var(--ink2); transition:transform .18s cubic-bezier(.3,1.5,.5,1), box-shadow .18s; cursor:default; }
+.strip .c { font:600 12px var(--mono); width:44px; flex:none; }
+.strip .n { flex:1; min-width:0; font-size:12.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.strip .n.none { opacity:.55; }
+.strip .a { font:400 11.5px var(--mono); max-width:170px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:.55; text-align:right; }
+.strip.bound { border:1px solid transparent; color:var(--strip-ink); }
+.strip.bound .a { font-weight:600; opacity:.95; }
+.strip.key { background:var(--strip-key); } .strip.mouse { background:var(--strip-mouse); } .strip.sim { background:var(--strip-pc); }
+.strip.held { background:var(--live); border:1px solid var(--live); color:var(--strip-ink); transform:translateX(-18px); box-shadow:0 3px 8px rgba(0,0,0,.55); }
+.strip.held .a { opacity:.95; }
+.strip.clash { border:2px solid var(--conflict); }
+.strip.sel::after { content:""; position:absolute; inset:-4px; border:2px solid var(--ink); border-radius:5px; pointer-events:none; }
+.empty-rack { padding:16px; border:1px dashed var(--rule); border-radius:4px; }
+.empty-rack b { display:block; font-size:14px; font-weight:600; }
+.empty-rack span { display:block; font-size:12.5px; color:var(--ink3); margin-top:8px; }
+.legend { display:flex; gap:14px; font-size:11px; color:var(--ink3); padding:0 2px; }
+.legend i { display:inline-block; width:12px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+
+/* the stick drawing */
+.teach { padding:12px; background:var(--rail); border:1px solid rgba(242,179,61,.6); border-radius:6px; display:flex; flex-direction:column; gap:8px; }
+.teach.idle { background:none; border:0; padding:0; flex-direction:row; align-items:center; gap:10px; }
+.teach .ask { font-size:15px; font-weight:600; color:var(--live); }
+.teach .ttl { font-size:13px; font-weight:600; }
+.stickmap { display:flex; flex-direction:column; gap:10px; margin-top:12px; }
+.faces { display:flex; gap:6px; align-items:flex-end; }
+.stickmap canvas { display:block; cursor:default; }
+.cap { font-size:10.5px; color:var(--ink4); text-align:center; }
+
+/* ---- Buttons ---- */
+.btn-left { flex:1; min-width:420px; display:flex; flex-direction:column; gap:12px; padding:22px; min-height:0; }
+.inspector { width:400px; flex:none; padding:24px; overflow:auto; }
+.insp-head { display:flex; align-items:baseline; gap:10px; }
+.insp-head .code { font:700 20px var(--mono); }
+.insp-head input { flex:1; min-width:0; background:none; border:0; height:auto; padding:0; font-size:17px; font-weight:600; color:var(--ink); }
+.insp-head input::placeholder { color:var(--ink4); }
+.badge { font:600 11px var(--mono); color:var(--strip-ink); background:var(--live); padding:3px 7px; border-radius:3px; }
+.kinds { display:flex; gap:6px; }
+.kinds button { flex:1; height:30px; border-radius:3px; border:1px solid var(--rule); background:var(--rail); color:var(--ink2); font-size:12.5px; cursor:default; }
+.kinds button[data-kind=""] { border-style:dashed; }
+.kinds button.on { color:var(--strip-ink); font-weight:600; border-color:transparent; border-style:solid; }
+.kinds button.on[data-kind=""] { background:var(--ink2); } .kinds button.on[data-kind=key] { background:var(--strip-key); }
+.kinds button.on[data-kind=mouse] { background:var(--strip-mouse); } .kinds button.on[data-kind=sim] { background:var(--strip-pc); }
+.recorder { width:100%; height:40px; display:flex; align-items:center; justify-content:space-between; padding:0 14px; border-radius:4px; border:1.5px solid transparent;
+  background:var(--strip-key); color:var(--strip-ink); cursor:default; }
+.recorder b { font:600 15px var(--mono); } .recorder span { font-size:11.5px; opacity:.6; }
+.recorder.rec { background:var(--rail); border-color:var(--live); } .recorder.rec b { color:var(--live); } .recorder.rec span { color:var(--ink3); opacity:1; }
+.note-box { display:flex; gap:12px; align-items:center; padding:12px; background:var(--rail); border:1px solid var(--rule); border-radius:6px; }
+
+/* ---- Force ---- */
+.force-main { flex:1; min-width:460px; padding:22px 26px 26px; display:flex; flex-direction:column; gap:22px; }
+.side380 { width:380px; flex:none; padding:22px; display:flex; flex-direction:column; gap:12px; overflow:auto; }
+.side380 canvas { width:100%; aspect-ratio:1; display:block; }
+
+/* ---- Lights ---- */
+.lights { padding:28px; display:flex; flex-direction:column; gap:26px; }
+.lights-cols { display:flex; gap:36px; align-items:flex-start; flex-wrap:wrap; }
+.basepanel { display:flex; align-items:center; padding:18px; background:var(--rail); border:1px solid var(--rule); border-radius:18px; }
+.basepanel .col { flex:1; display:flex; flex-direction:column; gap:10px; align-items:center; }
+.basepanel .key { display:flex; align-items:center; gap:8px; height:30px; }
+.basepanel .num { font:600 11px var(--mono); color:var(--ink3); width:12px; }
+.basepanel .hole { width:150px; display:grid; place-items:center; }
+.basepanel .hole i { width:96px; height:96px; border-radius:50%; background:var(--well); border:1px solid var(--rule); display:grid; place-items:center; }
+.basepanel .hole i::after { content:""; width:16px; height:16px; border-radius:50%; background:var(--live); }
+.rowctl { display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--plate); }
+.rowctl b { width:86px; flex:none; font-size:12.5px; font-weight:600; }
+.rowctl input[type=range] { flex:1; }
+.press { display:flex; gap:20px; padding:14px; background:var(--plate); border-radius:6px; }
+.press .col { flex:1; display:flex; flex-direction:column; gap:10px; }
+.press .pr { display:flex; align-items:center; gap:8px; height:24px; }
+.press .num { font:600 11px var(--mono); color:var(--ink3); width:12px; }
+.tdot { width:7px; height:7px; border-radius:50%; background:var(--rule); }
+.tdot.on { background:var(--live); }
+.grip-row { padding:14px 16px; background:var(--plate); display:flex; flex-direction:column; gap:12px; }
+.grip-row .line { display:flex; align-items:center; gap:14px; }
+.grip-row .lbl { font-size:12px; color:var(--ink2); width:74px; flex:none; }
+.grip-row input[type=range] { flex:1; }
+
+/* ---- MSFS ---- */
+.msfs { flex:1; position:relative; min-width:0; }
+.msfs iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#0E1113; }
+.drawer { position:absolute; top:10px; right:10px; bottom:10px; width:340px; background:var(--ground); border:1px solid var(--rule); border-radius:10px;
+  box-shadow:0 18px 50px rgba(0,0,0,.55), 0 2px 8px rgba(0,0,0,.4); overflow:auto; padding:20px; display:none; flex-direction:column; }
+.drawer.on { display:flex; animation:pop .22s cubic-bezier(.2,.9,.25,1); }
+@keyframes pop { from { opacity:0; transform:translateY(-6px) scale(.985); } to { opacity:1; transform:none; } }
+.tg { display:flex; flex-direction:column; gap:3px; }
+.tg .row b { font-size:12.5px; font-weight:500; color:var(--ink); }
+.knob { display:flex; flex-direction:column; gap:4px; }
+.knob .between b { font-size:12.5px; font-weight:500; }
+.knob .between span { font:11px var(--mono); color:var(--ink3); }
+
+/* confirmation, like the Mac's alert sheet */
+dialog { border:1px solid var(--rule); border-radius:12px; background:#1E2225; color:var(--ink); padding:20px; width:360px;
+  box-shadow:0 24px 70px rgba(0,0,0,.6); }
+dialog::backdrop { background:rgba(8,10,11,.45); }
+dialog h3 { margin:0 0 8px; font-size:13px; font-weight:700; }
+dialog p { margin:0 0 18px; font-size:12px; color:var(--ink2); line-height:1.45; }
+dialog .row { justify-content:flex-end; }
+
+@media (prefers-reduced-motion: reduce) { *, *::after { transition:none !important; animation:none !important; } }
 </style>
 </head>
 <body>
-<main>
-  <div class="row">
-    <button id="stop">Stop force</button>
-  </div>
-  <div class="hint" id="stophint">Ctrl+. stops all force from anywhere, even inside MSFS.</div>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-live" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="2.6"/><path d="M8 .8v2.4M8 12.8v2.4M.8 8h2.4M12.8 8h2.4"/></symbol>
+    <symbol id="i-buttons" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.2" y="2.2" width="13.6" height="11.6" rx="2.4"/><path d="M6.6 5.7h5.2M6.6 8h5.2M6.6 10.3h5.2"/><circle cx="4.3" cy="5.7" r=".55" fill="currentColor"/><circle cx="4.3" cy="8" r=".55" fill="currentColor"/><circle cx="4.3" cy="10.3" r=".55" fill="currentColor"/></symbol>
+    <symbol id="i-force" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 8 10.9 5.1"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><path d="M4.2 11.8l.8-.8M11.8 11.8l-.8-.8M3.3 8h1M11.7 8h1M8 3.3v1"/></symbol>
+    <symbol id="i-lights" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5a4.6 4.6 0 0 0-2.7 8.3c.5.4.8 1 .8 1.6v.6h3.8v-.6c0-.6.3-1.2.8-1.6A4.6 4.6 0 0 0 8 1.5Z"/><path d="M6.3 14.4h3.4"/></symbol>
+    <symbol id="i-msfs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M8 3.8v8.2M4.3 8.4 8 6.9l3.7 1.5M6.4 11.6 8 11l1.6.6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M4 2.6v10.8a.6.6 0 0 0 .9.5l8.6-5.4a.6.6 0 0 0 0-1L4.9 2.1a.6.6 0 0 0-.9.5Z" fill="currentColor"/></symbol>
+    <symbol id="i-window" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.2h4.3v4.3M13.8 2.2 8 8"/><path d="M12 9.4v3a1.4 1.4 0 0 1-1.4 1.4H3.6a1.4 1.4 0 0 1-1.4-1.4V5.4A1.4 1.4 0 0 1 3.6 4h3"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4.5h7M13 4.5h1M2 11.5h2M8 11.5h6"/><circle cx="11" cy="4.5" r="1.8"/><circle cx="6" cy="11.5" r="1.8"/></symbol>
+  </defs>
+</svg>
 
-  <section class="panel">
-    <h2>Status</h2>
-    <div class="links">
-      <div class="link"><div class="dot" id="d-base"></div><div><b>Base</b><span id="t-base">–</span></div></div>
-      <div class="link"><div class="dot" id="d-sim"></div><div><b id="n-sim">MSFS</b><span id="t-sim">–</span></div></div>
-      <div class="link"><div class="dot" id="d-force"></div><div><b>Force</b><span id="t-force">–</span></div></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><svg width="14" height="14"><use href="#i-force"/></svg>Trim</div>
+    <nav class="nav" id="nav">
+      <button data-page="live" title="Ctrl+1"><svg height="16"><use href="#i-live"/></svg>Live</button>
+      <button data-page="buttons" title="Ctrl+2"><svg height="16"><use href="#i-buttons"/></svg>Buttons</button>
+      <button data-page="force" title="Ctrl+3"><svg height="16"><use href="#i-force"/></svg>Force</button>
+      <button data-page="lights" title="Ctrl+4"><svg height="16"><use href="#i-lights"/></svg>Lights</button>
+      <button data-page="msfs" title="Ctrl+5"><svg height="16"><use href="#i-msfs"/></svg><span id="nav-sim">MSFS</span><i class="tail" id="simdot"></i></button>
+    </nav>
+    <div class="device">
+      <div class="dot" id="d-dot"></div>
+      <div><b id="d-name">No stick</b><span id="d-rate"></span><span id="d-force"></span><span id="d-sim"></span></div>
     </div>
-    <div class="note" id="note" style="margin-top:8px"></div>
-  </section>
+    <button class="quit" id="quit">Quit Trim</button>
+  </aside>
 
-  <div class="tabbar" id="tabbar">
-    <button data-tab="fly">Fly</button><button data-tab="base">Base</button><button data-tab="lights">Lights</button><button data-tab="buttons">Buttons</button>
-    <button class="deck" id="opendeck" title="Map, instruments, panel and EFB, for a second screen">Flight deck ↗</button>
-  </div>
+  <div class="detail">
+    <header class="toolbar">
+      <h1 id="title">Live</h1>
+      <span class="grow"></span>
+      <span id="tb-page"></span>
+      <button class="btn stop" id="stop" title="Emergency stop (Ctrl+.): the base stops all force at once and the stick goes loose"><svg><use href="#i-stop"/></svg>Stop force</button>
+    </header>
 
-  <div class="page" id="p-fly">
-  <section class="panel">
-    <h2>Stick and force</h2>
-    <div class="bars">
-      <span class="hint">Stick X</span><div class="bar"><div class="mid"></div><i id="b-sx"></i></div>
-      <span class="hint">Stick Y</span><div class="bar"><div class="mid"></div><i id="b-sy"></i></div>
-      <span class="hint">Push X</span><div class="bar"><div class="mid"></div><i id="b-fx"></i></div>
-      <span class="hint">Push Y</span><div class="bar"><div class="mid"></div><i id="b-fy"></i></div>
+    <div class="pages">
+      <!-- Live: the stick huge on the left with its numbers under it; the rack on the right -->
+      <section class="page" id="p-live">
+        <div class="live-main">
+          <div class="between"><span class="label">Stick</span><span class="mono" style="font-size:11.5px;color:var(--ink3)" id="deg"></span></div>
+          <div class="plotbox"><canvas id="plot"></canvas>
+            <div class="notconn" id="notconn"><b>Stick not connected</b><span>Plug the AB6 into the PC with USB and switch it on.<br>Trim finds it on its own.</span></div>
+          </div>
+          <div class="tiles" id="tiles">
+            <div class="tile"><div class="k">Roll</div><div class="v" id="tv0"></div><div class="meter" id="tm0"></div></div>
+            <div class="tile"><div class="k">Pitch</div><div class="v" id="tv1"></div><div class="meter" id="tm1"></div></div>
+            <div class="tile"><div class="k">Twist</div><div class="v" id="tv5"></div><div class="meter" id="tm5"></div></div>
+            <div class="tile"><div class="k">Held</div><div class="v" id="held"></div><div class="meter"><i id="heldbar" style="left:0;right:0"></i></div></div>
+            <div class="tile thumb"><canvas id="thumb" width="80" height="80"></canvas><div style="min-width:0"><div class="k">Thumbstick</div><div class="v s" id="thumbv" style="margin-bottom:0"></div></div></div>
+            <div class="tile"><div class="k">Z</div><div class="v s" id="tv2"></div><div class="meter" id="tm2"></div></div>
+            <div class="tile"><div class="k">Slider</div><div class="v s" id="tv6"></div><div class="meter" id="tm6"></div></div>
+            <div class="tile"><div class="k">Dial</div><div class="v s" id="tv7"></div><div class="meter" id="tm7"></div></div>
+          </div>
+        </div>
+        <div class="vrule"></div>
+        <div class="rack">
+          <div class="rack-head"><div class="seg" data-mode="live"><button data-v="stick">Stick</button><button data-v="list">List</button></div><span class="hint" id="rackcount"></span></div>
+          <div class="rack-body" id="live-rack"></div>
+        </div>
+      </section>
+
+      <!-- Buttons: the rack on the left; what the selected button does on the right -->
+      <section class="page" id="p-buttons">
+        <div class="btn-left">
+          <div class="row" style="justify-content:space-between">
+            <label class="row" style="gap:8px"><span class="switch sm"><input type="checkbox" id="bindon"><i></i></span><span style="font-size:12.5px;font-weight:500">Use these bindings</span></label>
+            <span class="hint">Games still see every button.</span>
+          </div>
+          <div class="seg" data-mode="buttons"><button data-v="stick">Stick</button><button data-v="list">List</button></div>
+          <div class="rack-body" id="btn-rack" style="padding:0;flex:1"></div>
+          <div class="legend" id="legend"><span><i style="border:1px dashed var(--ink3)"></i>Joystick</span><span><i style="background:var(--strip-key)"></i>Key</span><span><i style="background:var(--strip-mouse)"></i>Mouse</span><span><i style="background:var(--strip-pc)"></i>Sim event</span><span><i style="background:var(--live)"></i>Held</span></div>
+        </div>
+        <div class="vrule"></div>
+        <div class="inspector" id="inspector"></div>
+      </section>
+
+      <!-- Force: the base's own feel, its limits, and how strong game and Trim effects come through -->
+      <section class="page" id="p-force">
+        <div class="scroll" style="flex:1;min-width:460px">
+          <div class="force-main">
+            <div><h2 class="h-page">Force feedback</h2><p class="sub" id="f-status"></p></div>
+            <div class="group">
+              <div class="between"><span class="label">Stick feel</span><button class="link" id="restore" title="Put back the values the base had before Trim changed them">Restore previous</button></div>
+              <div class="rows" id="g-feel"></div>
+            </div>
+            <div class="group"><span class="label">Limits</span><div class="rows" id="g-limits"></div></div>
+            <div class="group"><span class="label">Game and Trim effects</span><div class="rows" id="g-effects"></div></div>
+            <div class="group"><span class="label">Calibration</span><div class="rows" id="g-cal"></div></div>
+            <div class="err" id="f-err"></div>
+          </div>
+        </div>
+        <div class="vrule"></div>
+        <div class="side380">
+          <div class="between"><span class="label">Force now</span><span class="mono hint" id="pushv"></span></div>
+          <canvas id="fplot"></canvas>
+          <div class="hint" id="fstate"></div>
+          <div class="faint" id="fnote"></div>
+          <span class="label" style="margin-top:10px">Stopping</span>
+          <div class="faint">Ctrl+. stops all force at once from anywhere, even inside MSFS or DCS. So does Stop force in the toolbar. Resume brings it back gently, over a second.</div>
+        </div>
+      </section>
+
+      <!-- Lights: the AB6's eight button lights and the MHG's two -->
+      <section class="page" id="p-lights">
+        <div class="scroll" style="flex:1"><div class="lights">
+          <div><h2 class="h-big">Lights</h2><p class="sub" id="l-status"></p><div class="err" id="l-note" style="margin-top:6px"></div></div>
+          <div class="lights-cols" id="l-cols">
+            <div style="width:440px;display:flex;flex-direction:column;gap:10px">
+              <div class="between" style="align-items:center"><span class="label">Base buttons</span><label class="row" style="gap:8px"><span class="hint">All</span><input type="color" id="allkeys" aria-label="All base buttons colour"></label></div>
+              <div class="basepanel"><div class="col" id="keys-l"></div><div class="hole"><i></i></div><div class="col" id="keys-r"></div></div>
+              <div class="faint">Click a button's colour to change it.</div>
+              <div class="rows" id="rowctl" style="margin-top:8px"></div>
+              <label class="check"><input type="checkbox" id="linked">Same effect on both rows, in step</label>
+              <div class="row" style="margin-top:14px;gap:8px"><span class="label">When pressed</span><span style="flex:1"></span><span class="hint">All</span><select id="pressall" aria-label="All buttons when pressed"></select><input type="color" id="pressallc" aria-label="All press colours"></div>
+              <div class="faint">Light while held: the button shows its press colour as long as you hold it. Switch on/off: each press flips it, handy for autopilot, gear or lights. Set a button's colour to black to keep it dark until pressed. Press lights need the base buttons taught (Live, Stick).</div>
+              <div class="press"><div class="col" id="press-l"></div><div class="col" id="press-r"></div></div>
+            </div>
+            <div style="flex:1;min-width:360px;max-width:560px;display:flex;flex-direction:column;gap:10px">
+              <span class="label">Grip</span>
+              <div class="rows" id="grip"></div>
+            </div>
+          </div>
+        </div></div>
+      </section>
+
+      <!-- MSFS: the flight deck, with the stick and feel settings behind a button -->
+      <section class="page" id="p-msfs">
+        <div class="msfs">
+          <iframe id="deckframe" title="Flight deck"></iframe>
+          <div class="drawer" id="drawer">
+            <span class="label" style="margin-bottom:8px">Stick</span>
+            <div style="display:flex;flex-direction:column;gap:12px">
+              <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="apmoves"><i></i></span><b>Autopilot moves the stick</b></label><span class="faint">With the autopilot on, the stick follows the controls by itself. Grab it to take over.</span></div>
+              <div class="row"><b style="font-size:12.5px;font-weight:500;flex:1">Autopilot light</b><select id="aplight" title="This base button glows green while the sim's autopilot is on"></select></div>
+              <div class="faint">Bind the stick in MSFS: Controls, MOZA AB6. Trim only pushes the motors.</div>
+            </div>
+            <span class="label" style="margin:24px 0 8px">Feel</span>
+            <select class="wide" id="profile" aria-label="Aircraft feel"></select>
+            <div class="faint" id="pdetail" style="margin:6px 0 4px"></div>
+            <div class="row" style="justify-content:space-between;margin-bottom:16px"><span class="faint" id="ptuned"></span><button class="link" id="resetfeel">Reset this profile</button></div>
+            <div style="display:flex;flex-direction:column;gap:16px" id="knobs"></div>
+            <div class="faint" style="margin-top:20px">Ctrl+. stops all force at once.</div>
+          </div>
+        </div>
+      </section>
     </div>
-    <div class="slider" style="margin-top:10px">
-      <label for="strength">Strength</label><input type="range" id="strength" min="0" max="100"><span class="val num" id="v-strength">–</span>
-    </div>
-    <div class="toggles">
-      <label><input type="checkbox" id="feel_sim"> Feel the sim</label>
-      <label><input type="checkbox" id="ap_moves_stick"> Autopilot moves the stick</label>
-    </div>
-  </section>
-
-  <section class="panel">
-    <h2>Aircraft profile</h2>
-    <select id="profile"></select>
-    <div class="hint" id="pdetail" style="margin:6px 0 8px"></div>
-    <div id="feel"></div>
-    <div class="row" style="margin-top:8px">
-      <button id="reset">Reset this profile</button>
-      <span class="hint" id="ptuned"></span>
-    </div>
-  </section>
   </div>
+</div>
 
-  <div class="page" id="p-base" style="display:none">
-    <section class="panel">
-      <h2>The base</h2>
-      <div id="baseinfo"></div>
-      <div class="note" id="baseerr"></div>
-    </section>
-    <section class="panel" id="basesettings">
-      <h2>Force settings (kept in the base)</h2>
-      <div class="hint" style="margin-bottom:6px">These live in the base itself, like in MOZA Cockpit. Each change goes in with the base's force output briefly closed, then is read back.</div>
-      <div id="baseparams"></div>
-      <div class="toggles"><label><input type="checkbox" id="adaptive"> Adaptive centring</label></div>
-      <div class="warnbox" id="restnote" style="display:none;margin-top:8px">The stick's rest position isn't centred (another app moved it). <button id="restreset" style="margin-left:6px">Centre it</button></div>
-      <div class="row" style="margin-top:10px"><button id="baserestore">Restore the original settings</button><span class="hint" id="restorehint"></span></div>
-    </section>
-    <section class="panel">
-      <h2>Motor calibration</h2>
-      <div class="hint">The base sweeps the stick by itself for about a minute. Let go of the stick and keep the space around it clear.</div>
-      <div class="row" style="margin-top:8px"><button id="calib">Calibrate the motors</button><div class="prog grow" style="flex:1"><i id="calibbar" style="width:0"></i></div></div>
-      <div class="hint" id="calibnote"></div>
-    </section>
-  </div>
+<dialog id="dlg"><h3 id="dlg-t"></h3><p id="dlg-m"></p><div class="row"><button class="btn" id="dlg-no">Cancel</button><button class="btn prime" id="dlg-yes"></button></div></dialog>
 
-  <div class="page" id="p-lights" style="display:none">
-    <section class="panel">
-      <h2>Base buttons</h2>
-      <div class="row" style="margin-bottom:8px"><span class="hint">All buttons</span><input type="color" id="allkeys"><span class="grow"></span><button id="readlights">Read again</button></div>
-      <div class="keysgrid" id="keycolors"></div>
-      <div class="hint" style="margin-top:6px">Press light: lights up in its colour while held, or switches each press. Needs the base buttons learnt (Buttons page).</div>
-    </section>
-    <section class="panel">
-      <h2>Rows</h2>
-      <div class="toggles" style="margin:0 0 6px"><label><input type="checkbox" id="rowslinked" checked> Both rows together</label></div>
-      <div id="rows"></div>
-      <div class="row" style="margin-top:8px"><span class="hint">Autopilot light</span><select class="small" id="aplight"></select><span class="hint">green while the sim's autopilot is on</span></div>
-    </section>
-    <section class="panel">
-      <h2>Grip</h2>
-      <div id="grip"></div>
-    </section>
-    <div class="note" id="lightnote"></div>
-  </div>
-
-  <div class="page" id="p-buttons" style="display:none">
-    <section class="panel">
-      <h2>Live</h2>
-      <div class="hint">Pressed now</div>
-      <div class="chips" id="pressed"></div>
-      <div class="bars" id="axes" style="margin-top:8px"></div>
-    </section>
-    <section class="panel">
-      <h2>Base buttons</h2>
-      <div class="hint" id="teachhint">Trim learns which stick button each base button is, for their lights.</div>
-      <div class="row" style="margin-top:6px"><button id="teach">Learn base buttons</button><span class="num hint" id="teachmap"></span></div>
-    </section>
-    <section class="panel">
-      <h2>What buttons do</h2>
-      <div class="toggles" style="margin:0 0 8px"><label><input type="checkbox" id="bindon"> Use these bindings</label></div>
-      <div class="hint">MSFS still sees every button. Bind a button here only for something MSFS can't do, and leave it unbound in MSFS.</div>
-      <div class="row" style="margin-top:8px"><button id="pick">Pick a button</button><span id="picked" class="hint">Press it on the stick after clicking.</span></div>
-      <div id="editor" style="display:none;margin-top:8px">
-        <div class="row"><select class="small" id="kind"><option value="">Nothing (joystick only)</option><option value="key">Keyboard key</option><option value="mouse">Mouse</option><option value="sim">Sim event</option></select>
-          <span id="kindedit"></span><button id="save">Save</button></div>
-      </div>
-      <div id="bindlist" style="margin-top:10px"></div>
-    </section>
-  </div>
-
-  <div class="row" style="justify-content:space-between">
-    <span class="hint">Bind the stick in MSFS: Controls → MOZA AB6. Trim only pushes the motors.</span>
-    <button id="quit">Quit Trim</button>
-  </div>
-</main>
 <script>
-const KNOBS = [
-  ["centring", "Centring"], ["speed_weight", "Weight with speed"], ["g_weight", "Weight with G"],
-  ["roll_share", "Roll share"], ["turbulence", "Turbulence"], ["buffet", "Stall buffet"],
-  ["ground", "Runway and touchdown"], ["engine", "Engine"], ["systems", "Gear and flaps"],
-];
+"use strict";
 const $ = id => document.getElementById(id);
-const cmd = c => fetch("/cmd", { method: "POST", body: JSON.stringify(c) }).then(() => poll());
-let dragging = null, built = false;
-
-function bar(el, v) {
-  v = Math.max(-1, Math.min(1, v || 0));
-  el.style.left = (v < 0 ? 50 + v * 50 : 50) + "%";
-  el.style.width = Math.abs(v) * 50 + "%";
-}
-function dot(el, cls) { el.className = "dot " + (cls || ""); }
-
-function build(list) {
-  $("profile").innerHTML = list.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
-  $("feel").innerHTML = KNOBS.map(([k, n]) =>
-    `<div class="slider"><label for="f-${k}">${n}</label><input type="range" id="f-${k}" min="0" max="100"><span class="val num" id="v-${k}"></span></div>`).join("");
-  for (const [k] of KNOBS) {
-    const el = $("f-" + k);
-    el.oninput = () => { dragging = k; $("v-" + k).textContent = el.value; };
-    el.onchange = () => { cmd({ cmd: "feel", key: k, v: el.value / 100 }); dragging = null; };
-  }
-  built = true;
-}
-
-async function poll() {
-  let s;
-  try { s = await (await fetch("/state")).json(); }
-  catch { dot($("d-base"), "bad"); $("t-base").textContent = "Trim isn't running"; return; }
-  if (!built) build(s.profile.list);
-
-  // base
-  const b = s.base;
-  dot($("d-base"), b.connected ? (b.reports_per_s > 100 ? "ok" : "warn") : "bad");
-  $("t-base").textContent = b.connected ? `${b.name}, ${Math.round(b.reports_per_s)}/s` : "Not plugged in";
-  // sim
-  const m = s.sim, fresh = m.age != null && m.age < 0.6;
-  dot($("d-sim"), fresh ? "ok" : m.status && m.status !== "MSFS isn't running" ? "warn" : "bad");
-  $("t-sim").textContent = fresh ? (m.title || "Connected") + (m.ias != null ? ` · ${Math.round(m.ias)} kt` : "") : (m.status || "–");
-  // DCS: it drives the base's force itself while it runs
-  const d = s.dcs || {}, dfresh = d.age != null && d.age < 1.5;
-  if (d.running) {
-    $("n-sim").textContent = "DCS";
-    dot($("d-sim"), dfresh ? "ok" : "warn");
-    $("t-sim").textContent = dfresh && d.flying !== false
-      ? (d.title || "In the cockpit") + (d.ias != null ? ` · ${Math.round(d.ias)} kt` : "") + (d.g != null ? ` · ${d.g.toFixed(1)} G` : "")
-      : dfresh ? "Paused" : "Not in a mission";
-  } else { $("n-sim").textContent = "MSFS"; }
-  // force
-  const f = s.force, r = f.readout;
-  let fcls = "bad", ftxt = "Off";
-  if (f.dcs) { fcls = "ok"; ftxt = "DCS is driving the force"; }
-  else if (f.stopped) { fcls = "bad"; ftxt = "Stopped"; }
-  else if (r.live && r.envelope > 0.99) { fcls = "ok"; ftxt = r.ap_flying ? "On · autopilot flying" : "On"; }
-  else if (r.live) { fcls = "warn"; ftxt = "Ramping in"; }
-  else { fcls = ""; ftxt = r.why_not || "Waiting"; }
-  if (f.ffb.error && f.ffb.failures > 0) { fcls = "bad"; ftxt = f.ffb.error; }
-  dot($("d-force"), fcls); $("t-force").textContent = ftxt;
-  $("note").textContent = r.note || "";
-
-  $("stop").textContent = f.stopped ? "Resume force" : "Stop force";
-  $("stop").className = f.stopped ? "resume" : "";
-  $("stophint").textContent = f.stopped ? "Force is stopped. Resume brings it back gently." : "Ctrl+. stops all force from anywhere, even inside MSFS.";
-
-  bar($("b-sx"), b.axes ? b.axes[0] : 0); bar($("b-sy"), b.axes ? b.axes[1] : 0);
-  bar($("b-fx"), r.force ? r.force[0] : 0); bar($("b-fy"), r.force ? r.force[1] : 0);
-  if (dragging !== "strength") { $("strength").value = Math.round(f.strength * 100); $("v-strength").textContent = Math.round(f.strength * 100); }
-  $("feel_sim").checked = f.feel_sim; $("ap_moves_stick").checked = f.ap_moves_stick;
-
-  // profile
-  const p = s.profile;
-  if (document.activeElement !== $("profile")) $("profile").value = p.id;
-  $("pdetail").textContent = p.detail;
-  $("ptuned").textContent = p.tuned ? "Tuned by you" : (p.picked ? "Picked by hand" : "Picked from the aircraft");
-  for (const [k] of KNOBS) {
-    if (dragging === k) continue;
-    $("f-" + k).value = Math.round(p.feel[k] * 100); $("v-" + k).textContent = Math.round(p.feel[k] * 100);
-  }
-  if (s.base.serial) renderPages(s);
-}
-
-
-// ---- tabs ----
-let tab = localStorage.getItem("trim.tab") || "fly";
-function showTab() {
-  for (const t of ["fly", "base", "lights", "buttons"]) $("p-" + t).style.display = t === tab ? "" : "none";
-  for (const b of document.querySelectorAll("#tabbar [data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
-}
-for (const b of document.querySelectorAll("#tabbar [data-tab]")) b.onclick = () => { tab = b.dataset.tab; localStorage.setItem("trim.tab", tab); showTab(); };
-$("opendeck").onclick = () => cmd({ cmd: "deck" });
-showTab();
-
-const hex = c => c ? "#" + c.map(v => v.toString(16).padStart(2, "0")).join("") : "#000000";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let S = null;                    // the latest /state
+const send = c => fetch("/cmd", { method: "POST", body: JSON.stringify(c) }).then(r => r.json()).catch(() => ({})).then(r => { poll(); return r; });
+const C = { ground:"#141719", rail:"#1D2124", well:"#0F1213", plate:"#1B1F21", rule:"#2C3235", ruleSoft:"#23282B",
+  ink:"#F3EFE4", ink2:"#B9B6AC", ink3:"#80877F", ink4:"#5C635E", live:"#F2B33D", ok:"#86C77F", conflict:"#E0533C", stripInk:"#1F2325" };
+const live = a => `rgba(242,179,61,${a})`;
+const pct = v => { let p = v * 100; if (Math.abs(p) < 0.05) return "0.0%"; return (p > 0 ? "+" : "−") + Math.abs(p).toFixed(1) + "%"; };
+const hex = c => "#" + (c || [0, 0, 0]).map(v => (v | 0).toString(16).padStart(2, "0")).join("");
 const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function confirmIt(title, msg, yes) {
+  return new Promise(res => {
+    $("dlg-t").textContent = title; $("dlg-m").textContent = msg; $("dlg-yes").textContent = yes;
+    const d = $("dlg"); d.showModal();
+    $("dlg-yes").onclick = () => { d.close(); res(true); };
+    $("dlg-no").onclick = () => { d.close(); res(false); };
+    d.oncancel = () => res(false);
+  });
+}
 const busy = el => el === document.activeElement || el.dataset.drag === "1";
-function slider(el, onset) { el.oninput = () => { el.dataset.drag = "1"; }; el.onchange = () => { el.dataset.drag = ""; onset(+el.value); }; }
-
-// ---- base ----
-const PARAMS = [["overall", "Overall strength"], ["max_torque", "Maximum torque"], ["game_gain", "Game effects"], ["spring", "Spring"], ["damper", "Damper"],
-  ["inertia", "Inertia"], ["friction", "Friction"], ["strength_roll", "Roll strength"], ["strength_pitch", "Pitch strength"]];
-$("baseparams").innerHTML = PARAMS.map(([k, n]) => `<div class="slider"><label for="bp-${k}">${n}</label><input type="range" id="bp-${k}" min="0" max="100"><span class="val num" id="bv-${k}">–</span></div>`).join("");
-for (const [k] of PARAMS) slider($("bp-" + k), v => cmd({ cmd: "base_set", key: k, v }));
-$("adaptive").onchange = () => cmd({ cmd: "base_set", key: "adaptive_centering", v: $("adaptive").checked ? 1 : 0 });
-$("restreset").onclick = () => cmd({ cmd: "base_rest_reset" });
-$("baserestore").onclick = () => { if (confirm("Put the base's force settings back to how they were when Trim first met it?")) cmd({ cmd: "base_restore" }); };
-$("calib").onclick = () => { if (confirm("Calibrate the motors now?\n\nThe stick will move by itself for about a minute. Let go of it and keep the area around it clear.")) cmd({ cmd: "calibrate", sure: true }); };
-
-function renderBase(sr) {
-  const i = sr.info || {};
-  $("baseinfo").innerHTML = !sr.ready
-    ? `<div class="hint">${sr.opening ? "Opening the base's settings port…" : "The settings port isn't open (the base needs to be plugged in)."}</div>`
-    : [["Port", sr.port || "–"], ["Firmware", i.firmware || "–"], ["MCU temperature", i.mcu_temp != null ? i.mcu_temp.toFixed(1) + " °C" : "–"],
-       ["Force output", sr.values.force_gate === 1 ? "Closed (Stop)" : "Open"],
-       ["Factory calibration", ["Never run", "Running", "Done", "Failed"][i.calibration] ?? "–"]].map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join("");
-  $("baseerr").textContent = sr.error || "";
-  $("basesettings").style.opacity = sr.ready ? 1 : .45;
-  for (const [k] of PARAMS) {
-    const el = $("bp-" + k), v = sr.values[k];
-    el.disabled = !sr.ready;
-    if (!busy(el) && v != null) el.value = v;
-    $("bv-" + k).textContent = busy(el) ? el.value : (v ?? "–");
-  }
-  $("adaptive").checked = sr.values.adaptive_centering === 1; $("adaptive").disabled = !sr.ready;
-  $("restnote").style.display = sr.rest_moved ? "" : "none";
-  $("baserestore").disabled = !sr.changed; $("restorehint").textContent = sr.changed ? "Some settings differ from the originals." : "Same as the originals.";
-  $("calib").disabled = !sr.ready || sr.calibration != null;
-  $("calibbar").style.width = (sr.calibration ?? 0) + "%";
-  $("calibnote").textContent = sr.calibration != null ? `Calibrating… ${sr.calibration}%` : (sr.calibration_note || "");
+function setRange(el, v) { if (!busy(el)) el.value = v; el.style.setProperty("--p", (el.value - el.min) / (el.max - el.min) * 100 + "%"); }
+function wireRange(el, onset) {
+  el.addEventListener("input", () => { el.dataset.drag = "1"; el.style.setProperty("--p", (el.value - el.min) / (el.max - el.min) * 100 + "%"); });
+  el.addEventListener("change", () => { el.dataset.drag = ""; onset(+el.value); el.blur(); });
 }
 
-// ---- lights ----
+// ---- sections ----
+const PAGES = { live: "Live", buttons: "Buttons", force: "Force", lights: "Lights", msfs: "MSFS" };
+let page = localStorage.getItem("trim.page") || "live";
+function show(p) {
+  if (!PAGES[p]) p = "live";
+  page = p; localStorage.setItem("trim.page", p);
+  for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.page === p);
+  for (const k in PAGES) $("p-" + k).classList.toggle("on", k === p);
+  $("title").textContent = p === "msfs" && S && S.dcs && S.dcs.running ? "DCS" : PAGES[p];
+  if (p === "msfs" && !$("deckframe").getAttribute("src")) $("deckframe").src = "/deck";
+  toolbarFor(p);
+  render();
+}
+for (const b of document.querySelectorAll("#nav button")) b.onclick = () => show(b.dataset.page);
+function toolbarFor(p) {
+  $("tb-page").innerHTML = p === "msfs"
+    ? `<span class="row" style="gap:6px"><button class="btn" id="tb-window" title="The flight deck in its own window, for a second screen"><svg><use href="#i-window"/></svg>Own window</button><button class="btn" id="tb-feel"><svg><use href="#i-sliders"/></svg>Stick and feel</button></span>`
+    : "";
+  if (p === "msfs") {
+    $("tb-window").onclick = () => send({ cmd: "deck" });
+    $("tb-feel").onclick = () => { const on = !$("drawer").classList.contains("on"); $("drawer").classList.toggle("on", on); localStorage.setItem("trim.drawer", on ? "1" : ""); };
+  }
+}
+if (localStorage.getItem("trim.drawer")) $("drawer").classList.add("on");
+
+// ---- the stick's controls (Sources/StickLayout.swift) ----
+const CONTROLS = [
+  { id: "trigger", legend: "Trigger", face: "side", x: 96, y: 150, shape: "trigger", inputs: ["1", "2"] },
+  { id: "launch", legend: "LAUNCH", face: "front", x: 58, y: 74, shape: "mushroom", inputs: [""] },
+  { id: "data", legend: "DATA", face: "front", x: 142, y: 74, shape: "hat5Cross", inputs: ["up", "right", "down", "left", "push"] },
+  { id: "tgt", legend: "TGT", face: "front", x: 62, y: 116, shape: "hat5", inputs: ["up", "right", "down", "left", "push"] },
+  { id: "rev", legend: "REV", face: "front", x: 138, y: 116, shape: "button", inputs: [""] },
+  { id: "pov", legend: "POV", face: "front", x: 100, y: 88, shape: "ministick", inputs: ["push", "up", "right", "down", "left"] },
+  { id: "def", legend: "DEF", face: "front", x: 38, y: 166, shape: "hat5", inputs: ["up", "right", "down", "left", "push"] },
+  { id: "tgl", legend: "TGL", face: "side", x: 34, y: 62, shape: "button", inputs: [""] },
+  { id: "ctl", legend: "CTL", face: "side", x: 72, y: 58, shape: "hat5", inputs: ["forward", "back", "push"] },
+  { id: "nws", legend: "Pinky", face: "side", x: 92, y: 232, shape: "button", inputs: [""] },
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ id: "base" + n, legend: String(n), face: "base", x: n <= 4 ? 56 : 304, y: 30 + ((n - 1) % 4) * 30, shape: "baseKey", inputs: [""], name: "Base button " + n })),
+];
+const ctrl = id => CONTROLS.find(c => c.id === id);
+const TEACH = CONTROLS.flatMap(c => c.inputs.map(p => ({ control: c.id, part: p, key: p ? `${c.id}.${p}` : c.id })));
+const dirsOf = c => c.face === "side" ? ["", "forward", "", "back"] : ["up", "right", "down", "left"];
+function label(key) {
+  const [id, part = ""] = key.split("."); const c = ctrl(id); if (!c) return key;
+  if (c.shape === "trigger") return part === "1" ? "Trigger, first stage" : "Trigger, all the way";
+  if (c.shape === "ministick") return part === "push" ? "POV stick, pressed in" : "POV " + part;
+  if (!part) return c.shape === "baseKey" ? c.name : c.legend + " button";
+  return c.legend + " " + part;
+}
+function instruction(key) {
+  const [id, part = ""] = key.split("."); const c = ctrl(id); if (!c) return "Press it";
+  if (c.shape === "trigger") return part === "1" ? "Pull the trigger to the first click and hold it" : "Now pull it all the way";
+  if (c.shape === "ministick") return part === "push" ? "Press the POV mini stick straight down" : "Push the POV mini stick " + part;
+  if (c.shape === "hat5" || c.shape === "hat5Cross") return part === "push" ? `Press ${c.legend} straight in` : `Push ${c.legend} ${part}`;
+  if (c.shape === "baseKey") return `Press button ${c.legend} on the base`;
+  return "Press " + c.legend;
+}
+const HATS = ["H↑", "H↗", "H→", "H↘", "H↓", "H↙", "H←", "H↖"], HATW = ["up", "up right", "right", "down right", "down", "down left", "left", "up left"];
+const code = id => id >= 200 ? HATS[id - 200] : "B" + (id + 1);
+const ctlName = id => id >= 200 ? "Hat " + HATW[id - 200] : "Button " + (id + 1);
+const inputMap = () => (S && S.buttons.input_map) || {};
+const inputFor = id => Object.keys(inputMap()).find(k => inputMap()[k] === id);
+const nameOf = id => (S && S.buttons.names[id]) || (inputFor(id) ? label(inputFor(id)) : "");
+const pressedSet = () => { const s = new Set(S ? S.base.buttons : []); if (S && S.base.hat != null) s.add(200 + S.base.hat); return s; };
+const isInputPressed = key => { const id = inputMap()[key]; return id != null && pressedSet().has(id); };
+
+// ---- what's been seen ----
+let known = new Set(JSON.parse(localStorage.getItem("trim.known") || "[]"));
+const ranges = [];               // per axis [min, max] of the normalized value, this session
+const axisLive = i => ranges[i] && ranges[i][1] - ranges[i][0] > 0.04;
+let trail = [];
+
+// ---- the teach pass ----
+let teach = null;                // {i, only}
+let teachNote = null;
+let lastTaught = 0;
+function startTeach() { teach = { i: 0, only: null }; teachNote = null; renderRacks(true); }
+function teachOne(key) { teach = { i: TEACH.findIndex(t => t.key === key), only: key }; teachNote = null; renderRacks(true); }
+function stopTeach(note) { teach = null; teachNote = note || null; renderRacks(true); }
+function taught(id) {
+  if (!teach || id >= 200 || performance.now() - lastTaught < 150) return;
+  const t = TEACH[teach.i];
+  lastTaught = performance.now();
+  send({ cmd: "input_map", key: t.key, id });
+  if (teach.only) return stopTeach(`${label(t.key)} is B${id + 1} now.`);
+  teach.i += 1;
+  if (teach.i >= TEACH.length) stopTeach("Done: Trim knows your stick.");
+  else renderRacks(true);
+}
+function teachBar() {
+  if (teach) {
+    const t = TEACH[teach.i];
+    if (teach.only) {
+      const cur = inputMap()[t.key];
+      return `<div class="teach"><div class="row"><div style="flex:1"><div class="ask">${esc(instruction(t.key))}</div>
+        <div class="hint" style="margin-top:2px">${cur != null ? `It's B${cur + 1} now. The next button you press replaces that.` : `The next button you press becomes ${esc(label(t.key))}.`}</div></div>
+        <button class="btn" data-teach="stop">Cancel</button></div></div>`;
+    }
+    return `<div class="teach"><div class="between"><span class="ask">${esc(instruction(t.key))}</span><span class="mono hint">${teach.i + 1} of ${TEACH.length}</span></div>
+      <div class="prog"><i style="width:${teach.i / TEACH.length * 100}%"></i></div>
+      <div class="row"><button class="btn" data-teach="back" ${teach.i ? "" : "disabled"}>Back</button><button class="btn" data-teach="skip" title="This control isn't there or doesn't send a button">Skip</button><span style="flex:1"></span><button class="btn" data-teach="stop">Stop</button></div></div>`;
+  }
+  const n = Object.keys(inputMap()).length;
+  return `<div class="teach idle"><div style="flex:1"><div class="ttl">${n ? "Your stick" : "Teach Trim your stick"}</div>
+    <div class="hint" style="margin-top:2px">${esc(teachNote || (n ? `${n} of ${TEACH.length} controls known. Click one on the drawing to reteach just that one.` : "MOZA doesn't say which button number each control is. Press each one when it lights; about a minute."))}</div></div>
+    <button class="btn ${n ? "" : "lg"}" data-teach="start" ${S && S.base.connected ? "" : "disabled"}>${n ? "Teach again" : "Start"}</button></div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-teach]"); if (!b) return;
+  const a = b.dataset.teach;
+  if (a === "start") startTeach();
+  else if (a === "stop") stopTeach();
+  else if (a === "skip" && teach) { teach.i += 1; if (teach.i >= TEACH.length || teach.only) stopTeach(); else renderRacks(true); }
+  else if (a === "back" && teach && teach.i > 0) { teach.i -= 1; renderRacks(true); }
+});
+
+// ---- drawing ----
+function fit(c) {
+  const r = c.getBoundingClientRect(), d = devicePixelRatio || 1;
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0);
+  return { g, w: r.width, h: r.height };
+}
+function circle(g, x, y, r) { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, Math.PI * 2); }
+
+/// The stick seen from above: rings at quarter travel, a fading trail, the amber knob. Up is forward.
+function stickPlot(c, { compact = false, push = null } = {}) {
+  const { g, w, h } = fit(c);
+  g.clearRect(0, 0, w, h);
+  const side = Math.min(w, h); if (side < 40) return;
+  const rx = (w - side) / 2, ry = (h - side) / 2, ins = compact ? 10 : 18;
+  const iw = side - ins * 2, mx = rx + side / 2, my = ry + side / 2;
+  const pt = (x, y) => [mx + x * iw / 2, my + y * iw / 2];
+  g.beginPath(); g.roundRect(rx, ry, side, side, 6); g.fillStyle = C.plate; g.fill();
+  g.beginPath(); g.roundRect(rx + .5, ry + .5, side - 1, side - 1, 6); g.strokeStyle = C.rule; g.lineWidth = 1; g.stroke();
+  [0.25, 0.5, 0.75, 1].forEach((f, i) => { circle(g, mx, my, iw / 2 * f); g.strokeStyle = i === 3 ? C.rule : C.ruleSoft; g.stroke(); });
+  g.beginPath(); g.moveTo(mx, my - iw / 2); g.lineTo(mx, my + iw / 2); g.moveTo(mx - iw / 2, my); g.lineTo(mx + iw / 2, my); g.strokeStyle = C.rule; g.stroke();
+  if (!compact) {
+    g.font = "500 10.5px Inter"; g.fillStyle = C.ink4; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText("Forward", mx, ry + 9); g.fillText("Back", mx, ry + side - 9); g.fillText("L", rx + 9, my); g.fillText("R", rx + side - 9, my);
+  }
+  if (!S || !S.base.connected) return;
+  const a = S.base.axes;
+  if (trail.length > 2) {
+    const newest = trail[trail.length - 1].t;
+    g.lineCap = "round"; g.lineWidth = compact ? 2 : 3;
+    for (let i = 1; i < trail.length; i++) {
+      const k = Math.max(0, 1 - (newest - trail[i].t) / 900);
+      g.beginPath(); g.moveTo(...pt(trail[i - 1].x, trail[i - 1].y)); g.lineTo(...pt(trail[i].x, trail[i].y));
+      g.strokeStyle = live(0.45 * k); g.stroke();
+    }
+  }
+  const [kx, ky] = pt(a[0], a[1]);
+  g.lineWidth = 1; g.beginPath(); g.moveTo(kx, my - iw / 2); g.lineTo(kx, my + iw / 2); g.moveTo(mx - iw / 2, ky); g.lineTo(mx + iw / 2, ky);
+  g.strokeStyle = live(0.16); g.stroke();
+  if (push && Math.hypot(push[0], push[1]) > 0.01) {
+    // where the motors push, from the knob
+    const px = kx + push[0] * iw / 2, py = ky + push[1] * iw / 2, ang = Math.atan2(py - ky, px - kx);
+    g.strokeStyle = C.ink2; g.lineWidth = 2; g.lineCap = "round";
+    g.beginPath(); g.moveTo(kx, ky); g.lineTo(px, py);
+    g.moveTo(px, py); g.lineTo(px - 8 * Math.cos(ang - .45), py - 8 * Math.sin(ang - .45));
+    g.moveTo(px, py); g.lineTo(px - 8 * Math.cos(ang + .45), py - 8 * Math.sin(ang + .45)); g.stroke();
+  }
+  g.save(); g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 12; g.shadowOffsetY = 2;
+  circle(g, kx, ky, compact ? 7 : 12); g.fillStyle = C.live; g.fill(); g.restore();
+}
+
+function thumbPlot() {
+  const { g, w, h } = fit($("thumb"));
+  g.clearRect(0, 0, w, h);
+  const r = w / 2 - .5, cx = w / 2, cy = h / 2;
+  circle(g, cx, cy, r); g.strokeStyle = C.rule; g.lineWidth = 1; g.stroke();
+  g.beginPath(); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.strokeStyle = C.ruleSoft; g.stroke();
+  const a = S && S.base.connected ? S.base.axes : [0, 0, 0, 0, 0];
+  circle(g, cx + (a[3] || 0) * (r - 4), cy + (a[4] || 0) * (r - 4), 4);
+  g.fillStyle = axisLive(3) || axisLive(4) ? C.live : C.ink4; g.fill();
+}
+
+/// The MHG grip (from the seat and from the right) and the AB6's top panel as line schematics.
+const FACES = { front: [200, 320], side: [130, 320], base: [360, 170] };
+function face(c, which, selKey) {
+  const { g, w, h } = fit(c);
+  g.clearRect(0, 0, w, h);
+  const [fw, fh] = FACES[which], k = Math.min(w / fw, h / fh);
+  c._k = k; c._off = [(w - fw * k) / 2, (h - fh * k) / 2];
+  g.save(); g.translate(...c._off); g.scale(k, k);
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 1000 * 6);
+  const body = p => { g.fillStyle = C.rail; g.fill(p); g.strokeStyle = C.ink4; g.lineWidth = 1.2; g.stroke(p); };
+  const collar = x => { for (const [rx, ry, rw, rh, rr] of [[x - 30, 286, 60, 12, 3], [x - 38, 298, 76, 16, 4]]) { const p = new Path2D(); p.roundRect(rx, ry, rw, rh, rr); g.fillStyle = C.plate; g.fill(p); g.strokeStyle = C.ink4; g.lineWidth = 1; g.stroke(p); } };
+  if (which === "front") {
+    body(new Path2D("M64 136 L136 136 C146 200 122 240 126 288 L74 288 C78 240 54 200 64 136 Z"));
+    body(new Path2D("M66 146 C44 144 22 146 16 160 C12 178 40 192 64 192 Z"));
+    body(new Path2D("M28 42 C60 8 140 8 172 42 L178 100 C178 126 166 138 150 140 L50 140 C34 138 22 126 22 100 Z"));
+    collar(100);
+    const p = new Path2D(); p.roundRect(88, 24, 24, 10, 3); g.fillStyle = C.well; g.fill(p);
+    for (const x of [95, 105]) { circle(g, x, 29, 2.5); g.fillStyle = "rgba(134,199,127,.8)"; g.fill(); }
+  } else if (which === "side") {
+    body(new Path2D("M34 116 L94 116 C104 190 82 240 86 288 L44 288 C46 230 24 180 34 116 Z"));
+    body(new Path2D("M12 44 C36 10 110 20 122 60 C130 92 116 114 98 120 L30 122 C14 112 6 72 12 44 Z"));
+    collar(65);
+    g.font = "9px Inter"; g.fillStyle = C.ink4; g.textAlign = "center"; g.fillText("you", 8, 303);
+  } else {
+    const plate = new Path2D(); plate.roundRect(6, 6, 348, 158, 16); body(plate);
+    circle(g, 180, 80, 46); g.fillStyle = C.well; g.fill();
+    for (const ins of [0, 10, 20]) { circle(g, 180, 80, 46 - ins); g.strokeStyle = C.rule; g.lineWidth = 1; g.stroke(); }
+    if (S && S.base.connected) {
+      const a = S.base.axes;
+      circle(g, 180 + a[0] * 30, 80 + a[1] * 30, 9); g.fillStyle = C.live; g.fill();
+      for (const [i, x] of [[6, 128], [7, 232]]) {
+        const p = new Path2D(); p.roundRect(x - 4, 112, 8, 44, 4); g.fillStyle = C.well; g.fill(p);
+        const y = 154 - (a[i] + 1) / 2 * 40;
+        const q = new Path2D(); q.roundRect(x - 10, y - 5, 20, 10, 2); g.fillStyle = axisLive(i) ? C.live : C.ink3; g.fill(q);
+      }
+    }
+  }
+  for (const ct of CONTROLS) if (ct.face === which) control(g, ct, pulse, selKey);
+  g.restore();
+}
+function control(g, c, pulse, selKey) {
+  const st = part => { const key = part ? `${c.id}.${part}` : c.id; return { held: isInputPressed(key), known: inputMap()[key] != null, asked: !!teach && TEACH[teach.i].key === key, sel: selKey === key }; };
+  const ring = (p, s) => {
+    if (s.asked) { g.strokeStyle = live(0.35 + 0.65 * pulse); g.lineWidth = 3; g.setLineDash([]); }
+    else if (s.sel) { g.strokeStyle = C.ink; g.lineWidth = 2; g.setLineDash([]); }
+    else { g.strokeStyle = s.known ? C.ink3 : C.ink4; g.lineWidth = 1; g.setLineDash(s.known ? [] : [2, 2]); }
+    g.stroke(p); g.setLineDash([]);
+  };
+  const legend = (s, x, y) => { g.font = "600 8.5px 'JetBrains Mono'"; g.fillStyle = C.ink3; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s, x, y); };
+  const glow = p => { g.save(); g.shadowColor = live(0.8); g.shadowBlur = 12; g.fillStyle = C.live; g.fill(p); g.restore(); };
+  const tri = (a, r1, r2, spread) => { const p = new Path2D(); p.moveTo(c.x + Math.cos(a) * r1, c.y + Math.sin(a) * r1); p.lineTo(c.x + Math.cos(a - spread) * r2, c.y + Math.sin(a - spread) * r2); p.lineTo(c.x + Math.cos(a + spread) * r2, c.y + Math.sin(a + spread) * r2); p.closePath(); return p; };
+  const markDir = (t, s) => {
+    if (s.asked) { g.strokeStyle = live(0.35 + 0.65 * pulse); g.lineWidth = 2.5; g.stroke(t); }
+    if (s.sel) { g.strokeStyle = C.ink; g.lineWidth = 1.5; g.stroke(t); }
+  };
+  const { x, y } = c;
+  if (c.shape === "button" || c.shape === "mushroom") {
+    const s = st(""), r = c.shape === "mushroom" ? 11 : 9, p = new Path2D(); p.arc(x, y, r, 0, Math.PI * 2);
+    if (s.held) glow(p); else { g.fillStyle = c.id === "launch" ? "#B23A2E" : c.id === "tgl" ? "#3F8F4C" : C.plate; g.fill(p); }
+    ring(p, s); legend(c.legend, x, y - r - 7);
+  } else if (c.shape === "hat5" || c.shape === "hat5Cross") {
+    const r = 9, push = st("push"), p = new Path2D(); p.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = push.held ? C.live : C.plate; g.fill(p);
+    if (c.shape === "hat5Cross" && !push.held) { g.beginPath(); g.moveTo(x - 5, y); g.lineTo(x + 5, y); g.moveTo(x, y - 5); g.lineTo(x, y + 5); g.strokeStyle = C.ink3; g.lineWidth = 1.5; g.stroke(); }
+    ring(p, push);
+    dirsOf(c).forEach((d, i) => {
+      if (!d) return;
+      const s = st(d), t = tri(i * Math.PI / 2 - Math.PI / 2, r + 9, r + 3, 0.38);
+      g.fillStyle = s.held ? C.live : s.known ? C.ink3 : C.rule; g.fill(t); markDir(t, s);
+    });
+    legend(c.legend, x, c.id === "data" || c.id === "ctl" ? y - r - 17 : y + r + 16);
+  } else if (c.shape === "ministick") {
+    const s = st("push"), well = new Path2D(); well.arc(x, y, 18, 0, Math.PI * 2);
+    g.fillStyle = C.well; g.fill(well); ring(well, s);
+    const a = S && S.base.connected ? S.base.axes : [0, 0, 0, 0, 0], moving = Math.abs(a[3]) > 0.08 || Math.abs(a[4]) > 0.08;
+    circle(g, x + a[3] * 10, y + a[4] * 10, 8); g.fillStyle = s.held || ((axisLive(3) || axisLive(4)) && moving) ? C.live : C.ink3; g.fill();
+    ["up", "right", "down", "left"].forEach((d, i) => {
+      const ds = st(d); if (!(ds.known || ds.asked || ds.sel)) return;
+      const t = tri(i * Math.PI / 2 - Math.PI / 2, 25, 20, 0.2);
+      g.fillStyle = ds.held ? C.live : C.ink3; g.fill(t); markDir(t, ds);
+    });
+    legend(c.legend, x, y + 31);
+  } else if (c.shape === "trigger") {
+    const f = st("1"), full = st("2"), held = f.held || full.held;
+    const t = new Path2D(`M${x + 4} ${y - 26} C${x + 22} ${y - 12} ${x + 22} ${y + 16} ${x + 8} ${y + 26} L${x - 2} ${y + 22} C${x + 8} ${y + 10} ${x + 6} ${y - 10} ${x - 4} ${y - 22} Z`);
+    g.fillStyle = full.held ? C.live : held ? live(0.6) : "#B23A2E"; g.fill(t);
+    ring(t, { known: f.known && full.known, asked: f.asked || full.asked, sel: f.sel || full.sel });
+    legend(full.held ? "Trigger · 2" : f.held ? "Trigger · 1" : "Trigger", x - 22, y + 34);
+  } else if (c.shape === "baseKey") {
+    const s = st(""), p = new Path2D(); p.roundRect(x - 20, y - 10, 40, 20, 4);
+    if (s.held) glow(p); else { g.fillStyle = C.plate; g.fill(p); }
+    ring(p, s);
+    g.font = "600 10px 'JetBrains Mono'"; g.fillStyle = s.held ? C.stripInk : C.ink2; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(c.legend, x, y + .5);
+  }
+}
+/// Which control (and which part of it) is under a click on a face.
+function pick(c, which, e) {
+  const r = c.getBoundingClientRect(), k = c._k || 1, [ox, oy] = c._off || [0, 0];
+  const dx = (e.clientX - r.left - ox) / k, dy = (e.clientY - r.top - oy) / k;
+  const hits = CONTROLS.filter(t => t.face === which).map(t => [t, Math.hypot(t.x - dx, t.y - dy)]).filter(h => h[1] < 30).sort((a, b) => a[1] - b[1]);
+  if (!hits.length) return null;
+  const [t, d] = hits[0];
+  let part = t.inputs[0];
+  if (t.shape === "hat5" || t.shape === "hat5Cross" || t.shape === "ministick") {
+    if (d < (t.shape === "ministick" ? 15 : 8)) part = "push";
+    else {
+      const i = Math.round((Math.atan2(dy - t.y, dx - t.x) + Math.PI / 2) / (Math.PI / 2));
+      part = (t.shape === "ministick" ? ["up", "right", "down", "left"] : dirsOf(t))[((i % 4) + 4) % 4] || "push";
+    }
+  } else if (t.shape === "trigger") part = "1";
+  return part ? `${t.id}.${part}` : t.id;
+}
+function stickMapHTML(prefix) {
+  return `${teachBar()}<div class="stickmap">
+    <div class="faces"><canvas data-face="front" data-p="${prefix}" style="flex:1;min-width:0;width:0;height:320px"></canvas><canvas data-face="side" data-p="${prefix}" style="width:130px;height:320px"></canvas></div>
+    <div class="row" style="gap:6px"><span class="cap" style="flex:1">Grip, from your seat</span><span class="cap" style="width:130px">From the right</span></div>
+    <canvas data-face="base" data-p="${prefix}" style="width:100%;height:175px"></canvas>
+    <div class="cap">Base, from above (you sit at the bottom edge)</div></div>`;
+}
+document.addEventListener("click", e => {
+  const c = e.target.closest("canvas[data-face]"); if (!c || !S || !S.base.connected) return;
+  const key = pick(c, c.dataset.face, e); if (!key) return;
+  if (c.dataset.p === "buttons") {
+    const id = inputMap()[key];
+    if (id != null && selected !== id) { select(id); return; }
+  }
+  teachOne(key);
+});
+
+// ---- the racks ----
+const modes = { live: localStorage.getItem("trim.rack.live") || "stick", buttons: localStorage.getItem("trim.rack.buttons") || "list" };
+for (const s of document.querySelectorAll(".seg[data-mode]")) {
+  s.onclick = e => { const b = e.target.closest("button"); if (!b) return; modes[s.dataset.mode] = b.dataset.v; localStorage.setItem("trim.rack." + s.dataset.mode, b.dataset.v); renderRacks(true); };
+}
+let selected = null;
+function knownList() {
+  const all = new Set(known);
+  if (S) { Object.keys(S.buttons.bindings).forEach(k => all.add(+k)); Object.values(inputMap()).forEach(v => all.add(v)); }
+  return [...all].sort((a, b) => a - b);
+}
+function clashes() {
+  const seen = {}, out = new Set();
+  for (const [id, b] of Object.entries(S.buttons.bindings)) if (b.action.kind === "key") { const k = b.action.vk + ":" + b.action.mods; (seen[k] = seen[k] || []).push(+id); }
+  Object.values(seen).forEach(l => { if (l.length > 1) l.forEach(i => out.add(i)); });
+  return out;
+}
+function stripsHTML(list, sel) {
+  const cl = clashes();
+  return `<div class="strips">${list.map(id => {
+    const b = S.buttons.bindings[id], kind = b ? b.action.kind : "", nm = nameOf(id);
+    return `<div class="strip ${b ? "bound " + kind : ""} ${cl.has(id) ? "clash" : ""} ${sel === id ? "sel" : ""}" data-id="${id}">
+      <span class="c">${code(id)}</span><span class="n ${nm ? "" : "none"}">${esc(nm || "Unnamed")}</span><span class="a">${cl.has(id) ? "clash · " : ""}${esc(b ? b.summary : "Joystick button")}</span></div>`;
+  }).join("")}</div>`;
+}
+const rackSig = { live: "", buttons: "" };
+function renderRacks(force) {
+  if (!S) return;
+  const list = knownList();
+  for (const where of ["live", "buttons"]) {
+    const box = $(where === "live" ? "live-rack" : "btn-rack");
+    for (const b of document.querySelectorAll(`.seg[data-mode=${where}] button`)) b.classList.toggle("on", b.dataset.v === modes[where]);
+    const sig = [modes[where], list.join(","), JSON.stringify(S.buttons.bindings), JSON.stringify(S.buttons.names), JSON.stringify(inputMap()),
+      where === "buttons" ? selected : "", teach ? teach.i + (teach.only || "") : "", teachNote, S.base.connected].join("|");
+    if (!force && sig === rackSig[where]) continue;
+    rackSig[where] = sig;
+    if (modes[where] === "stick") box.innerHTML = stickMapHTML(where);
+    else if (!list.length) box.innerHTML = `<div class="empty-rack"><b>${S.base.connected ? "Press any button on the stick" : "Waiting for the stick"}</b><span>${S.base.connected ? "Each button gets a strip here the first time you press it: the trigger, the hat, the switches on the grip and the 8 on the base." : "Buttons show up here as you press them once the AB6 is connected."}</span></div>`;
+    else box.innerHTML = stripsHTML(list, where === "buttons" ? selected : null) + (where === "live" ? `<div class="faint" style="margin-top:12px">New buttons join the rack the first time you press them. Program them on the Buttons page (Ctrl+2).</div>` : "");
+  }
+  $("legend").style.display = modes.buttons === "list" ? "" : "none";
+  pressedNow();
+}
+$("btn-rack").addEventListener("click", e => { const s = e.target.closest(".strip"); if (s) select(+s.dataset.id); });
+function pressedNow() {
+  const p = pressedSet();
+  for (const el of document.querySelectorAll(".strip")) el.classList.toggle("held", p.has(+el.dataset.id));
+}
+
+// ---- Buttons: the inspector ----
+let recording = null;
+let EVENTS = [];
+fetch("/meta").then(r => r.json()).then(m => { EVENTS = m.events || []; }).catch(() => {});
+function select(id) { selected = id; renderInspector(); renderRacks(true); }
+function renderInspector() {
+  const box = $("inspector");
+  if (selected == null || !S) {
+    box.innerHTML = `<div style="font-size:15px;font-weight:600">Press a button on the stick</div><div class="sub" style="margin-top:8px">Its strip lights up and opens here. Or click a strip.</div>`;
+    return;
+  }
+  const id = selected, b = S.buttons.bindings[id], a = b ? b.action : null, kind = a ? a.kind : "";
+  const input = inputFor(id);
+  let body = "";
+  if (!a) body = `<div class="sub" style="font-size:12.5px">Trim leaves this button alone. Games that read the stick directly, MSFS and DCS included, see it as joystick ${id < 200 ? "button " + (id + 1) : "hat " + HATW[id - 200]}.</div>`;
+  else if (kind === "key") body = `<button class="recorder" id="rec"><b>${esc(b.summary)}</b><span>Change</span></button><div class="hint">Held down for as long as you hold the button.</div>`;
+  else if (kind === "mouse") body = `<div class="radio">${[["left", "Left click"], ["right", "Right click"], ["middle", "Middle click"], ["scroll_up", "Scroll up"], ["scroll_down", "Scroll down"]].map(([v, t]) => `<label><input type="radio" name="mw" value="${v}" ${a.which === v ? "checked" : ""}>${t}</label>`).join("")}</div>`;
+  else if (kind === "sim") body = `<select class="wide" id="simev" aria-label="Sim event">${EVENTS.map(e => `<option ${e === a.event ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
+    <div class="row"><span class="hint" style="flex:1">Value sent with it</span><input type="number" id="simv" value="${a.value || 0}" style="width:110px" aria-label="Value"></div>
+    <div class="hint">Sent to MSFS on each press.</div>`;
+  box.innerHTML = `<div style="display:flex;flex-direction:column;gap:18px">
+    <div class="insp-head"><span class="code" id="icode">${code(id)}</span>
+      <input type="text" id="iname" aria-label="Name" placeholder="${esc(ctlName(id))}" value="${esc(S.buttons.names[id] || (input ? label(input) : ""))}">
+      ${input ? `<button class="btn" id="reteach" title="Press the right control next and ${esc(label(input))} moves to it">Reteach</button>` : ""}
+      <span id="iheld"></span></div>
+    <div style="display:flex;flex-direction:column;gap:8px"><span class="label">Does, everywhere</span>
+      <div class="kinds">${[["", "Joystick"], ["key", "Key"], ["mouse", "Mouse"], ["sim", "Sim event"]].map(([k, t]) => `<button data-kind="${k}" class="${k === kind ? "on" : ""}">${t}</button>`).join("")}</div></div>
+    <div style="display:flex;flex-direction:column;gap:8px">${body}</div>
+    ${S.buttons.on ? "" : `<div class="note-box"><span class="hint">Bindings are off, so this button goes to games as a joystick button. Turn on Use these bindings.</span></div>`}
+  </div>`;
+  let t;
+  $("iname").oninput = e => { clearTimeout(t); t = setTimeout(() => send({ cmd: "name", id, name: e.target.value }), 300); };
+  if ($("reteach")) $("reteach").onclick = () => { modes.buttons = "stick"; teachOne(input); };
+  box.querySelector(".kinds").onclick = e => {
+    const k = e.target.closest("button"); if (!k || k.classList.contains("on")) return;
+    const v = k.dataset.kind;
+    const action = v === "" ? null : v === "key" ? { kind: "key", vk: 32, mods: 0, label: "Space" } : v === "mouse" ? { kind: "mouse", which: "left" }
+      : { kind: "sim", event: EVENTS.includes("AP_MASTER") ? "AP_MASTER" : EVENTS[0], value: 0 };
+    send({ cmd: "bind", id, action }).then(renderInspector);
+  };
+  if ($("rec")) $("rec").onclick = () => record(id);
+  for (const r of box.querySelectorAll("input[name=mw]")) r.onchange = () => send({ cmd: "bind", id, action: { kind: "mouse", which: r.value } }).then(renderInspector);
+  const sim = () => send({ cmd: "bind", id, action: { kind: "sim", event: $("simev").value, value: +$("simv").value || 0 } });
+  if ($("simev")) { $("simev").onchange = sim; $("simv").onchange = sim; }
+}
+function record(id) {
+  const r = $("rec"); r.classList.add("rec"); r.innerHTML = `<b>Press a key…</b><span>Esc to cancel</span>`;
+  recording = e => {
+    e.preventDefault(); e.stopPropagation();
+    if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+    document.removeEventListener("keydown", recording, true); recording = null;
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) return renderInspector();
+    const lbl = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.code.startsWith("Numpad") ? "Num " + e.code.slice(6) : e.key;
+    send({ cmd: "bind", id, action: { kind: "key", vk: e.keyCode, mods: (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), label: lbl } }).then(renderInspector);
+  };
+  document.addEventListener("keydown", recording, true);
+}
+$("bindon").onchange = () => send({ cmd: "toggle", key: "bindings_on" }).then(renderInspector);
+
+// ---- Force ----
+const FEEL = [["overall", "Overall strength", "Scales every force the base makes, its own and the game's."],
+  ["spring", "Centre spring", "How hard the stick pulls back to where it rests."],
+  ["damper", "Damping", "Resists fast movement, like moving through oil."],
+  ["friction", "Friction", "Resists any movement; holds the stick where you leave it."],
+  ["inertia", "Weight", "Inertia: slow to start moving and slow to stop."]];
+const LIMITS = [["max_torque", "Max torque", "The ceiling for everything. Lower it while you're getting used to the base."],
+  ["strength_roll", "Roll strength", "Force left and right, relative to the rest."],
+  ["strength_pitch", "Pitch strength", "Force forward and back, relative to the rest."]];
+const rowText = (t, d, id = "") => `<div class="rt"><b>${t}</b><span ${id ? `id="${id}"` : ""}>${d}</span></div>`;
+const sliderRow = ([k, t, d]) => `<div class="set">${rowText(t, d)}<input type="range" min="0" max="100" data-base="${k}" aria-label="${t}"><span class="val" id="bv-${k}">–</span></div>`;
+$("g-feel").innerHTML = FEEL.map(sliderRow).join("");
+$("g-limits").innerHTML = LIMITS.map(sliderRow).join("") +
+  `<div class="set">${rowText("Adaptive centring", "The base adds centring force when you let go of the stick.")}<span style="flex:1"></span><label class="switch"><input type="checkbox" id="adaptive" aria-label="Adaptive centring"><i></i></label></div>
+   <div class="set" id="restrow" style="display:none">${rowText("Rest position", "Another app moved where the stick rests, so it pulls off centre.")}<span style="flex:1"></span><button class="btn lg" id="restreset">Centre it</button></div>`;
+$("g-effects").innerHTML = `<div class="set" id="gamerow">${rowText("Game force", "How strongly force effects from games come through.")}<input type="range" min="0" max="100" data-base="game_gain" aria-label="Game force"><span class="val" id="bv-game_gain">–</span></div>` +
+  `<div class="set">${rowText("Trim effects", "", "teffd")}<input type="range" min="0" max="100" id="tstrength" aria-label="Trim effects strength"><span class="val" id="tsv">–</span><label class="switch"><input type="checkbox" id="feelsim" aria-label="Trim effects on"><i></i></label></div>`;
+$("g-cal").innerHTML = `<div class="set">${rowText("Travel", "The base measures its travel by itself every time it's switched on. To redo it, switch the base off and on with your hands off the stick.")}<span style="flex:1"></span><span class="mono" style="font-size:12px;font-weight:600" id="travel"></span></div>
+  <div class="set">${rowText("Motor", "", "motord")}<span style="flex:1"></span><div id="motor" style="display:flex;flex-direction:column;align-items:flex-end;gap:6px"></div></div>`;
+for (const el of document.querySelectorAll("[data-base]")) wireRange(el, v => send({ cmd: "base_set", key: el.dataset.base, v }));
+$("adaptive").onchange = e => send({ cmd: "base_set", key: "adaptive_centering", v: e.target.checked ? 1 : 0 });
+$("restreset").onclick = () => send({ cmd: "base_rest_reset" });
+$("restore").onclick = () => send({ cmd: "base_restore" });
+wireRange($("tstrength"), v => send({ cmd: "strength", v: v / 100 }));
+$("feelsim").onchange = () => send({ cmd: "toggle", key: "feel_sim" });
+document.addEventListener("click", async e => {
+  if (!e.target.closest("#calib")) return;
+  if (await confirmIt("Calibrate the motor?", "The stick will move by itself for about a minute. Let go of it and keep everything clear of its travel until Trim says it's done.", "Start calibration"))
+    send({ cmd: "calibrate", sure: true });
+});
+
+// ---- Lights ----
 const EFFECTS = [[4, "Steady"], [1, "Breathing"], [2, "Pulse"], [0, "Blinking"], [3, "Flowing"], [5, "Off"]];
-const GRIPFX = ["Off", "Steady", "Breathing", "Strobe"], GRIPSRC = ["Trim", "Games", "The grip itself"];
-$("keycolors").innerHTML = [1, 5, 2, 6, 3, 7, 4, 8].map(n => `<div class="keyrow"><b>${n}</b><input type="color" id="kc-${n}">
-  <select class="small" id="pl-${n}"><option value="">No press light</option><option value="held">Lit while held</option><option value="toggle">Switch each press</option></select>
-  <input type="color" id="plc-${n}" value="#ffffff" title="Press colour"></div>`).join("");
-for (let n = 1; n <= 8; n++) {
-  $("kc-" + n).onchange = e => cmd({ cmd: "key_color", n, rgb: rgbOf(e.target.value) });
-  const pl = () => cmd({ cmd: "press_light", n, light: $("pl-" + n).value ? { mode: $("pl-" + n).value, color: rgbOf($("plc-" + n).value) } : null });
-  $("pl-" + n).onchange = pl; $("plc-" + n).onchange = pl;
+const MODES = [["none", "Nothing"], ["held", "Light while held"], ["toggle", "Switch on/off"]];
+const keyCol = r => r.map(n => `<div class="key"><span class="num">${n}</span><input type="color" id="kc-${n}" aria-label="Button ${n} colour"></div>`).join("");
+$("keys-l").innerHTML = keyCol([1, 2, 3, 4]); $("keys-r").innerHTML = keyCol([5, 6, 7, 8]);
+for (let n = 1; n <= 8; n++) $("kc-" + n).onchange = e => send({ cmd: "key_color", n, rgb: rgbOf(e.target.value) });
+$("allkeys").onchange = e => send({ cmd: "all_keys", rgb: rgbOf(e.target.value) });
+const pressCol = r => r.map(n => `<div class="pr"><span class="num">${n}</span><select id="pm-${n}" aria-label="Button ${n} when pressed">${MODES.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select><input type="color" id="pc-${n}" aria-label="Button ${n} press colour"><i class="tdot" id="pt-${n}" title="Switched on"></i></div>`).join("");
+$("press-l").innerHTML = pressCol([1, 2, 3, 4]); $("press-r").innerHTML = pressCol([5, 6, 7, 8]);
+const pressSet = n => { const m = $("pm-" + n).value; send({ cmd: "press_light", n, light: m === "none" ? null : { mode: m, color: rgbOf($("pc-" + n).value) } }); };
+for (let n = 1; n <= 8; n++) { $("pm-" + n).onchange = () => pressSet(n); $("pc-" + n).onchange = () => pressSet(n); }
+$("pressall").onchange = () => { const m = $("pressall").value; if (m === "mixed") return; for (let n = 1; n <= 8; n++) send({ cmd: "press_light", n, light: m === "none" ? null : { mode: m, color: rgbOf($("pressallc").value) } }); $("pressall").blur(); };
+$("pressallc").onchange = () => { for (let n = 1; n <= 8; n++) { const l = S.buttons.press_lights[n]; if (l) send({ cmd: "press_light", n, light: { mode: l.mode, color: rgbOf($("pressallc").value) } }); } };
+$("linked").checked = localStorage.getItem("trim.rowsLinked") !== "0";
+$("linked").onchange = () => { localStorage.setItem("trim.rowsLinked", $("linked").checked ? "1" : "0"); buildRows(); };
+function buildRows() {
+  const rows = $("linked").checked ? [[null, "All buttons"]] : [[0, "Buttons 1–4"], [1, "Buttons 5–8"]];
+  $("rowctl").innerHTML = rows.map(([r, t]) => `<div class="rowctl"><b>${t}</b><select data-rf="${r}" aria-label="${t} effect">${EFFECTS.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select><input type="range" min="0" max="15" data-rb="${r}" title="Brightness" aria-label="${t} brightness"></div>`).join("");
+  for (const s of $("rowctl").querySelectorAll("select")) s.onchange = () => { send({ cmd: "row_effect", row: s.dataset.rf === "null" ? null : +s.dataset.rf, v: +s.value }); s.blur(); };
+  for (const s of $("rowctl").querySelectorAll("input")) wireRange(s, v => send({ cmd: "row_brightness", row: s.dataset.rb === "null" ? null : +s.dataset.rb, v }));
 }
-$("allkeys").onchange = e => cmd({ cmd: "all_keys", rgb: rgbOf(e.target.value) });
-$("readlights").onclick = () => cmd({ cmd: "read_lights" });
-$("aplight").innerHTML = `<option value="">None</option>` + [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}">Button ${n}</option>`).join("");
-$("aplight").onchange = () => cmd({ cmd: "ap_light", n: $("aplight").value ? +$("aplight").value : null });
-$("rows").innerHTML = [0, 1].map(r => `<div class="slider" id="rowline-${r}"><label>${r ? "Right row (5–8)" : "Left row (1–4)"}</label>
-  <div class="row"><select class="small" id="rf-${r}">${EFFECTS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select><input type="range" id="rb-${r}" min="0" max="15" title="Brightness"></div><span class="val num" id="rbv-${r}"></span></div>`).join("");
-for (const r of [0, 1]) {
-  $("rf-" + r).onchange = () => cmd({ cmd: "row_effect", row: $("rowslinked").checked ? null : r, v: +$("rf-" + r).value });
-  slider($("rb-" + r), v => cmd({ cmd: "row_brightness", row: $("rowslinked").checked ? null : r, v }));
-}
-$("grip").innerHTML = [0, 1].map(p => `<div class="slider"><label>${p ? "TGL button" : "Status light"}</label>
-  <div class="row"><input type="color" id="gc-${p}"><select class="small" id="ge-${p}">${GRIPFX.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select>
-  <select class="small" id="gs-${p}" title="What drives it">${GRIPSRC.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select><input type="range" id="gb-${p}" min="0" max="15" title="Brightness"></div><span class="val num" id="gbv-${p}"></span></div>`).join("");
-let gripNow = [null, null];
-function setGrip(p, change) { const l = gripNow[p]; if (!l) return; cmd({ cmd: "grip", part: p, light: Object.assign({}, l, change) }); }
-for (const p of [0, 1]) {
+buildRows();
+const GRIPS = [[0, "Status light", "The light on top of the grip."], [1, "TGL button", "The lit button on the grip's right side."]];
+$("grip").innerHTML = GRIPS.map(([p, t, d]) => `<div class="grip-row" id="gr-${p}">
+  <div class="line" style="align-items:flex-start">${rowText(t, d, "gd-" + p)}<span style="flex:1"></span><input type="color" id="gc-${p}" aria-label="${t} colour"></div>
+  <div class="line"><span class="lbl">Brightness</span><input type="range" min="0" max="15" id="gb-${p}" aria-label="${t} brightness"><span class="mono" style="font-size:11.5px;width:22px;text-align:right" id="gbv-${p}"></span></div>
+  <div class="line"><span class="lbl">Effect</span><select id="ge-${p}" aria-label="${t} effect">${["Off", "Steady", "Breathing", "Strobe"].map((n, i) => `<option value="${i}">${n}</option>`).join("")}</select><span style="flex:1"></span>
+    <span style="font-size:12px;color:var(--ink2)">Set by</span><select id="gs-${p}" aria-label="${t} set by" title="You: always your colour. Games: a game's telemetry can change it. The stick: shows the stick's own state.">${["You", "Games", "The stick"].map((n, i) => `<option value="${i}">${n}</option>`).join("")}</select></div></div>`).join("");
+const setGrip = (p, ch) => { const l = S && S.base.serial.lights.grip[p]; if (l) send({ cmd: "grip", part: p, light: Object.assign({}, l, ch) }); };
+for (const [p] of GRIPS) {
   $("gc-" + p).onchange = e => setGrip(p, { color: rgbOf(e.target.value) });
-  $("ge-" + p).onchange = e => setGrip(p, { effect: +e.target.value });
-  $("gs-" + p).onchange = e => setGrip(p, { source: +e.target.value });
-  slider($("gb-" + p), v => setGrip(p, { brightness: v }));
+  $("ge-" + p).onchange = e => { setGrip(p, { effect: +e.target.value }); e.target.blur(); };
+  $("gs-" + p).onchange = e => { setGrip(p, { source: +e.target.value }); e.target.blur(); };
+  wireRange($("gb-" + p), v => setGrip(p, { brightness: v }));
 }
-function renderLights(L, btn) {
+
+// ---- MSFS: stick and feel ----
+const KNOBS = [["centring", "Centring", "Pulls the stick to the middle even when parked, on top of the base's own Centre spring."],
+  ["g_weight", "Heavier with G", "Pitch loads up as you pull."], ["speed_weight", "Heavier with speed", "Both axes stiffen as airspeed builds."],
+  ["roll_share", "Roll's share", "How much of that weight reaches roll."], ["buffet", "Stall buffet and overspeed", "Shudder near the stall and past the red line."],
+  ["turbulence", "Turbulence", "Bumps and gusts from the aircraft's own accelerations."], ["ground", "Runway and touchdown", "Rumble on the ground, a thump on landing."],
+  ["engine", "Engine", "The engine's beat through the airframe."], ["systems", "Gear and flaps", "Rumble while they move, a clunk as the gear locks."]];
+const knobHTML = (k, t, d) => `<div class="knob"><div class="between"><b>${t}</b><span id="kv-${k}"></span></div><input type="range" min="0" max="100" id="k-${k}" aria-label="${t}"><span class="faint">${d}</span></div>`;
+$("knobs").innerHTML = `<div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="feelsim2"><i></i></span><b>Feel the sim</b></label><span class="faint">Whenever MSFS data comes in, the stick loads up, shakes and bumps with the aircraft.</span></div>`
+  + knobHTML("strength", "Strength", "Scales every force Trim makes.") + KNOBS.map(k => knobHTML(...k)).join("");
+wireRange($("k-strength"), v => send({ cmd: "strength", v: v / 100 }));
+for (const [k] of KNOBS) wireRange($("k-" + k), v => send({ cmd: "feel", key: k, v: v / 100 }));
+$("feelsim2").onchange = () => send({ cmd: "toggle", key: "feel_sim" });
+$("apmoves").onchange = () => send({ cmd: "toggle", key: "ap_moves_stick" });
+$("aplight").innerHTML = `<option value="">Off</option>` + [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}">Button ${n}</option>`).join("");
+$("aplight").onchange = () => { send({ cmd: "ap_light", n: $("aplight").value ? +$("aplight").value : null }); $("aplight").blur(); };
+$("profile").onchange = () => { send({ cmd: "profile", id: $("profile").value }); $("profile").blur(); };
+$("resetfeel").onclick = () => send({ cmd: "reset_feel" });
+
+// ---- stop, quit, keys ----
+$("stop").onclick = () => send({ cmd: S && S.force.stopped ? "resume" : "stop" });
+$("quit").onclick = async () => { if (await confirmIt("Quit Trim?", "Force stops, and the stick buttons stop doing what you bound them to.", "Quit")) send({ cmd: "quit" }).then(() => window.close()); };
+document.addEventListener("keydown", e => {
+  if (recording) return;
+  if (e.ctrlKey && e.key === ".") { e.preventDefault(); send({ cmd: "stop" }); }
+  if (e.ctrlKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(Object.keys(PAGES)[+e.key - 1]); }
+});
+
+// ---- polling and rendering ----
+let lastPressed = new Set();
+async function poll() {
+  try { S = await (await fetch("/state")).json(); } catch { return; }
+  const b = S.base, t = performance.now();
+  if (b.connected) {
+    b.axes.forEach((v, i) => { const r = ranges[i] || (ranges[i] = [v, v]); r[0] = Math.min(r[0], v); r[1] = Math.max(r[1], v); });
+    trail.push({ x: b.axes[0], y: b.axes[1], t }); while (trail.length && t - trail[0].t > 1000) trail.shift();
+  } else trail = [];
+  const now = pressedSet(), fresh = [...now].filter(id => !lastPressed.has(id));
+  lastPressed = now;
+  let grew = false;
+  for (const id of now) if (!known.has(id)) { known.add(id); grew = true; }
+  if (grew) localStorage.setItem("trim.known", JSON.stringify([...known]));
+  if (fresh.length) {
+    if (teach) taught(fresh.find(i => i < 200) ?? 200);
+    else if (page === "buttons" && !recording) select(fresh[0]);
+  }
+  render();
+}
+function render() {
+  if (!S) return;
+  const b = S.base, f = S.force, r = f.readout, d = S.dcs || {}, m = S.sim;
+  // sidebar
+  $("d-dot").style.background = b.connected ? C.ok : C.ink4;
+  $("d-name").textContent = b.connected ? "AB6 + MHG connected" : "No stick";
+  $("d-rate").textContent = b.connected ? `USB · ${Math.round(b.reports_per_s)} reports/s` : "";
+  const fs = !b.connected ? ["", ""] : f.stopped ? ["Force stopped", C.conflict] : f.dcs ? ["DCS has the force", C.live] : r.live ? ["Trim effects on", C.live] : ["Base force on", C.ink3];
+  $("d-force").textContent = fs[0]; $("d-force").style.color = fs[1];
+  // DCS drives the base's force itself while it runs; Export.lua only sends in missions
+  const fresh = m.age != null && m.age < 0.6, dfresh = d.age != null && d.age < 1.5;
+  const dflying = dfresh && d.flying !== false;
+  $("nav-sim").textContent = d.running ? "DCS" : "MSFS";
+  $("simdot").style.background = (d.running ? dflying : fresh) ? C.ok : "transparent";
+  $("d-sim").textContent = d.running
+    ? (dflying ? `${d.title || "DCS"}${d.ias != null ? " · " + Math.round(d.ias) + " kt" : ""}` : dfresh ? "DCS · paused" : "DCS · not in a mission")
+    : fresh ? `${m.title || "MSFS"}${m.ias != null ? " · " + Math.round(m.ias) + " kt" : ""}${m.ap ? " · AP" : ""}`
+    : m.status === "MSFS isn't running" ? "MSFS not running" : "MSFS · " + (m.status || "waiting");
+  // toolbar
+  $("stop").innerHTML = f.stopped ? `<svg><use href="#i-play"/></svg>Resume force` : `<svg><use href="#i-stop"/></svg>Stop force`;
+  $("stop").classList.toggle("stop", !f.stopped);
+  $("stop").title = f.stopped ? "Let the base make force again, gently" : "Emergency stop (Ctrl+.): the base stops all force at once and the stick goes loose";
+  if (page === "msfs") $("title").textContent = d.running ? "DCS" : "MSFS";
+
+  if (page === "live") renderLive();
+  if (page === "live" || page === "buttons") { renderRacks(false); pressedNow(); }
+  if (page === "buttons") {
+    $("bindon").checked = S.buttons.on;
+    const h = $("iheld");
+    if (h) { const held = selected != null && pressedSet().has(selected); h.innerHTML = held ? `<span class="badge">Held</span>` : ""; $("icode").style.color = held ? C.live : ""; }
+  }
+  if (page === "force") renderForce();
+  if (page === "lights") renderLights();
+  if (page === "msfs") renderMsfs();
+}
+function meter(el, v, centred, dim, range) {
+  let h = "";
+  if (range && !centred) h += `<i class="r" style="left:${(range[0] + 1) / 2 * 100}%;width:${Math.max(.5, (range[1] - range[0]) / 2 * 100)}%"></i>`;
+  const fill = dim ? "background:var(--ink4)" : "";
+  if (centred) { const x = Math.max(-1, Math.min(1, v)); h += `<i style="left:${x >= 0 ? 50 : 50 + x * 50}%;width:${Math.abs(x) * 50}%;${fill}"></i><i class="c"></i>`; }
+  else h += `<i style="left:0;width:${Math.max(0, Math.min(1, v)) * 100}%;${fill}"></i>`;
+  el.innerHTML = h;
+}
+function renderLive() {
+  const b = S.base, a = b.connected ? b.axes : [0, 0, -1, 0, 0, 0, -1, -1];
+  $("notconn").style.display = b.connected ? "none" : "";
+  $("tiles").style.opacity = b.connected ? 1 : .45;
+  const fd = (v, p, n) => Math.abs(v) < 0.05 ? "0.0°" : `${Math.abs(v).toFixed(1)}° ${v > 0 ? p : n}`;
+  $("deg").textContent = b.connected ? `Roll ${fd(a[0] * 20, "right", "left")}   Pitch ${fd(-a[1] * 17, "forward", "back")}` : "";
+  for (const [i, v] of [[0, a[0]], [1, -a[1]], [5, a[5]]]) {
+    const dim = i === 5 && !axisLive(5);
+    $("tv" + i).textContent = pct(v); $("tv" + i).classList.toggle("dim", dim); meter($("tm" + i), v, true, dim);
+  }
+  for (const i of [2, 6, 7]) {
+    const v = (a[i] + 1) / 2, dim = !axisLive(i);
+    $("tv" + i).textContent = (v * 100).toFixed(1) + "%"; $("tv" + i).classList.toggle("dim", dim);
+    meter($("tm" + i), v, false, dim, ranges[i]);
+  }
+  const held = [...pressedSet()];
+  $("held").textContent = held.length ? held.map(code).join(" ") : "Nothing";
+  $("held").style.color = held.length ? C.live : C.ink4;
+  $("heldbar").style.background = held.length ? C.live : C.rule;
+  $("thumbv").textContent = `${pct(a[3])} ${pct(-a[4])}`;
+  $("thumbv").style.color = axisLive(3) || axisLive(4) ? C.ink : C.ink4;
+  const n = knownList().length, p = held.length;
+  $("rackcount").textContent = `${n} found` + (p ? ` · ${p} held` : "");
+}
+function renderForce() {
+  const sr = S.base.serial, i = sr.info || {}, v = sr.values || {}, o = sr.original || {}, ready = sr.ready, f = S.force, r = f.readout;
+  const facts = [];
+  if (i.firmware) facts.push("Firmware " + i.firmware);
+  if (i.mcu_temp != null) facts.push(Math.round(i.mcu_temp) + " °C");
+  const cal = { 2: "Calibrated", 1: "Calibrating", 3: "Calibration failed", 0: "Not calibrated" }[i.calibration];
+  if (cal) facts.push(cal);
+  $("f-status").textContent = !S.base.connected ? "Connect the stick to change how it feels."
+    : !ready ? (sr.opening ? "Reading the base's settings…" : (sr.error || "Waiting for the base's settings port…"))
+    : "Saved in the base, so it feels this way with or without Trim open" + (facts.length ? ". " + facts.join(" · ") : ".");
+  for (const g of ["g-feel", "g-limits", "g-cal"]) $(g).classList.toggle("off", !ready);
+  $("gamerow").style.opacity = ready ? 1 : .5; $("gamerow").style.pointerEvents = ready ? "" : "none";
+  for (const el of document.querySelectorAll("[data-base]")) {
+    const k = el.dataset.base;
+    if (v[k] != null) setRange(el, v[k]);
+    const val = $("bv-" + k), ch = o[k] != null && v[k] != null && o[k] !== v[k];
+    val.textContent = v[k] != null ? (busy(el) ? el.value : v[k]) + "%" : "–";
+    val.classList.toggle("changed", ch); val.title = ch ? `Was ${o[k]}% before Trim changed it` : "";
+  }
+  $("adaptive").checked = v.adaptive_centering === 1;
+  $("restrow").style.display = sr.rest_moved ? "" : "none";
+  $("restore").style.visibility = sr.changed ? "visible" : "hidden";
+  setRange($("tstrength"), Math.round(f.strength * 100));
+  $("tsv").textContent = (busy($("tstrength")) ? $("tstrength").value : Math.round(f.strength * 100)) + "%";
+  $("tstrength").classList.toggle("dim", !f.feel_sim);
+  $("feelsim").checked = f.feel_sim;
+  $("teffd").textContent = f.feel_sim ? "On. The sim's flight drives the stick: weight, buffet, bumps and the engine." : "Off. Turn on to feel the sim through the stick.";
+  $("travel").textContent = { 2: "Done", 1: "Measuring…", 3: "Failed", 0: "Not done" }[i.calibration] ?? "Unknown";
+  $("travel").style.color = i.calibration === 3 ? C.conflict : i.calibration === 1 ? C.live : C.ink;
+  $("motord").textContent = sr.calibration_note || "Smooths out notchy feel in the motors. Run it after changing the grip. The stick moves by itself for about a minute.";
+  const motor = sr.calibration != null
+    ? `<div class="prog" style="width:140px"><i style="width:${sr.calibration}%"></i></div><span class="mono" style="font-size:11.5px;font-weight:600;color:var(--live)">${sr.calibration}% · hands off</span>`
+    : `<button class="btn lg" id="calib" ${f.stopped || !ready ? "disabled" : ""}>Calibrate…</button>`;
+  if ($("motor")._h !== motor) { $("motor")._h = motor; $("motor").innerHTML = motor; }
+  $("f-err").textContent = sr.error && ready ? sr.error : (f.ffb && f.ffb.error && f.ffb.failures > 0 ? f.ffb.error : "");
+  // force now
+  const p = r.force ? Math.hypot(r.force[0], r.force[1]) : 0;
+  $("pushv").textContent = r.live ? `push ${Math.round(p * 100)}%` : "";
+  $("fstate").textContent = f.dcs ? "DCS is driving the base's force; Trim sends nothing until DCS closes."
+    : f.stopped ? "Force is stopped. Resume force brings it back gently."
+    : r.live ? (r.envelope > 0.99 ? (r.ap_flying ? "The autopilot is flying the stick." : "The sim's flight is driving the stick.") : "Force is ramping in.")
+    : (r.why_not || "Waiting for MSFS.");
+  $("fnote").textContent = r.note || "";
+}
+function renderLights() {
+  const sr = S.base.serial, L = sr.lights, btn = S.buttons;
+  $("l-status").textContent = L.ready ? "Changes go straight to the stick and stay there, even with Trim closed." : (sr.ready ? "Reading the lights…" : "Plug in the AB6 to set its lights.");
+  $("l-note").textContent = L.note || "";
+  $("l-cols").style.opacity = L.ready ? 1 : .45; $("l-cols").style.pointerEvents = L.ready ? "" : "none";
+  for (let n = 1; n <= 8; n++) { const el = $("kc-" + n), c = L.keys[n - 1]; if (!busy(el)) el.value = hex(c || [40, 40, 40]); }
+  const first = L.keys.find(Boolean); if (first && !busy($("allkeys"))) $("allkeys").value = hex(first);
+  const modesNow = new Set(); let pc = null;
   for (let n = 1; n <= 8; n++) {
-    const el = $("kc-" + n); el.disabled = !L.ready || !L.keys[n - 1];
-    if (!busy(el) && L.keys[n - 1]) el.value = hex(L.keys[n - 1]);
-    const pl = btn.press_lights[n];
-    if (!busy($("pl-" + n))) $("pl-" + n).value = pl ? pl.mode : "";
-    if (!busy($("plc-" + n)) && pl) $("plc-" + n).value = hex(pl.color);
+    const l = btn.press_lights[n]; modesNow.add(l ? l.mode : "none"); if (l && !pc) pc = l.color;
+    if (!busy($("pm-" + n))) $("pm-" + n).value = l ? l.mode : "none";
+    if (!busy($("pc-" + n))) $("pc-" + n).value = hex(l ? l.color : [255, 255, 255]);
+    $("pc-" + n).style.visibility = l ? "visible" : "hidden";
+    $("pt-" + n).style.visibility = l && l.mode === "toggle" ? "visible" : "hidden";
+    $("pt-" + n).classList.toggle("on", (sr.toggled || []).includes(n));
   }
-  for (const r of [0, 1]) {
-    if (!busy($("rf-" + r)) && L.row_effect[r] != null) $("rf-" + r).value = L.row_effect[r];
-    if (!busy($("rb-" + r)) && L.row_brightness[r] != null) $("rb-" + r).value = L.row_brightness[r];
-    $("rbv-" + r).textContent = $("rb-" + r).value;
-    $("rowline-" + r).style.display = r === 1 && $("rowslinked").checked ? "none" : "";
+  const mode = modesNow.size === 1 ? [...modesNow][0] : "mixed";
+  if (!busy($("pressall")) && $("pressall")._m !== mode) {
+    $("pressall")._m = mode;
+    $("pressall").innerHTML = (mode === "mixed" ? `<option value="mixed">Mixed</option>` : "") + MODES.map(([v, t]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${t}</option>`).join("");
   }
-  if (!busy($("aplight"))) $("aplight").value = btn.ap_light ?? "";
-  gripNow = L.grip;
-  for (const p of [0, 1]) {
-    const g = L.grip[p];
-    for (const id of ["gc-", "ge-", "gs-", "gb-"]) $(id + p).disabled = !g;
-    if (!g) { $("gbv-" + p).textContent = "–"; continue; }
+  $("pressallc").style.visibility = mode === "none" ? "hidden" : "visible";
+  if (!busy($("pressallc"))) $("pressallc").value = hex(pc || [0, 255, 80]);
+  for (const s of $("rowctl").querySelectorAll("select")) { const r = s.dataset.rf === "null" ? 0 : +s.dataset.rf; if (!busy(s) && L.row_effect[r] != null) s.value = L.row_effect[r]; }
+  for (const s of $("rowctl").querySelectorAll("input")) { const r = s.dataset.rb === "null" ? 0 : +s.dataset.rb; if (L.row_brightness[r] != null) setRange(s, L.row_brightness[r]); }
+  for (const [p, , d] of GRIPS) {
+    const g = L.grip[p], row = $("gr-" + p);
+    row.style.opacity = g ? 1 : .5;
+    for (const el of row.querySelectorAll("input,select")) el.disabled = !g;
+    $("gd-" + p).textContent = !g && L.ready ? "Didn't answer." : d;
+    if (!g) continue;
     if (!busy($("gc-" + p))) $("gc-" + p).value = hex(g.color);
     if (!busy($("ge-" + p))) $("ge-" + p).value = g.effect;
     if (!busy($("gs-" + p))) $("gs-" + p).value = g.source;
-    if (!busy($("gb-" + p))) $("gb-" + p).value = g.brightness;
-    $("gbv-" + p).textContent = $("gb-" + p).value;
+    setRange($("gb-" + p), g.brightness); $("gbv-" + p).textContent = $("gb-" + p).value;
   }
-  $("lightnote").textContent = !L.ready ? "The lights show once the base's settings port is open." : (L.note || "");
 }
-
-// ---- buttons ----
-let EVENTS = [];
-fetch("/meta").then(r => r.json()).then(m => { EVENTS = m.events || []; });
-const HATS = ["Hat up", "Hat up-right", "Hat right", "Hat down-right", "Hat down", "Hat down-left", "Hat left", "Hat up-left"];
-const ctlName = id => id >= 200 ? HATS[id - 200] : `Button ${id + 1}`;
-let lastPressed = new Set(), teaching = 0, teachMap = {}, picking = false, pickedId = null, recorded = null;
-$("axes").innerHTML = ["X", "Y", "Z", "Rx", "Ry", "Rz", "Slider", "Dial"].map((a, i) => `<span class="hint">${a}</span><div class="bar"><div class="mid"></div><i id="ax-${i}"></i></div>`).join("");
-$("teach").onclick = () => { teaching = teaching ? 0 : 1; teachMap = {}; };
-$("bindon").onchange = () => cmd({ cmd: "toggle", key: "bindings_on" });
-$("pick").onclick = () => { picking = true; pickedId = null; $("picked").textContent = "Press the button (or push the hat) now…"; $("editor").style.display = "none"; };
-$("kind").onchange = () => editKind(null);
-function editKind(a) {
-  const k = $("kind").value; recorded = a && a.kind === "key" ? a : null;
-  if (k === "key") $("kindedit").innerHTML = `<button id="rec">${recorded ? recorded.label : "Record a key"}</button>`;
-  else if (k === "mouse") $("kindedit").innerHTML = `<select class="small" id="mousew">${["left", "right", "middle", "scroll_up", "scroll_down"].map(w => `<option value="${w}">${w.replace("_", " ")}</option>`).join("")}</select>`;
-  else if (k === "sim") $("kindedit").innerHTML = `<select class="small" id="simev">${EVENTS.map(e => `<option>${e}</option>`).join("")}</select> <input type="number" id="simv" value="0" style="width:80px" title="Value">`;
-  else $("kindedit").innerHTML = "";
-  if (k === "mouse" && a) $("mousew").value = a.which;
-  if (k === "sim" && a) { $("simev").value = a.event; $("simv").value = a.value; }
-  const rec = $("rec");
-  if (rec) rec.onclick = () => { rec.textContent = "Press a key…"; const h = e => { e.preventDefault(); if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
-    recorded = { kind: "key", vk: e.keyCode, mods: (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), label: e.key.length === 1 ? e.key.toUpperCase() : (e.code.startsWith("Numpad") ? "Num " + e.code.slice(6) : e.key) };
-    rec.textContent = [recorded.mods & 1 && "Ctrl", recorded.mods & 2 && "Alt", recorded.mods & 4 && "Shift", recorded.mods & 8 && "Win", recorded.label].filter(Boolean).join("+");
-    document.removeEventListener("keydown", h, true); }; document.addEventListener("keydown", h, true); };
+let profilesBuilt = false;
+function renderMsfs() {
+  const f = S.force, p = S.profile;
+  if (!profilesBuilt) { $("profile").innerHTML = p.list.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join(""); profilesBuilt = true; }
+  if (!busy($("profile"))) $("profile").value = p.id;
+  $("pdetail").textContent = p.detail;
+  $("ptuned").textContent = p.tuned ? "Tuned by you" : p.picked ? "Picked by hand" : "Picked from the aircraft";
+  $("resetfeel").style.visibility = p.tuned ? "visible" : "hidden";
+  $("feelsim2").checked = f.feel_sim; $("apmoves").checked = f.ap_moves_stick;
+  if (!busy($("aplight"))) $("aplight").value = S.buttons.ap_light ?? "";
+  $("aplight").disabled = !S.base.serial.lights.ready;
+  setRange($("k-strength"), Math.round(f.strength * 100)); $("kv-strength").textContent = $("k-strength").value + "%";
+  for (const [k] of KNOBS) { setRange($("k-" + k), Math.round(p.feel[k] * 100)); $("kv-" + k).textContent = $("k-" + k).value + "%"; }
 }
-$("save").onclick = () => {
-  if (pickedId == null) return;
-  const k = $("kind").value;
-  let action = null;
-  if (k === "key") { if (!recorded) return alert("Record a key first."); action = recorded; }
-  else if (k === "mouse") action = { kind: "mouse", which: $("mousew").value };
-  else if (k === "sim") action = { kind: "sim", event: $("simev").value, value: +$("simv").value || 0 };
-  cmd({ cmd: "bind", id: pickedId, action });
-  $("editor").style.display = "none"; $("picked").textContent = `${ctlName(pickedId)} saved.`; pickedId = null;
-};
-function renderButtons(b, btn) {
-  const now = new Set(b.buttons || []); if (b.hat != null) now.add(200 + b.hat);
-  $("pressed").innerHTML = [...now].map(id => `<span class="chip on">${ctlName(id)}${btn.base_keys[id] ? ` · base ${btn.base_keys[id]}` : ""}</span>`).join("") || `<span class="hint">Nothing</span>`;
-  (b.axes || []).forEach((v, i) => bar($("ax-" + i), v));
-  const fresh = [...now].filter(id => !lastPressed.has(id));
-  lastPressed = now;
-  if (teaching && fresh.length) {
-    const id = fresh[0];
-    if (id < 200) { cmd({ cmd: "map_base", n: teaching, id }); teachMap[teaching] = id; teaching = teaching < 8 ? teaching + 1 : 0; }
+// canvases redraw every frame on the pages that have them
+function draw() {
+  if (page === "live") { stickPlot($("plot")); thumbPlot(); }
+  if (page === "force") stickPlot($("fplot"), { compact: true, push: S && S.force.readout.live ? S.force.readout.force : null });
+  if (page === "live" || page === "buttons") {
+    const sel = page === "buttons" && selected != null ? inputFor(selected) : null;
+    for (const c of document.querySelectorAll(`#${page === "live" ? "live-rack" : "btn-rack"} canvas[data-face]`)) face(c, c.dataset.face, sel);
   }
-  $("teach").textContent = teaching ? "Stop" : "Learn base buttons";
-  $("teachhint").innerHTML = teaching ? `<b style="color:var(--cyan)">Press button ${teaching} on the base.</b>` : "Trim learns which stick button each base button is, for their lights.";
-  const learnt = Object.entries(btn.base_keys).sort((a, c) => a[1] - c[1]).map(([id, n]) => `${n}=B${+id + 1}`).join("  ");
-  $("teachmap").textContent = learnt || "None learnt yet";
-  if (picking && fresh.length) {
-    picking = false; pickedId = fresh[0];
-    $("picked").textContent = ctlName(pickedId);
-    const cur = btn.bindings[pickedId]; $("kind").value = cur ? cur.action.kind : ""; editKind(cur ? cur.action : null);
-    $("editor").style.display = "";
-  }
-  $("bindon").checked = btn.on;
-  const list = Object.entries(btn.bindings).sort((a, c) => a[0] - c[0]);
-  const html = list.length ? list.map(([id, v]) => `<div class="bind"><b style="width:120px">${ctlName(+id)}</b><span class="grow" style="flex:1">${v.summary}</span><button data-unbind="${id}">Remove</button></div>`).join("") : `<div class="hint">No buttons bound.</div>`;
-  if ($("bindlist")._h !== html) { $("bindlist")._h = html; $("bindlist").innerHTML = html; }
+  requestAnimationFrame(draw);
 }
-$("bindlist").onclick = e => { const id = e.target.dataset.unbind; if (id != null) cmd({ cmd: "bind", id: +id, action: null }); };
-
-function renderPages(s) {
-  renderBase(s.base.serial);
-  renderLights(s.base.serial.lights, s.buttons);
-  renderButtons(s.base, s.buttons);
-}
-
-$("stop").onclick = () => cmd({ cmd: $("stop").classList.contains("resume") ? "resume" : "stop" });
-$("strength").oninput = () => { dragging = "strength"; $("v-strength").textContent = $("strength").value; };
-$("strength").onchange = () => { cmd({ cmd: "strength", v: $("strength").value / 100 }); dragging = null; };
-$("feel_sim").onchange = () => cmd({ cmd: "toggle", key: "feel_sim" });
-$("ap_moves_stick").onchange = () => cmd({ cmd: "toggle", key: "ap_moves_stick" });
-$("profile").onchange = () => cmd({ cmd: "profile", id: $("profile").value });
-$("reset").onclick = () => cmd({ cmd: "reset_feel" });
-$("quit").onclick = () => { if (confirm("Quit Trim? Force stops.")) cmd({ cmd: "quit" }).then(() => window.close()); };
-document.addEventListener("keydown", e => { if (e.ctrlKey && e.key === ".") cmd({ cmd: "stop" }); });
-poll(); setInterval(poll, 100);
+(function loop() { poll().finally(() => setTimeout(loop, page === "msfs" || page === "lights" ? 150 : 40)); })();
+show(page);
+renderInspector();
+requestAnimationFrame(draw);
 </script>
 </body>
 </html>

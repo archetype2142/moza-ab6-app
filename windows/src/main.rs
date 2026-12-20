@@ -81,6 +81,10 @@ struct Settings {
     press_lights: HashMap<u8, base::PressLight>,
     /// The base button that shows the sim's autopilot (green while engaged).
     ap_light: Option<u8>,
+    /// Physical control ("data.up", "trigger.1", "base3") → HID button id, learnt in the window's teach pass.
+    input_map: HashMap<String, u32>,
+    /// The pilot's own names for buttons.
+    button_names: HashMap<u32, String>,
 }
 
 impl Default for Settings {
@@ -96,6 +100,8 @@ impl Default for Settings {
             base_keys: HashMap::new(),
             press_lights: HashMap::new(),
             ap_light: None,
+            input_map: HashMap::new(),
+            button_names: HashMap::new(),
         }
     }
 }
@@ -323,7 +329,7 @@ fn hotkey_thread(app: Arc<App>) {
 // ---- the window ---------------------------------------------------------------------------------------------
 
 fn open_window() {
-    open_page("", "560,860");
+    open_page("", "1280,820");
 }
 
 /// An Edge app window (no tabs or address bar) on one of Trim's pages; falls back to the default browser.
@@ -394,6 +400,8 @@ fn state_json(app: &App) -> Value {
             "base_keys": s.base_keys.iter().map(|(id, n)| (id.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
             "press_lights": s.press_lights.iter().map(|(n, l)| (n.to_string(), json!(l))).collect::<serde_json::Map<_, _>>(),
             "ap_light": s.ap_light,
+            "input_map": s.input_map,
+            "names": s.button_names.iter().map(|(id, n)| (id.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
         },
     })
 }
@@ -552,6 +560,40 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
                 }
             });
         }
+        // the teach pass: a physical control is this button (or forget it); base buttons also drive their lights
+        "input_map" => {
+            let key = text("key");
+            if key.is_empty() || key.len() > 24 {
+                return Err("bad control".into());
+            }
+            let id = int("id").map(|i| i as u32);
+            let base_n = key.strip_prefix("base").and_then(|n| n.parse::<u8>().ok()).filter(|n| (1..=8).contains(n));
+            edit(&|s| {
+                if let Some(id) = id {
+                    s.input_map.retain(|_, v| *v != id);
+                    s.input_map.insert(key.clone(), id);
+                } else {
+                    s.input_map.remove(&key);
+                }
+                if let Some(n) = base_n {
+                    s.base_keys.retain(|k, v| *v != n && Some(*k) != id);
+                    if let Some(id) = id {
+                        s.base_keys.insert(id, n);
+                    }
+                }
+            });
+        }
+        "name" => {
+            let id = int("id").ok_or("missing id")? as u32;
+            let n: String = text("name").trim().chars().take(40).collect();
+            edit(&|s| {
+                if n.is_empty() {
+                    s.button_names.remove(&id);
+                } else {
+                    s.button_names.insert(id, n.clone());
+                }
+            });
+        }
         "bind" => {
             let id = int("id").ok_or("missing id")? as u32;
             let a: Option<bindings::Action> = serde_json::from_value(c.get("action").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
@@ -585,6 +627,13 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The window's type (Inter and JetBrains Mono, the nearest open faces to the Mac's SF Pro and SF Mono), built in.
+fn font(bytes: &'static [u8]) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    tiny_http::Response::from_data(bytes.to_vec())
+        .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"font/woff2"[..]).unwrap())
+        .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"max-age=31536000"[..]).unwrap())
+}
+
 fn serve(app: Arc<App>, server: tiny_http::Server) {
     let html = include_str!("ui.html");
     let deck = include_str!("deck.html");
@@ -601,6 +650,8 @@ fn serve(app: Arc<App>, server: tiny_http::Server) {
                 let r = app.sim.lock().unwrap_or_else(|e| e.into_inner()).route.clone();
                 tiny_http::Response::from_string(r.to_string()).with_header(json_header)
             }
+            (tiny_http::Method::Get, "/fonts/inter.woff2") => font(include_bytes!("../assets/fonts/inter-latin.woff2")),
+            (tiny_http::Method::Get, "/fonts/mono.woff2") => font(include_bytes!("../assets/fonts/jetbrains-mono-latin.woff2")),
             (tiny_http::Method::Get, "/meta") => tiny_http::Response::from_string(json!({"events": sim::EVENTS, "version": env!("CARGO_PKG_VERSION")}).to_string()).with_header(json_header),
             (tiny_http::Method::Post, "/cmd") => {
                 let mut body = String::new();

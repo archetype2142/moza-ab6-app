@@ -34,7 +34,14 @@ impl Action {
                 if mods & 8 != 0 { s += "Win+"; }
                 s + label
             }
-            Action::Mouse { which } => which.replace('_', " "),
+            Action::Mouse { which } => match which.as_str() {
+                "left" => "Left click".into(),
+                "right" => "Right click".into(),
+                "middle" => "Middle click".into(),
+                "scroll_up" => "Scroll up".into(),
+                "scroll_down" => "Scroll down".into(),
+                w => w.replace('_', " "),
+            },
             Action::Sim { event, .. } => event.clone(),
         }
     }
