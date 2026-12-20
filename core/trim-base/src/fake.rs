@@ -277,6 +277,8 @@ impl Default for SerialState {
         b(&[0xD0], &[0, 1]);
         b(&[0xDE], &[0, 0]);
         b(&[0x5D], &[0]);
+        b(&[0xD3], &[0, 0]);
+        b(&[0xD6], &[0, 100]);
         b(&[0x82], &[0, 2]);
         for strip in 1..=2u8 {
             for led in 1..=8u8 {

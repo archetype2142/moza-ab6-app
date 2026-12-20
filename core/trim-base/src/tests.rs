@@ -280,6 +280,13 @@ fn other_settings_write_and_read_back() {
     assert_eq!(frames(&f), vec![(group::SET, BASE, vec![0xAD, 0x00, 120]), (group::GET, BASE, vec![0xAD, 0x00])]);
     f.base.set(BaseParam::WorkMode, 1).unwrap();
     assert_eq!(f.serial().reg(BASE, &[0x5D]), Some(&vec![1]));
+    // the shifter layout moves the gates the motors make: in with the force gate closed, the AZOM bytes
+    f.serial().frames.clear();
+    f.base.set(BaseParam::ShifterLayout, 9).unwrap();
+    assert!(frames(&f).contains(&(group::SET, BASE, vec![0xD3, 0x00, 9])));
+    assert_eq!(frames(&f)[1], (group::SET, BASE, vec![0xDE, 0, 1]));
+    assert_eq!(f.base.get(BaseParam::ShifterLayout), Some(9));
+    assert_eq!(f.serial().reg(BASE, &[0xDE]), Some(&vec![0, 0]));
 }
 
 #[test]
@@ -288,7 +295,9 @@ fn refused_settings_send_nothing() {
     assert!(matches!(f.base.set(BaseParam::Spring, 101), Err(Error::Refused(Refusal::OutOfRange(_)))));
     assert!(matches!(f.base.set(BaseParam::RestPitch, 24), Err(Error::Refused(Refusal::OutOfRange(_)))));
     assert!(matches!(f.base.set(BaseParam::ForceGate, 2), Err(Error::Refused(_))));
-    assert!(matches!(f.base.set(BaseParam::ShifterLayout, 1), Err(Error::Refused(Refusal::NotDocumented(_)))));
+    assert!(matches!(f.base.set(BaseParam::ShifterLayout, 10), Err(Error::Refused(Refusal::OutOfRange(_)))));
+    assert!(matches!(f.base.set(BaseParam::ShiftResistance, 50), Err(Error::Refused(Refusal::NotDocumented(_)))));
+    assert!(matches!(f.base.set(BaseParam::ShiftAssist, 50), Err(Error::Refused(Refusal::NotDocumented(_)))));
     assert_eq!(f.base.get(BaseParam::ShiftAssist), None);
     assert!(frames(&f).is_empty(), "not even the gate was touched");
 }
@@ -331,7 +340,9 @@ fn a_silent_base() {
 fn reads_settings_info_and_travel() {
     let f = FakeBase::new();
     let all = f.base.read_all();
-    assert_eq!(all.len(), 14);
+    assert_eq!(all.len(), 16, "every documented setting but shift assist");
+    assert!(all.contains(&(BaseParam::ShiftResistance, 100)));
+    assert!(!all.iter().any(|(p, _)| *p == BaseParam::ShiftAssist));
     assert!(all.contains(&(BaseParam::Overall, 70)));
     assert!(all.contains(&(BaseParam::RestPitch, 100)));
     let info = f.base.info();
@@ -345,7 +356,7 @@ fn reads_settings_info_and_travel() {
     assert!(t.text().ends_with("spring centre: 0 0"));
     // reads only
     assert!(f.serial().writes().is_empty());
-    assert_eq!(f.serial().frames.len(), 14 + 3 + crate::TravelSettings::commands().len());
+    assert_eq!(f.serial().frames.len(), 16 + 3 + crate::TravelSettings::commands().len());
 }
 
 #[test]

@@ -32,12 +32,13 @@ pub enum BaseParam {
     ForceGate,
     /// Base work mode `[93, 0 axis | 1 shifter]` (MOZA's table, MainSet_BaseWorkMode; 1 byte).
     WorkMode,
-    /// The Mac app's shifter layout 0xD3 (MOZA's table, Steer_ShifterMode). NOT in docs/moza-protocol.md: the gate
-    /// refuses it until the document lists it with its width and range.
+    /// Shifter layout `D3 00 <0–9>` (2 bytes; giantorth/AZOM ab9-shifter.md, PitHouse captures on an AB9). Whether it
+    /// changes anything on an AB6 is unverified.
     ShifterLayout,
-    /// The Mac app's shift assist 0xD5 (ShiftInhaleCoefficient). Not documented: refused.
+    /// The Mac app's shift assist 0xD5 (ShiftInhaleCoefficient). In no written source: refused, reads included.
     ShiftAssist,
-    /// The Mac app's shift resistance 0xD6 (ShiftHinderCoefficient). Not documented: refused.
+    /// Gear shift mechanical resistance 0xD6 (AZOM: read 2 bytes BE). Readable; writes refused because no source gives
+    /// its range.
     ShiftResistance,
 }
 
@@ -113,9 +114,14 @@ impl BaseParam {
         v.clamp(lo, hi)
     }
 
-    /// Listed in docs/moza-protocol.md with a width and range. Everything else is refused by the gate.
+    /// Listed in docs/moza-protocol.md, so it may be read. Everything else is refused by the gate, GETs included.
     pub fn documented(self) -> bool {
-        !matches!(self, BaseParam::ShifterLayout | BaseParam::ShiftAssist | BaseParam::ShiftResistance)
+        !matches!(self, BaseParam::ShiftAssist)
+    }
+
+    /// Listed in docs/moza-protocol.md with a width and a range, so it may be written.
+    pub fn writable(self) -> bool {
+        self.documented() && !matches!(self, BaseParam::ShiftResistance)
     }
 
     /// Settings that change how hard the motors push. They go in with the base's force gate closed, so the motors
@@ -132,6 +138,7 @@ impl BaseParam {
                 | BaseParam::GameGain
                 | BaseParam::StrengthRoll
                 | BaseParam::StrengthPitch
+                | BaseParam::ShifterLayout
         )
     }
 

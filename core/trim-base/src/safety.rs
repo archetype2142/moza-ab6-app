@@ -233,8 +233,8 @@ fn check_base_set(p: &[u8], what: impl Fn() -> String) -> Result<(), Refusal> {
     let Some(&c) = p.first() else { return Err(Refusal::NotDocumented(what())) };
     // a BaseParam: command bytes, then exactly `width` value bytes, big-endian, inside the documented range
     if let Some(bp) = BaseParam::ALL.iter().filter(|bp| p.starts_with(bp.cmd())).max_by_key(|bp| bp.cmd().len()) {
-        if !bp.documented() {
-            return Err(Refusal::NotDocumented(format!("{} ({:?} isn't in docs/moza-protocol.md)", what(), bp)));
+        if !bp.writable() {
+            return Err(Refusal::NotDocumented(format!("{} (no documented range for writing {:?})", what(), bp)));
         }
         let v = &p[bp.cmd().len()..];
         if v.len() != bp.width() {
@@ -399,9 +399,12 @@ mod tests {
         assert!(serial(group::SET, BASE, &[15, 0, 32, 5]).is_err());
         assert!(serial(group::SET, BASE, &[151, 1, 0]).is_err());
         assert!(serial(group::SET, BASE, &[225, 16, 0, 0, 0]).is_err());
-        // the shifter extras from MOZA's table are not in docs/moza-protocol.md
-        assert!(matches!(serial(group::SET, BASE, &[0xD3, 0, 1]), Err(Refusal::NotDocumented(_))));
+        // shift assist 0xD5 is in no written source: no reads, no writes
         assert!(matches!(serial(group::GET, BASE, &[0xD5]), Err(Refusal::NotDocumented(_))));
+        assert!(matches!(serial(group::SET, BASE, &[0xD5, 0, 50]), Err(Refusal::NotDocumented(_))));
+        // shift resistance 0xD6: readable (AZOM documents the read), but no source gives a range to write
+        assert_eq!(serial(group::GET, BASE, &[0xD6]), Ok(()));
+        assert!(matches!(serial(group::SET, BASE, &[0xD6, 0, 50]), Err(Refusal::NotDocumented(_))));
         // an unknown group, a device nobody documented, the grip's other calibration axes
         assert!(serial(0x40, BASE, &[]).is_err());
         assert!(serial(group::GET, 0x14, &[0xAE]).is_err());
@@ -451,6 +454,12 @@ mod tests {
         // gate, adaptive centering, work mode: 0|1
         assert!(matches!(serial(group::SET, BASE, &[0xDE, 0, 2]), Err(Refusal::OutOfRange(_))));
         assert!(matches!(serial(group::SET, BASE, &[0x5D, 2]), Err(Refusal::OutOfRange(_))));
+        // shifter layout `D3 00 <0–9>` (AZOM ab9-shifter.md)
+        assert_eq!(serial(group::SET, BASE, &[0xD3, 0, 0]), Ok(()));
+        assert_eq!(serial(group::SET, BASE, &[0xD3, 0, 9]), Ok(()));
+        assert!(matches!(serial(group::SET, BASE, &[0xD3, 0, 10]), Err(Refusal::OutOfRange(_))));
+        assert!(matches!(serial(group::SET, BASE, &[0xD3, 1, 0]), Err(Refusal::OutOfRange(_))));
+        assert!(matches!(serial(group::SET, BASE, &[0xD3, 5]), Err(Refusal::WrongWidth(_))));
         // LEDs: strips 1–2, LEDs 0–8
         assert!(matches!(serial(group::SET, BASE, &[102, 3, 1, 0, 0, 0]), Err(Refusal::OutOfRange(_))));
         assert!(matches!(serial(group::SET, BASE, &[102, 1, 9, 0, 0, 0]), Err(Refusal::OutOfRange(_))));
