@@ -28,17 +28,22 @@ Everything below is built. None of it has been tried with the base plugged in ye
 
 ### The window's pages
 
-- **Fly:** force status, strength, the aircraft profile and its feel sliders.
-- **Base:** the settings the base keeps in itself (overall strength, maximum torque, game effects, spring,
-  damper, inertia, friction, roll and pitch strength, adaptive centring), its port, firmware and temperature.
-  Also a button to put back the values Trim first read, one to centre the rest position if another app moved
-  it, and motor calibration (only when you click it, after a confirm).
+The window follows the Mac app's main window: the same dark palette, a sidebar of pages (Ctrl+1 to Ctrl+5),
+the device status under it, and a toolbar with Stop force / Resume force.
+
+- **Live:** the stick's position with a short trail, each axis as a meter (roll, pitch, twist, thumbstick,
+  Z, slider, dial), and a rack of every button. The rack switches between a picture of the stick (front,
+  side and base) and a list.
+- **Buttons:** every button as a strip, and an inspector to name it and bind it to a joystick button (left
+  alone), a key, a mouse click or a sim event. A teach pass learns which stick button each control on the
+  picture is. MSFS still sees every button, so bind here only what MSFS can't do.
+- **Force:** stick feel (strength and the aircraft profile's feel), the limits the base keeps in itself
+  (maximum torque, spring, damper, inertia, friction, roll and pitch strength, adaptive centring), game and
+  trim effects, and calibration (only when you click it, after a confirm). A plot shows the push right now.
 - **Lights:** the eight base buttons' colours, press lights (lit while held, or switching each press), the
-  two rows' effect and brightness, the grip's status light and TGL button, and an autopilot light (a base
-  button that turns green while the sim's autopilot is on).
-- **Buttons:** a live view of every axis, button and the hat. It also learns which stick button each base
-  button is, and binds buttons to a key, a mouse click or a sim event. MSFS still sees every button, so bind
-  here only what MSFS can't do.
+  two rows' effect and brightness, the grip's status light and TGL button, and an autopilot light.
+- **MSFS / DCS:** follows the sim that's running. It holds the flight deck, the autopilot settings, the
+  aircraft profile and the knobs that shape force from the sim.
 
 ### Flight deck (http://127.0.0.1:47620/deck, or the Flight deck button)
 
