@@ -227,7 +227,7 @@ async function poll() {
     dot($("d-sim"), dfresh ? "ok" : "warn");
     $("t-sim").textContent = dfresh && d.flying !== false
       ? (d.title || "In the cockpit") + (d.ias != null ? ` · ${Math.round(d.ias)} kt` : "") + (d.g != null ? ` · ${d.g.toFixed(1)} G` : "")
-      : dfresh ? "In the menus" : "Running (no telemetry yet)";
+      : dfresh ? "Paused" : "Not in a mission";
   } else { $("n-sim").textContent = "MSFS"; }
   // force
   const f = s.force, r = f.readout;
