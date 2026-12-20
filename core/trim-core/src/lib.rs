@@ -1,34 +1,372 @@
-//! The running app minus screens (docs/core-plan.md §2 trim-core): the input loop, state, settings store, button
-//! engine, commands. The only crate the UIs talk to.
-//!
-//! SKELETON from core-proto-link: `snapshot()` and `command()` with `todo!()` bodies. core-app owns this crate;
-//! Snapshot and Command are placeholders for them to define (and to export with UniFFI).
+//! The running app minus screens (docs/core-plan.md §2 trim-core): the input loop, state, settings store, the
+//! button, light and aircraft engines, the force log, and every command a screen can give. The only crate the UIs
+//! talk to: `Core::new`, `snapshot()` (polled at display rate), `config()` (when `config_rev` changes) and
+//! `command()`. UniFFI exports all of it for Swift (`--features ffi`); Windows uses it as plain Rust.
 
 pub use trim_base as base;
 pub use trim_feel as feel;
 pub use trim_link as link;
 pub use trim_proto as proto;
 
-/// Everything a screen draws, cheap to copy, polled at 30–60 Hz. Placeholder.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Snapshot {}
+pub mod aircraft;
+pub mod api;
+pub mod bindings;
+pub mod device;
+pub mod forcelog;
+pub mod hold;
+mod inner;
+mod runloop;
+pub mod settings;
+mod state;
+pub mod teach;
+pub mod travel;
+pub mod twist;
+pub mod types;
+mod writer;
 
-/// Every command a screen can give. Placeholder.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Command {}
+pub use api::*;
+pub use types::*;
 
-pub struct Core {}
+use device::{Device, FakeDevice};
+use inner::Inner;
+use settings::{Settings, Store};
+use state::State;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!("trim_core");
+
+// ---- log ------------------------------------------------------------------------------------------------------
+
+static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// One line in trim-core.log (in the log folder), kept under 4 MB.
+pub fn log(s: &str) {
+    let Some(p) = LOG_PATH.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    if std::fs::metadata(&p).map(|m| m.len() > 4 << 20).unwrap_or(false) {
+        let _ = std::fs::rename(&p, p.with_extension("old.log"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        use std::io::Write;
+        let _ = writeln!(f, "{} {s}", clock());
+    }
+}
+
+/// "2026-12-20 17:04:05 +0000", as Swift's Date().description writes it.
+pub fn clock() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // civil from days (Howard Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} +0000", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+// ---- the core -------------------------------------------------------------------------------------------------
+
+#[cfg_attr(feature = "ffi", derive(uniffi::Object))]
+pub struct Core {
+    inner: Arc<Inner>,
+    link_kind: LinkKind,
+}
 
 impl Core {
-    pub fn start() -> Core {
-        todo!()
+    /// Starts the core on a device of the caller's choosing (tests, and the adapter to trim-base).
+    pub fn with_device(config: CoreConfig, host: Arc<dyn Host>, device: Arc<dyn Device>) -> Arc<Core> {
+        let data_dir = PathBuf::from(&config.data_dir);
+        let log_dir = PathBuf::from(&config.log_dir);
+        let _ = std::fs::create_dir_all(&log_dir);
+        *LOG_PATH.lock().unwrap_or_else(|e| e.into_inner()) = Some(log_dir.join("trim-core.log"));
+        let store = Store::new(&data_dir);
+        let valid = teach::teach_order();
+        let mut settings = match store.load() {
+            Some(s) => s,
+            None => {
+                let mut s = Settings::default();
+                if let Some(j) = config.mac_defaults_json.as_deref().and_then(|j| serde_json::from_str(j).ok()) {
+                    s = settings::import_mac(&j);
+                    log("settings: imported the Mac app's UserDefaults");
+                }
+                s.imported_mac = true;
+                s
+            }
+        };
+        settings.normalize(&valid);
+        let fresh = !store.exists();
+        let inner = Arc::new(Inner {
+            state: Mutex::new(State::new(settings)),
+            device,
+            host,
+            writer: writer::Writer::start("trim writer"),
+            store,
+            log_dir,
+            started: Instant::now(),
+            stop: AtomicBool::new(false),
+            outbox: Mutex::new(vec![]),
+            macros: Mutex::new(None),
+            twist_before: Mutex::new(None),
+        });
+        if fresh {
+            inner.lock().dirty = true;
+            inner.save_now();
+        }
+        log(&format!("trim-core: started (link {:?}, fake base {})", config.link, config.fake_base));
+        // macros play on their own thread, so a long one never holds up the stick
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<MacroStep>>();
+        *inner.macros.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        let host = inner.host.clone();
+        let _ = std::thread::Builder::new().name("trim macros".into()).spawn(move || {
+            for steps in rx {
+                for st in steps {
+                    host.key(st.key.code, st.key.mods, true);
+                    std::thread::sleep(Duration::from_millis(st.hold_ms.max(10) as u64));
+                    host.key(st.key.code, st.key.mods, false);
+                    std::thread::sleep(Duration::from_millis(st.gap_ms as u64));
+                }
+            }
+        });
+        let kind = config.link;
+        let me = inner.clone();
+        let _ = std::thread::Builder::new().name("trim loop".into()).spawn(move || {
+            let link = open_link(kind);
+            runloop::run(me, link)
+        });
+        Arc::new(Core { inner, link_kind: kind })
+    }
+
+}
+
+fn open_link(kind: LinkKind) -> Option<Box<dyn trim_link::Link>> {
+    let r = std::panic::catch_unwind(|| -> Result<Box<dyn trim_link::Link>, String> {
+        match kind {
+            LinkKind::None => Err("no link".into()),
+            LinkKind::Remote => trim_link::Remote::bind().map(|r| Box::new(r) as Box<dyn trim_link::Link>).map_err(|e| e.to_string()),
+            LinkKind::Local => Ok(Box::new(trim_link::Local::new())),
+        }
+    });
+    match r {
+        Ok(Ok(l)) => Some(l),
+        Ok(Err(e)) => {
+            log(&format!("link: none ({e})"));
+            None
+        }
+        Err(_) => {
+            log("link: not built yet (trim-link panicked)");
+            None
+        }
+    }
+}
+
+/// The real base when trim-base is ready; `fake_base` (TRIM_FAKE_BASE=1) never touches hardware.
+fn open_device(fake: bool) -> Arc<dyn Device> {
+    if !fake {
+        if let Some(d) = base_device() {
+            return d;
+        }
+        log("base: trim-base can't open the base yet; using no base");
+        let f = FakeDevice::new();
+        f.set_connected(false);
+        return Arc::new(f);
+    }
+    Arc::new(FakeDevice::new())
+}
+
+/// trim-base's Base behind the Device trait (filled in when core-base lands).
+fn base_device() -> Option<Arc<dyn Device>> {
+    None
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+impl Core {
+    #[cfg_attr(feature = "ffi", uniffi::constructor)]
+    pub fn new(config: CoreConfig, host: Arc<dyn Host>) -> Arc<Core> {
+        let device = open_device(config.fake_base);
+        Core::with_device(config, host, device)
+    }
+
+    pub fn command(&self, c: Command) {
+        self.inner.command(c);
+    }
+
+    /// Stops the loop and all force, and saves.
+    pub fn shutdown(&self) {
+        self.inner.device.stop_all();
+        self.inner.stop.store(true, Ordering::SeqCst);
+        self.inner.writer.stop();
+        self.inner.save_now();
+        log("trim-core: stopped");
+    }
+
+    pub fn config(&self) -> Config {
+        let s = self.inner.lock();
+        let st = &s.settings;
+        Config {
+            rev: s.config_rev,
+            button_names: st.button_names.clone(),
+            axis_names: st.axis_names.clone(),
+            input_map: st.input_map.clone(),
+            profiles: st.profiles.clone(),
+            bindings_on: st.bindings_on,
+            feel: st.feel.clone(),
+            sim_feel: aircraft::feel_for(st, &st.aircraft),
+            aircraft: st.aircraft.clone(),
+            aircraft_picked: s.aircraft.picked,
+            aircraft_tuned: aircraft::is_tuned(st),
+            aircraft_choices: aircraft::choices(),
+            feel_sim: st.feel_sim,
+            send_stick: st.send_stick,
+            ap_moves_stick: st.ap_moves_stick,
+            levers_to_sim: st.levers_to_sim,
+            reverse_slider: st.reverse_slider,
+            reverse_dial: st.reverse_dial,
+            sim_ap_button: st.sim_ap_button,
+            twist_deadzone: st.twist_deadzone,
+            travel: st.travel.clone(),
+            key_press_lights: st.key_press_lights.clone(),
+            rows_linked: st.rows_linked,
+            fly_sound: st.fly_sound,
+            teach_order: teach::teach_order(),
+            settings_path: self.inner.store.path.display().to_string(),
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        todo!()
+        let now = self.inner.now();
+        let s = self.inner.lock();
+        let base = |m: &std::collections::HashMap<BaseParam, i32>| {
+            let mut v: Vec<BaseValue> = m.iter().map(|(p, v)| BaseValue { param: *p, value: *v }).collect();
+            v.sort_by_key(|b| b.param);
+            v
+        };
+        let original: std::collections::HashMap<BaseParam, i32> =
+            s.settings.base_original.iter().filter_map(|(k, v)| Some((BaseParam::from_key(k)?, *v))).collect();
+        let fresh = s.sim.fresh(now);
+        let sim = &s.sim;
+        let status = if fresh {
+            if sim.latest.as_ref().is_some_and(|d| d.flying == Some(false)) { "MSFS is in the menus." } else { "Live from MSFS." }.to_string()
+        } else if let Some((h, at)) = sim.host_status.as_ref().filter(|(_, at)| now - at < 6.0) {
+            let _ = at;
+            format!("The PC says: {h}.")
+        } else if sim.ever {
+            format!("No flight data for {} s. Paused, or PC Viewer closed?", (now - sim.latest_at) as i64)
+        } else if self.link_kind == LinkKind::None {
+            "No sim link in this build.".into()
+        } else {
+            "No flight data yet. It comes from the PC through PC Viewer: open the PC's screen there with MSFS running.".into()
+        };
+        Snapshot {
+            now,
+            config_rev: s.config_rev,
+            connected: s.connected,
+            product: s.product.clone(),
+            reports_per_sec: s.reports_per_sec,
+            stick: (&s.stick).into(),
+            raw_x: s.raw_xy[0],
+            raw_y: s.raw_xy[1],
+            axis_range: s.axis_range.iter().map(|r| r.map(|(lo, hi)| AxisRange { lo, hi })).collect(),
+            last_press: s.last_press.clone(),
+            known_buttons: s.settings.known_buttons.clone(),
+            teach_index: s.teach.index.map(|i| i as u32),
+            teach_only: s.teach.only.clone(),
+            teach_note: s.teach.note.clone(),
+            active_profile: s.active_profile.clone(),
+            last_app_id: s.last_app.as_ref().map(|a| a.0.clone()),
+            last_app_name: s.last_app.as_ref().map(|a| a.1.clone()),
+            force_on: s.force_on,
+            force_halted: s.halted(),
+            force_error: s.force_error.clone(),
+            force_x: s.force_now[0],
+            force_y: s.force_now[1],
+            shake_guard: s.shake_guard,
+            live_now: s.live_now,
+            ap_flying: s.ap_flying,
+            dcs_active: s.dcs_active,
+            parts: s.parts.clone(),
+            serial_ready: s.serial_ready,
+            base: base(&s.base),
+            base_original: base(&original),
+            base_info: s.base_info.clone(),
+            base_error: s.base_error.clone(),
+            calibration_progress: s.calibration_progress,
+            calibration_note: s.calibration_note.clone(),
+            twist_cal: s.twist.clone(),
+            lights_ready: s.lights.ready,
+            key_colors: s.lights.key_colors.to_vec(),
+            grip_lights: s.lights.grip.to_vec(),
+            row_effects: s.lights.row_effects.to_vec(),
+            row_brightness: s.lights.row_brightness.to_vec(),
+            key_toggled: s.lights.toggled.iter().copied().collect(),
+            light_note: s.lights.note.clone(),
+            travel_progress: travel::progress(&s),
+            can_find_travel: travel::can_find(&s),
+            sim: SimView {
+                json: sim.latest_json.clone(),
+                age: sim.latest.as_ref().map(|_| now - sim.latest_at),
+                status,
+                packets: sim.packets,
+                per_sec: sim.per_sec,
+                title: sim.latest.as_ref().map(|d| d.title.clone()).unwrap_or_default(),
+                source: match sim.latest.as_ref().map(|d| d.source) {
+                    Some(trim_proto::Source::Dcs) => "dcs".into(),
+                    Some(_) => "msfs".into(),
+                    None => String::new(),
+                },
+                games_json: sim.games.as_ref().map(wire::games),
+                efb_json: sim.efb.as_ref().map(wire::efb),
+                near_json: sim.near.as_ref().map(|n| wire::near(n)),
+                airports_json: (!sim.airports.is_empty()).then(|| wire::airports(&sim.airports)),
+            },
+        }
+    }
+}
+
+/// The PC's packets back in their wire shapes, for screens that read them as JSON (GameShelf, EFBState).
+mod wire {
+    use serde_json::{json, Value};
+    use trim_proto::{EfbAirport, EfbData, EfbNearby, GameList};
+
+    pub fn games(g: &GameList) -> String {
+        json!({"games": g.games.iter().map(|g| json!({
+            "id": g.id, "name": g.name, "installed": g.installed, "running": g.running, "starting": g.starting, "via": g.via,
+        })).collect::<Vec<_>>()})
+        .to_string()
     }
 
-    pub fn command(&self, _c: Command) {
-        todo!()
+    pub fn efb(e: &EfbData) -> String {
+        let mut o: serde_json::Map<String, Value> = e.values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        o.insert("pl_names".into(), json!(e.station_names));
+        Value::Object(o).to_string()
+    }
+
+    pub fn near(n: &[EfbNearby]) -> String {
+        Value::Array(
+            n.iter().map(|a| json!({"id": a.id, "lat": a.lat, "lon": a.lon, "elev": a.elev_ft, "dist": a.dist_nm, "brg": a.bearing})).collect(),
+        )
+        .to_string()
+    }
+
+    fn airport(a: &EfbAirport) -> Value {
+        json!({
+            "icao": a.icao, "name": a.name, "lat": a.lat, "lon": a.lon, "elev": a.elev_ft,
+            "runways": a.runways.iter().map(|r| json!({
+                "lat": r.lat, "lon": r.lon, "elev": r.elev_ft, "hdg": r.heading, "len_ft": r.len_ft, "wid_ft": r.width_ft,
+                "p_num": r.p_num, "p_des": r.p_des, "s_num": r.s_num, "s_des": r.s_des, "surface": r.surface,
+            })).collect::<Vec<_>>(),
+            "freqs": a.frequencies.iter().map(|f| json!({"type": f.kind, "hz": f.hz, "name": f.name})).collect::<Vec<_>>(),
+        })
+    }
+
+    pub fn airports(m: &std::collections::HashMap<String, EfbAirport>) -> String {
+        Value::Object(m.iter().map(|(k, a)| (k.clone(), airport(a))).collect()).to_string()
     }
 }

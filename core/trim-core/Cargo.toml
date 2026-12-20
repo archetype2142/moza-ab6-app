@@ -6,6 +6,17 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "trim_core"
+crate-type = ["lib", "staticlib"]
+
+[features]
+default = []
+# UniFFI bindings for the Mac app (a static lib + generated Swift)
+ffi = ["dep:uniffi"]
+# the uniffi-bindgen tool that writes the Swift side
+bindgen = ["ffi", "uniffi/cli"]
+
 [dependencies]
 trim-proto.workspace = true
 trim-feel.workspace = true
@@ -13,3 +24,9 @@ trim-base.workspace = true
 trim-link.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uniffi = { version = "0.28", optional = true }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]

@@ -1,0 +1,196 @@
+//! The whole core on a fake base, with no link (never Trim's live ports) and settings in a temporary folder.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use trim_core::device::FakeDevice;
+use trim_core::*;
+
+#[derive(Default)]
+struct Rec(Mutex<Vec<String>>);
+
+impl Host for Rec {
+    fn key(&self, code: u16, mods: u8, down: bool) {
+        self.0.lock().unwrap().push(format!("key {code} {mods} {down}"));
+    }
+    fn mouse(&self, action: MouseAction, down: bool) {
+        self.0.lock().unwrap().push(format!("mouse {action:?} {down}"));
+    }
+}
+
+fn temp(name: &str) -> String {
+    let d = std::env::temp_dir().join(format!("trim-core-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d.display().to_string()
+}
+
+fn config(dir: &str, mac: Option<&str>) -> CoreConfig {
+    CoreConfig { data_dir: dir.into(), log_dir: format!("{dir}/logs"), fake_base: true, link: LinkKind::None, mac_defaults_json: mac.map(String::from) }
+}
+
+fn wait() {
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+/// Shaped like the user's real UserDefaults (made-up values).
+const MAC: &str = r#"{
+  "trim.v1": "{\"feel\":{\"damper\":0,\"spring\":0,\"centerY\":-0.9,\"centerX\":0,\"friction\":0,\"strength\":0.79,\"inertia\":0},\"axisNames\":{\"5\":\"Twist\"},\"keyPressLights\":{\"3\":{\"mode\":\"toggle\",\"color\":{\"r\":1,\"g\":2,\"b\":3}}},\"profiles\":[{\"bindings\":{\"4\":{\"key\":{\"_0\":{\"keyCode\":5,\"modifiers\":1179648,\"label\":\"G\"}}},\"200\":{\"mouse\":{\"_0\":\"scrollUp\"}},\"7\":{\"macro\":{\"_0\":[{\"id\":\"A\",\"key\":{\"keyCode\":1,\"modifiers\":0,\"label\":\"S\"},\"holdMS\":40,\"gapMS\":80}]}}},\"id\":\"E-1\",\"name\":\"Everywhere\",\"apps\":[]},{\"bindings\":{},\"id\":\"P-2\",\"name\":\"MSFS\",\"apps\":[\"com.pcviewer\"],\"appNames\":[\"PC Viewer\"]}],\"knownButtons\":[1,2,3],\"inputMap\":{\"base3\":50,\"data.up\":11,\"gone.away\":9},\"rowsLinked\":false,\"simFeel\":{\"gWeight\":0.1},\"buttonNames\":{\"4\":\"REV button\"}}",
+  "trim.aircraftFeel": "{\"c172\":{\"centring\":0.2}}",
+  "trim.aircraft": "c172",
+  "trim.feelSim": 1,
+  "trim.reverseDial": 0,
+  "trim.simAPButton": 3,
+  "trim.travel": "{\"left\":0.8,\"right\":0.9,\"forward\":0.73,\"back\":1}",
+  "trim.baseOriginal": {"overall": 70, "spring": 50},
+  "twistDeadzone": "0.075"
+}"#;
+
+#[test]
+fn imports_the_mac_settings_once() {
+    let dir = temp("import");
+    let core = Core::with_device(config(&dir, Some(MAC)), Arc::new(NoHost), Arc::new(FakeDevice::new()));
+    let c = core.config();
+    assert_eq!(c.profiles.len(), 2);
+    let every = &c.profiles[0];
+    assert_eq!(every.id, "E-1");
+    // ⇧⌘ (CGEventFlags 0x120000) → Shift + Cmd
+    assert_eq!(every.bindings[&4], Action::Key { combo: KeyCombo { code: 5, mods: 4 | 8, label: "G".into() } });
+    assert_eq!(every.bindings[&200], Action::Mouse { action: MouseAction::ScrollUp });
+    assert!(matches!(&every.bindings[&7], Action::Macro { steps } if steps.len() == 1 && steps[0].gap_ms == 80));
+    assert_eq!(c.profiles[1].apps, vec!["com.pcviewer".to_string()]);
+    assert_eq!(c.button_names[&4], "REV button");
+    assert_eq!(c.axis_names[&5], "Twist");
+    // the trim point is for one session
+    assert_eq!(c.feel.center_y, 0.0);
+    assert!((c.feel.strength - 0.79).abs() < 1e-9);
+    // a key no longer on the drawing is dropped
+    assert!(c.input_map.contains_key("base3") && !c.input_map.contains_key("gone.away"));
+    assert_eq!(c.key_press_lights[&3].mode, PressMode::Toggle);
+    assert!(!c.rows_linked);
+    assert_eq!(c.aircraft, "c172");
+    assert_eq!(c.sim_feel.centring, 0.2);
+    assert!(c.aircraft_tuned);
+    assert!(!c.reverse_dial);
+    assert_eq!(c.sim_ap_button, Some(3));
+    assert_eq!(c.travel.forward, 0.73);
+    assert_eq!(c.twist_deadzone, 0.075);
+    core.shutdown();
+
+    // a second start reads settings.json, not the Mac's keys
+    let core = Core::with_device(config(&dir, Some("{\"trim.aircraft\":\"fa18\"}")), Arc::new(NoHost), Arc::new(FakeDevice::new()));
+    assert_eq!(core.config().aircraft, "c172");
+    core.shutdown();
+}
+
+#[test]
+fn buttons_fire_keys_and_mice_through_the_host() {
+    let dir = temp("buttons");
+    let host = Arc::new(Rec::default());
+    let dev = Arc::new(FakeDevice::new());
+    dev.set_state(StickState::default());
+    let core = Core::with_device(config(&dir, Some(MAC)), host.clone(), dev.clone());
+    wait();
+    let mut s = StickState::default();
+    s.buttons = 1 << 4;
+    dev.set_state(s);
+    wait();
+    s.buttons = 0;
+    s.hat = Some(0);
+    dev.set_state(s);
+    wait();
+    let got = host.0.lock().unwrap().clone();
+    assert_eq!(got, vec!["key 5 12 true", "key 5 12 false", "mouse ScrollUp true"]);
+    let snap = core.snapshot();
+    assert!(snap.last_press.contains_key(&4) && snap.last_press.contains_key(&200));
+    assert!(snap.known_buttons.contains(&4));
+
+    // bindings off: nothing
+    core.command(Command::SetFlag { flag: Flag::BindingsOn, on: false });
+    s.hat = None;
+    s.buttons = 1 << 4;
+    dev.set_state(s);
+    wait();
+    assert_eq!(host.0.lock().unwrap().len(), 3);
+    core.shutdown();
+}
+
+#[test]
+fn lights_and_the_gate_go_to_the_base() {
+    let dir = temp("lights");
+    let dev = Arc::new(FakeDevice::new());
+    dev.set_state(StickState::default());
+    let core = Core::with_device(config(&dir, Some(MAC)), Arc::new(NoHost), dev.clone());
+    wait();
+    assert!(core.snapshot().serial_ready);
+    assert!(core.snapshot().lights_ready);
+    // a colour-wheel drag: one write per LED for the last colour
+    for r in 0..20u8 {
+        core.command(Command::SetKeyColor { button: 1, color: Rgb { r, g: 0, b: 0 } });
+    }
+    wait();
+    let w = dev.writes();
+    let led: Vec<_> = w.iter().filter(|x| x.starts_with("led 1/")).collect();
+    assert_eq!(led, vec!["led 1/7 19,0,0", "led 1/8 19,0,0"]);
+
+    // base button 3 (HID 50) has a toggle press light: a press switches its colour
+    let mut s = StickState::default();
+    s.buttons = 1u128 << 50;
+    dev.set_state(s);
+    wait();
+    assert_eq!(core.snapshot().key_toggled, vec![3]);
+    assert!(dev.writes().iter().any(|x| x == "led 1/3 1,2,3"));
+
+    core.command(Command::HaltForce);
+    assert!(dev.writes().iter().any(|x| x == "set forceGate 1"));
+    assert!(core.snapshot().force_halted);
+    core.command(Command::ResumeForce);
+    wait();
+    assert!(!core.snapshot().force_halted);
+    core.shutdown();
+}
+
+#[test]
+fn aircraft_pick_tune_and_reset() {
+    let dir = temp("aircraft");
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), Arc::new(FakeDevice::new()));
+    core.command(Command::PickAircraft { id: "fa18".into() });
+    let c = core.config();
+    assert_eq!(c.aircraft, "fa18");
+    assert!(c.aircraft_picked && !c.aircraft_tuned);
+    let mut f = c.sim_feel.clone();
+    f.centring = 0.1;
+    core.command(Command::SetSimFeel { feel: f });
+    assert!(core.config().aircraft_tuned);
+    core.command(Command::ResetAircraftFeel);
+    assert_eq!(core.config().sim_feel.centring, 0.6);
+    assert_eq!(aircraft::matching("Cessna Skyhawk G1000", None).id, "c172");
+    assert_eq!(aircraft::matching("Some Turboprop", Some(5)).id, "turboprop");
+    assert_eq!(aircraft::matching("F-16C_50", None).id, "f16");
+    core.shutdown();
+}
+
+#[test]
+fn teach_and_profiles_follow_commands() {
+    let dir = temp("teach");
+    let dev = Arc::new(FakeDevice::new());
+    dev.set_state(StickState::default());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::StartTeaching);
+    let mut s = StickState::default();
+    s.buttons = 1 << 9;
+    dev.set_state(s);
+    wait();
+    assert_eq!(core.config().input_map.get("trigger.1"), Some(&9));
+    assert_eq!(core.snapshot().teach_index, Some(1));
+    core.command(Command::StopTeaching);
+
+    core.command(Command::FrontmostApp { id: "com.x".into(), name: "X".into() });
+    core.command(Command::AddProfile { app_id: "com.x".into(), name: "X".into() });
+    let c = core.config();
+    assert_eq!(c.profiles.len(), 2);
+    assert_eq!(core.snapshot().active_profile, c.profiles[1].id);
+    core.command(Command::DeleteProfile { id: c.profiles[1].id.clone() });
+    assert_eq!(core.snapshot().active_profile, c.profiles[0].id);
+    core.shutdown();
+}
