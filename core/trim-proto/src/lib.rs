@@ -21,7 +21,7 @@ mod wire;
 pub use efb::{EfbAirport, EfbData, EfbFrequency, EfbNearby, EfbRunway};
 pub use ffb::{DeviceCmd, EffectKind, FfbLine, FfbOp};
 pub use games::{GameList, PcGame};
-pub use sim::{SimData, SimEngine, SimPlan, SimRoutePoint, Source};
+pub use sim::{SimData, SimEngine, SimPlan, SimRoutePoint, SimState, Source};
 pub use stick::{SimEvent, StickFrame};
 
 /// The wire object a message was decoded from, kept so that decode → encode never loses data and gives back the
