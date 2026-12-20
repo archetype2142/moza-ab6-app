@@ -1,0 +1,11 @@
+[package]
+name = "trim-feel"
+description = "The force engine: pure, deterministic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trim-proto.workspace = true
+serde.workspace = true
