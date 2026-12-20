@@ -1,37 +1,80 @@
-//! The AB6 + MHG (docs/core-plan.md §2 trim-base): HID input, PID force output, serial settings, lights, and the
-//! safety blocklist every serial write passes through.
+//! The MOZA AB6 + MHG (docs/core-plan.md §2 trim-base): HID input, PID force output, serial settings, lights, and
+//! the safety gate every outgoing serial frame and PID report passes through ([`safety::check`]).
 //!
-//! SKELETON from core-proto-link: the public API of §2 with `todo!()` bodies. core-base owns this crate; the
-//! placeholder types (StickState, BaseParam, TravelSettings, Error, the LED arguments) are theirs to define.
+//! Layout:
+//! - [`safety`]: the gate's rules, one function, and a unit test per rule.
+//! - [`device`]: the two traits the hardware (or the fake) implements. Only `gate` writes to them.
+//! - [`input`]: report 0x01 and the twist shaping. [`ffb`]: the PID force stream. [`serial`] + [`frame`]: MOZA's
+//!   settings protocol. [`param`]: the base's settings. [`lights`]: LEDs and grip lights.
+//! - [`Base`]: all of it together; the only thing trim-core needs.
+//! - `fake` (feature "fake", and in tests): an in-memory base. Tests never open the real one.
 
-/// One HID input sample. Placeholder shaped like Sources/Device/HIDStick.swift's StickState.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StickState {
-    /// X, Y, Z, Rx, Ry, Rz, Slider, Dial: 0…65535.
-    pub axes: [u16; 8],
-    /// 0…7 clockwise from up; None when centred.
-    pub hat: Option<u8>,
-    /// 128 buttons, bit n = button n+1.
-    pub buttons: [u64; 2],
-}
+pub mod base;
+pub mod device;
+pub mod ffb;
+pub mod frame;
+mod gate;
+pub mod hw;
+pub mod input;
+pub mod lights;
+pub mod param;
+pub mod safety;
+pub mod serial;
 
-/// A base setting (Sources/Device/MozaSerial.swift BaseParam). Placeholder: core-base defines the cases.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BaseParam {}
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 
-/// The base's travel settings. Placeholder.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TravelSettings {}
+#[cfg(test)]
+mod tests;
 
-#[derive(Debug)]
+pub use base::{Base, BaseInfo, TravelSettings};
+pub use ffb::FfbStatus;
+pub use input::{StickState, TwistRest};
+pub use lights::{GripLight, GripPart, GripSetting, Rgb, RowEffect, RowSetting};
+pub use param::BaseParam;
+pub use safety::Refusal;
+
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Error {
-    /// Placeholder: core-base defines the errors.
-    NotImplemented,
+    /// The safety gate refused: nothing was sent.
+    Refused(Refusal),
+    /// No MOZA base on HID.
+    NoBase,
+    /// The settings (serial) port isn't open, or no port answered like a MOZA base.
+    NoSettingsPort,
+    /// The base didn't answer in time.
+    NoReply,
+    /// A write the read-back didn't confirm: the base holds `got` (None: it didn't answer the read-back).
+    NotConfirmed { wanted: i32, got: Option<i32> },
+    /// The operating system's error.
+    Io(String),
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+impl Error {
+    pub(crate) fn io(e: impl fmt::Display) -> Error {
+        Error::Io(e.to_string())
+    }
+}
+
+impl From<Refusal> for Error {
+    fn from(r: Refusal) -> Self {
+        Error::Refused(r)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Refused(r) => write!(f, "refused: {r}"),
+            Error::NoBase => write!(f, "no MOZA base found"),
+            Error::NoSettingsPort => write!(f, "the base's settings port isn't open"),
+            Error::NoReply => write!(f, "the base didn't answer"),
+            Error::NotConfirmed { wanted, got: Some(g) } => write!(f, "the base holds {g}, not {wanted}"),
+            Error::NotConfirmed { wanted, got: None } => write!(f, "the base didn't confirm {wanted}"),
+            Error::Io(e) => write!(f, "{e}"),
+        }
     }
 }
 
@@ -39,46 +82,10 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// What the input loop reads.
 pub trait StickInput {
+    /// The latest reading, twist deadzone applied.
     fn state(&self) -> StickState;
+    /// Input reports in the last full second.
     fn reports_per_sec(&self) -> u32;
-}
-
-/// Opens HID (hidapi) + serial (serialport).
-pub struct Base {}
-
-impl Base {
-    pub fn open() -> Result<Base> {
-        todo!()
-    }
-
-    pub fn stream(&self, _roll_pitch: [f64; 2], _hold: [f64; 2], _strength: f64) {
-        todo!()
-    }
-
-    pub fn stop_all(&self) {
-        todo!()
-    }
-
-    pub fn get(&self, _p: BaseParam) -> Option<i32> {
-        todo!()
-    }
-
-    pub fn set(&self, _p: BaseParam, _v: i32) -> Result<()> {
-        todo!()
-    }
-
-    /// Placeholder arguments: core-base defines them.
-    pub fn led(&self) {
-        todo!()
-    }
-
-    /// Placeholder arguments: core-base defines them.
-    pub fn grip_light(&self) {
-        todo!()
-    }
-
-    pub fn read_travel_settings(&self) -> TravelSettings {
-        todo!()
-    }
 }

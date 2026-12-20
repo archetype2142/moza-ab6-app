@@ -1,10 +1,26 @@
 [package]
 name = "trim-base"
-description = "The MOZA AB6 + MHG: HID input, PID force, serial settings, the safety blocklist"
+description = "The MOZA AB6 + MHG: HID input, PID force, serial settings, lights, and the safety gate every write passes through"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# The in-memory fake base (HID + serial) for tests here and in crates that build on trim-base.
+fake = []
+
 [dependencies]
-serde.workspace = true
+serialport = { version = "4.10", default-features = false }
+
+# hidapi: the C library on macOS, opened shared so other apps can read the stick too; the pure-Rust Windows backend
+# on Windows (no C toolchain needed for x86_64-pc-windows-gnu).
+[target.'cfg(target_os = "macos")'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["macos-shared-device"] }
+
+[target.'cfg(windows)'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+hidapi = { version = "2.6" }

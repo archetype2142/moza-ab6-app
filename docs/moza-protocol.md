@@ -49,3 +49,10 @@ Documented but not tried: MainSet_AxisCalibrate `1F [112, axis 0|1, 0 stop|1 sta
 ## Travel shaping, read 2026-12-20 (GETs only; Trim logs them to ~/Library/Logs/Trim/base-travel.txt on every connect)
 Spring force curve `1E [225, 16, axis 0|1|16|17, 0 deadzone|1 input bound|2 output bound]` = 0 / 100 / 100 on every side; travel deadband `1E [151|152, 1 centre|2 border]` = 0 / 100; HID curve bounds X/Y = 100 / 100; spring centre `1E [225, 19]` = 0. All linear: none of these makes a wall partway through travel.
 Measured the same day: with Trim's hold pushing forward at 0.6 of the base's torque, the stick stopped at 72–73% of the HID range (raw ~9100) and stayed there. The user feels a wall at the same spot (the plot's third ring) that a hard push gets through. So the base itself stiffens sharply past ~¾ of the reported range, and nothing in the settings above causes it.
+
+## Also sent by Trim, from MOZA's SDK table (added 2026-12-20 so trim-base's safety gate has a written source)
+These were in Trim's code and used on this AB6/MHG with read-back before this list existed; trim-base allows exactly these, nothing wider:
+- Base button rows, GET `1E [cmd, strip 1|2]` / SET `1F [cmd, strip 0 both|1|2, value]`: 103 brightness 0–15, 104 effect style 0 flowing / 1 brightness, 105 effect 0 blink / 1 breathe / 2 dynamic breathe / 3 flowing / 4 steady / 5 off (1 byte each). Used by both apps' Lights pages.
+- Grip raw sensor, StickGet_AxisRawData: GET group 50 `[5, sensor 0|1|2]` on dev 0x13 → 2 bytes big-endian. Sensor 2 is the twist (~2160 L / 2225 mid / 2280 R; verified 2026-12-19).
+- Grip twist calibration, StickCtrl_Axis2Calib: group 52 `[6, 1 start | 0 stop]` on dev 0x13. Run by the Mac app's twist calibration on this MHG (2026-12-19/20); the grip takes the centre from where the twist is at start. Other axes (`[4|5, …]`) are not allowed.
+- NOT allowed (in the Mac app, but no width/range here): shifter layout 0xD3, shift assist 0xD5, shift resistance 0xD6. trim-base refuses them, reads included, until someone adds them above with their source, width and range.
