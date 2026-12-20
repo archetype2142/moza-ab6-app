@@ -1,13 +1,31 @@
-# TEMPORARY (core/feel branch): core-proto-link owns this file. When its skeleton (branch core/proto-link) is
-# merged, take its version and make sure trim-feel and trim-replay are members.
 [workspace]
 resolver = "2"
-members = ["trim-feel", "trim-replay"]
+members = [
+    "trim-proto",
+    "trim-feel",
+    "trim-base",
+    "trim-sims",
+    "trim-link",
+    "trim-core",
+    "trim-replay",
+]
 
 [workspace.package]
-edition = "2021"
 version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+trim-proto = { path = "trim-proto" }
+trim-feel = { path = "trim-feel" }
+trim-base = { path = "trim-base" }
+trim-sims = { path = "trim-sims" }
+trim-link = { path = "trim-link" }
+trim-core = { path = "trim-core" }
+trim-replay = { path = "trim-replay" }
+
+[profile.release]
+opt-level = 3

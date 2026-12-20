@@ -1,0 +1,654 @@
+//! The flight side of the force (Sources/Fly/FlightSim.swift), ported line by line: the live-MSFS/DCS path
+//! (`follow`, `followAutopilot`, `liveEffects`), the live-or-demo decision in `tick`, and `forces` with all of its
+//! branches. The demos' own flight model (`fly`, World3D, weapons, HUD attitude and camera) stays in Swift: when a
+//! demo runs it hands its state in as [`DemoInput`] and the force comes from the same `forces` as in the Swift.
+//!
+//! Every `randn()` and `Double.random` draws from the engine's seeded [`Rng`], in the Swift's order.
+
+use crate::profile::SimFeel;
+use crate::rng::Rng;
+use crate::v2::{clamp01, glide, V2, ZERO};
+use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+use trim_proto::SimData;
+
+/// `FlightSim.LiveFeel`: what the forces read instead of the demo's own speed and stall maths.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LiveFeel {
+    pub speed: f64,
+    pub onset: f64,
+    pub flutter: f64,
+}
+
+/// A Swift demo's state for this tick (what its `fly()` and `direct()` left in FlightSim).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DemoInput {
+    /// m/s
+    pub speed: f64,
+    /// G
+    pub load: f64,
+    /// degrees
+    pub aoa: f64,
+    /// 0…1
+    pub stall: f64,
+    /// 0…1
+    pub turb: f64,
+    pub gust: V2,
+    pub jolt: V2,
+    pub afterburner: bool,
+    /// Guns selected and a trigger held.
+    pub guns_firing: bool,
+    /// The "Hands off" demo: Trim flies the stick to `ghost_target`.
+    pub ghost: bool,
+    pub ghost_target: Option<V2>,
+}
+
+/// One of the parts of the flight force, for the log (`parts` and more).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Parts {
+    /// The spring, G and breakout, or the autopilot's push ("hold/AP").
+    pub held: V2,
+    pub bumps: V2,
+    pub buffet: V2,
+    /// Demo only: the afterburner rattle and the guns.
+    pub rattle: V2,
+    /// Runway, engine, gear and flaps, after their ±0.25 clamp.
+    pub effects: V2,
+    pub hum: V2,
+    pub airframe: V2,
+    pub jolt: V2,
+    /// What the Swift's force log calls "total": everything above before the hum, airframe and jolt.
+    pub log_total: V2,
+    /// The whole flight force (`simForce`), before the mixer.
+    pub total: V2,
+}
+
+/// Things the flight side tells the app (Swift calls into the model or sets a caption here).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Note {
+    /// Live began (true) or ended (false).
+    Live(bool),
+    /// Switch Trim's effects on (`model.setForce(true)`): live just began, or the DCS relay is talking.
+    WantForceOn,
+    /// The sim's aircraft title changed (`model.aircraftTitleChanged`): pick its profile.
+    AircraftTitle(String),
+    /// The pilot took the stick from the autopilot or the Hands-off demo: "You have control. Fly it out from here."
+    TookControl,
+    /// The shake guard fired: force is cut for 2 s (and live force held off for 10 s).
+    ShakeGuard,
+    /// A demo was flying when the shake guard fired: stop it ("Stopped: the stick started to oscillate…").
+    DemoStopped,
+}
+
+/// What `Flight::step` needs from outside.
+pub struct FlightIn<'a> {
+    pub t: f64,
+    pub dt: f64,
+    pub stick: V2,
+    pub sim: Option<&'a SimData>,
+    pub fresh: bool,
+    pub feel_sim: bool,
+    pub ap_moves_stick: bool,
+    pub connected: bool,
+    pub force_on: bool,
+    pub halted: bool,
+    pub profile: &'a SimFeel,
+    pub demo: Option<&'a DemoInput>,
+    /// `model.hold.vel`, from the last input sample.
+    pub hold_vel: V2,
+    pub shake_guard_until: f64,
+    pub dcs_active: bool,
+}
+
+pub const LIVE_HELD_NOTE: &str = "The stick started to oscillate, so force is off for a few seconds.";
+
+/// FlightSim's force state.
+#[derive(Clone, Debug)]
+pub struct Flight {
+    pub speed: f64, // m/s
+    pub load: f64,  // G
+    pub aoa: f64,   // degrees
+    pub stall: f64, // 0…1
+    pub turb: f64,  // 0…1, current turbulence
+    pub gust: V2,
+    pub jolt: V2,
+    pub afterburner: bool,
+    pub running: bool,
+    pub(crate) demo_ghost: bool,
+    pub live: Option<LiveFeel>,
+    pub live_fresh: bool,
+    pub live_now: bool,
+    pub live_data: Option<SimData>,
+    pub(crate) acc_trend: V2,
+    pub(crate) acc_power: f64,
+    pub(crate) acc_primed: bool,
+    pub(crate) last_title: String,
+    pub(crate) frozen_since: Option<f64>,
+    pub(crate) acc_fast: V2,
+    pub(crate) acc_hp_trend: V2,
+    pub(crate) chop_noise: V2,
+    pub parts: Parts,
+    pub(crate) was_on_ground: bool,
+    pub(crate) air_vs: f64,
+    pub(crate) last_gear_pct: f64,
+    pub(crate) last_flaps: f64,
+    pub(crate) gear_moving: f64,
+    pub(crate) flaps_moving: f64,
+    pub(crate) rumble: V2,
+    pub(crate) engine_rough: V2,
+    pub(crate) tyre_buzz: V2,
+    pub(crate) jet_roar: V2,
+    pub(crate) airframe: V2,
+    pub(crate) seam_kick: V2,
+    pub rolled: f64, // metres rolled on the ground, for the paving seams
+    pub(crate) next_seam: f64,
+    pub(crate) mains_at: f64,
+    pub ground_level: f64,
+    pub(crate) engine_phase: f64,
+    pub engine_level: f64, // last engine shake size, for the log
+    pub live_hold_until: f64,
+    pub live_note: Option<&'static str>,
+    pub ap_flying: bool,
+    pub ap_taken_over: bool,
+    pub ghost_target: Option<V2>,
+    pub(crate) ghost_stick: V2,
+    pub takeover: f64,
+    pub(crate) ghost_vel: V2,
+    pub takeover_note: String,
+    pub ap_ail: f64,
+    pub ap_elev: f64,
+    pub ap_goal: V2,
+    pub ghost_on: bool,
+    pub(crate) ghost_push: V2,
+    pub(crate) ghost_i: V2,
+    pub force: V2,
+}
+
+impl Default for Flight {
+    fn default() -> Flight {
+        Flight {
+            speed: 170.0, load: 1.0, aoa: 2.0, stall: 0.0, turb: 0.0, gust: ZERO, jolt: ZERO, afterburner: false,
+            running: false, demo_ghost: false, live: None, live_fresh: false, live_now: false, live_data: None,
+            acc_trend: ZERO, acc_power: 0.0, acc_primed: false, last_title: String::new(), frozen_since: None,
+            acc_fast: ZERO, acc_hp_trend: ZERO, chop_noise: ZERO, parts: Parts::default(), was_on_ground: true,
+            air_vs: 0.0, last_gear_pct: 0.0, last_flaps: 0.0, gear_moving: 0.0, flaps_moving: 0.0, rumble: ZERO,
+            engine_rough: ZERO, tyre_buzz: ZERO, jet_roar: ZERO, airframe: ZERO, seam_kick: ZERO, rolled: 0.0,
+            next_seam: 4.0, mains_at: 0.0, ground_level: 0.0, engine_phase: 0.0, engine_level: 0.0,
+            live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
+            ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
+            ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
+        }
+    }
+}
+
+impl Flight {
+    /// The force-relevant part of `FlightSim.tick()`: decide live, follow the sim (or take the demo's state),
+    /// the shake-guard hold-off, and `forces`. Returns `simForce` (None when nothing flies).
+    pub fn step(&mut self, i: &FlightIn, rng: &mut Rng, notes: &mut Vec<Note>) -> Option<V2> {
+        let now = i.t;
+        let dt = i.dt.max(0.001).min(0.03);
+        let stick = i.stick;
+
+        // a demo starting or stopping (FlightSim.start / stop)
+        match (self.running, i.demo) {
+            (false, Some(d)) => {
+                self.running = true;
+                self.demo_ghost = d.ghost;
+                self.ghost_on = d.ghost;
+                self.takeover = 0.0;
+                self.ghost_stick = stick;
+                self.ghost_push = ZERO;
+                self.ghost_i = ZERO;
+            }
+            (true, None) => self.stop_demo(),
+            _ => {}
+        }
+
+        // live MSFS whenever its data is coming and no demo is flying. MSFS 2024's menus and the pause screen still
+        // say "in flight", but every body acceleration reads exactly zero and G near zero: that's "not flying".
+        let still = i.sim.map(|d| d.ax == 0.0 && d.ay == 0.0 && d.az == 0.0 && d.g.abs() < 0.3).unwrap_or(false);
+        if still {
+            if self.frozen_since.is_none() {
+                self.frozen_since = Some(now);
+            }
+        } else {
+            self.frozen_since = None;
+        }
+        let frozen = self.frozen_since.map(|s| now - s > 0.4).unwrap_or(false);
+        // SimLink.fresh is `latest != nil && age < 0.6`
+        let want_live = !self.running && i.feel_sim && i.fresh && i.sim.is_some() && i.sim.map(|d| d.flying != Some(false)).unwrap_or(true) && !frozen;
+        if want_live != self.live_now {
+            self.live_now = want_live;
+            notes.push(Note::Live(want_live));
+            if want_live {
+                if i.connected && !i.force_on && !i.halted {
+                    notes.push(Note::WantForceOn);
+                }
+                self.live = None;
+                self.acc_primed = false;
+                self.acc_power = 0.0;
+                self.was_on_ground = i.sim.map(|d| d.on_ground).unwrap_or(true);
+                self.last_gear_pct = i.sim.map(|d| d.gear_pct).unwrap_or(0.0);
+                self.last_flaps = i.sim.map(|d| d.flaps).unwrap_or(0.0);
+            } else {
+                self.live = None;
+                self.live_fresh = false;
+                self.live_data = None;
+                if self.ap_flying {
+                    self.ap_flying = false;
+                    self.ghost_on = false;
+                    self.ghost_target = None;
+                }
+            }
+        }
+        if self.live_now {
+            self.follow(dt, i, notes);
+        } else if let Some(d) = i.demo {
+            // the demo's fly() ran in Swift: take what it left
+            self.speed = d.speed;
+            self.load = d.load;
+            self.aoa = d.aoa;
+            self.stall = d.stall;
+            self.turb = d.turb;
+            self.gust = d.gust;
+            self.jolt = d.jolt;
+            self.afterburner = d.afterburner;
+            if self.ghost_on {
+                self.ghost_target = d.ghost_target;
+            }
+        }
+        if self.running && now < i.shake_guard_until {
+            self.stop_demo();
+            notes.push(Note::DemoStopped);
+        }
+        // the shake guard cut a live session: hold off for 10 s rather than straight back into the same loop
+        if self.live_now && now < i.shake_guard_until && self.live_hold_until < i.shake_guard_until {
+            self.live_hold_until = now + 10.0;
+        }
+        self.live_note = if self.live_now && now < self.live_hold_until { Some(LIVE_HELD_NOTE) } else { None };
+        // live: force only while fresh data arrives; when it stops (paused, PC Viewer closed) the base ramps it out
+        if self.running || (self.live_now && self.live_fresh && now >= self.live_hold_until) {
+            Some(self.forces(dt, i, rng, notes))
+        } else {
+            self.force = ZERO;
+            None
+        }
+    }
+
+    /// FlightSim.stop()
+    fn stop_demo(&mut self) {
+        self.running = false;
+        self.demo_ghost = false;
+        self.ghost_on = false;
+        self.ghost_target = None;
+    }
+
+    /// Live MSFS: the feel inputs come from the sim instead of the demo flight model (`follow`). The HUD's attitude,
+    /// position and camera stay in Swift.
+    fn follow(&mut self, dt: f64, i: &FlightIn, notes: &mut Vec<Note>) {
+        let (Some(d), true) = (i.sim, i.fresh) else {
+            // no data: everything settles, nothing is pushed
+            self.live_fresh = false;
+            self.turb += (0.0 - self.turb) * (dt * 2.0).min(1.0);
+            self.stall += (0.0 - self.stall) * (dt * 2.0).min(1.0);
+            self.gust *= (-dt / 0.3).exp();
+            if let Some(l) = self.live {
+                self.live = Some(LiveFeel { speed: l.speed, onset: 0.0, flutter: 0.0 });
+            }
+            return;
+        };
+        self.live_fresh = true;
+        self.live_data = Some(d.clone());
+        if d.title != self.last_title {
+            self.last_title = d.title.clone();
+            notes.push(Note::AircraftTitle(d.title.clone()));
+        }
+        let f = i.profile;
+        let k = (dt * 25.0).min(1.0); // ~40 ms: smooths the steps between 30-60 Hz packets
+
+        self.speed += (d.ias * 0.5144 - self.speed) * k;
+        self.load += (12.0f64.min((-6.0f64).max(d.g)) - self.load) * k;
+        self.aoa += (d.aoa - self.aoa) * k;
+        self.afterburner = false;
+
+        // feel: the aircraft's own numbers in the demos' scale
+        let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
+        let feel_speed = 160.0 * d.ias / v_ref;
+        let (mut onset, mut stalled) = (0.0, 0.0);
+        if !d.on_ground && d.ias > 25.0 {
+            if d.stall_aoa > 2.0 {
+                // a fighter flies well past the wing's book stall angle (the F/A-18 pulls 20°+ happily), so the stick
+                // only goes light when the sim itself calls a stall; past the angle without it, a light buffet
+                let r = d.aoa / d.stall_aoa;
+                if f.stall_on_warning {
+                    onset = clamp01((r - 0.9) / 0.4) * if d.stall_warning { 1.0 } else { 0.4 };
+                    stalled = if d.stall_warning { clamp01((r - 1.0) / 0.15) } else { 0.0 };
+                } else {
+                    onset = clamp01((r - 0.8) / 0.2);
+                    stalled = clamp01((r - 1.0) / 0.15);
+                }
+            } else {
+                onset = clamp01((d.aoa - 12.0) / 4.0);
+                stalled = clamp01((d.aoa - 16.0) / 3.0);
+            }
+            if d.stall_warning {
+                onset = onset.max(0.5);
+            }
+        }
+        self.stall += (stalled - self.stall) * (dt * 4.0).min(1.0);
+        let mut flutter = if d.overspeed { 0.6 } else { 0.0 };
+        if d.vne > 30.0 {
+            flutter = f64::max(flutter, clamp01((d.ias - d.vne) / (0.08 * d.vne)));
+        }
+        let was = self.live.unwrap_or(LiveFeel { speed: feel_speed, onset: 0.0, flutter: 0.0 });
+        self.live = Some(LiveFeel {
+            speed: was.speed + (feel_speed - was.speed) * k,
+            onset: was.onset + (onset - was.onset) * (dt * 8.0).min(1.0),
+            flutter: was.flutter + (flutter - was.flutter) * (dt * 8.0).min(1.0),
+        });
+
+        // bumps: the body's lateral and vertical accelerations, two high-pass stages so only quick jolts count
+        // (roughly 2-10 Hz): the pilot's own pulls and rolls build over half a second or more and leave almost
+        // nothing (2026-12-20, F/A-18 at 590 kt).
+        let a = V2::new(d.ax, d.ay);
+        if !self.acc_primed {
+            self.acc_trend = a;
+            self.acc_fast = a;
+            self.acc_hp_trend = ZERO;
+            self.acc_primed = true;
+        }
+        self.acc_fast += (a - self.acc_fast) * (dt / 0.025).min(1.0); // smooths the steps between packets
+        self.acc_trend += (self.acc_fast - self.acc_trend) * (dt / 0.1).min(1.0);
+        let hp1 = self.acc_fast - self.acc_trend;
+        self.acc_hp_trend += (hp1 - self.acc_hp_trend) * (dt / 0.1).min(1.0);
+        let hp = hp1 - self.acc_hp_trend;
+        self.acc_power += (hp.length_squared() - self.acc_power) * (dt / 0.4).min(1.0);
+        self.turb = clamp01((self.acc_power.sqrt() - 2.5) / 8.0); // ft/s²: below ~0.1 G of jolt, nothing
+        self.gust = (V2::new(hp.x * 0.6, -hp.y) / 25.0).clamp(-1.0, 1.0);
+
+        // touchdown: one thump, sized by the sink rate just before (capped)
+        if !d.on_ground {
+            self.air_vs = d.vs;
+        }
+        if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 {
+            self.jolt += V2::new(0.0, -(0.2f64.min(-self.air_vs / 2500.0))) * (f.ground * 1.5).min(1.0);
+        }
+        self.was_on_ground = d.on_ground;
+
+        self.follow_autopilot(d, dt, i);
+
+        self.jolt *= (-dt / 0.12).exp();
+    }
+
+    /// With the sim's autopilot on, the stick flies itself to where the autopilot has the elevator and ailerons
+    /// (`followAutopilot`). Grab it and it's yours until the autopilot is cycled. Signs: elevator + (trailing edge
+    /// up) is stick back, aileron + is stick right.
+    fn follow_autopilot(&mut self, d: &SimData, dt: f64, i: &FlightIn) {
+        if !d.autopilot {
+            self.ap_taken_over = false;
+        }
+        if self.ap_flying && !self.ghost_on {
+            // forces() let go: the pilot took over
+            self.ap_taken_over = true;
+            self.ap_flying = false;
+            self.ghost_target = None;
+        }
+        // on the ground too; the ±0.5 clamp keeps a ground AP's full deflection gentle
+        let want = i.ap_moves_stick && d.autopilot && !self.ap_taken_over;
+        if want {
+            // "position" should be −1…1; if the sim sends ±16384 instead, scale it
+            let unit = |v: f64| if v.abs() > 1.5 { v / 16384.0 } else { v };
+            // the stick shows the AP's surfaces, doubled so the corrections can be felt and seen, capped at half travel
+            self.ap_ail = unit(d.aileron);
+            self.ap_elev = unit(d.elevator);
+            let g = 2.0;
+            let goal = V2::new((-0.5f64).max(0.5f64.min(self.ap_ail * g)), (-0.5f64).max(0.5f64.min(self.ap_elev * g)));
+            self.ap_goal = goal;
+            if !self.ap_flying {
+                self.ghost_stick = i.stick;
+                self.ghost_push = ZERO;
+                self.ghost_i = ZERO;
+                self.takeover = 0.0;
+                self.ghost_vel = ZERO;
+                self.ap_flying = true;
+                self.ghost_on = true;
+            }
+            self.ghost_stick = glide(self.ghost_stick, goal, 1.0 * dt);
+            self.ghost_target = Some(self.ghost_stick);
+        } else if self.ap_flying {
+            self.ap_flying = false;
+            self.ghost_on = false;
+            self.ghost_target = None;
+        }
+    }
+
+    /// The live-only effects: runway, engine, gear and flaps (`liveEffects`). Each is small and capped; the final
+    /// clamp and the envelope still apply.
+    fn live_effects(&mut self, d: &SimData, dt: f64, f: &SimFeel, t: f64, rng: &mut Rng) -> V2 {
+        let mut out = ZERO;
+        // runway: a fine quick tyre rumble (~0.05 at a 10 kt taxi to ~0.15 on the takeoff roll) and the thud-thud
+        // of the paving joints every 5–8 m, nose wheel then main wheels 1.7 m later
+        self.rumble += (-self.rumble / 0.025) * dt + rng.randn2() * dt.sqrt() * 9.0; // about unit size (gear and flaps)
+        self.tyre_buzz += (-self.tyre_buzz / 0.008) * dt + rng.randn2() * dt.sqrt() * 16.0;
+        self.seam_kick *= (-dt / 0.045).exp();
+        let mut ground = ZERO;
+        if d.on_ground && d.ground_kt > 1.0 {
+            let s = (d.ground_kt / 60.0).min(1.0);
+            ground += V2::new(self.tyre_buzz.x * 0.5, self.tyre_buzz.y) * (0.04 + 0.11 * s) * f.ground;
+            self.rolled += d.ground_kt * 0.5144 * dt;
+            if self.rolled >= self.next_seam {
+                let x = rng.randn() * 0.3;
+                self.seam_kick += V2::new(x, -1.0) * (0.07 + 0.09 * s) * f.ground;
+                self.mains_at = self.rolled + 1.7;
+                self.next_seam = self.rolled + 5.0 + rng.range(0.0, 3.0);
+            }
+            if self.mains_at > 0.0 && self.rolled >= self.mains_at {
+                let x = rng.randn() * 0.3;
+                self.seam_kick += V2::new(x, -0.7) * (0.06 + 0.08 * s) * f.ground;
+                self.mains_at = 0.0;
+            }
+            ground += self.seam_kick;
+        } else {
+            self.seam_kick = ZERO;
+            self.mains_at = 0.0;
+        }
+        self.ground_level = ground.length();
+        out += ground;
+        // engine, at the default Engine setting (0.4): piston: the firing beat (half the shaft rate, 3–22 Hz), soft
+        // at a slow idle and strongest at full power, plus an uneven roughness, and a big irregular shudder only for
+        // the starter and an engine spinning up or dying below ~450 rpm. Turbine: a fine whine, a deep roar from ~60%
+        // N1, and the afterburner (throttle past ~90%) as a heavy rumble.
+        let k = f.engine * 1.4; // the Engine slider at 100% gives ~0.22 at idle, ~0.39 at full power
+        self.engine_rough += (-self.engine_rough / 0.012) * dt + rng.randn2() * dt.sqrt() * 8.0;
+        let mut eng = ZERO;
+        if d.n1 < 1.0 && (d.rpm > 30.0 || d.starter == Some(true)) {
+            let hz = 3.0f64.max(22.0f64.min(d.rpm / 120.0));
+            self.engine_phase = (self.engine_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
+            let spin = (d.rpm / 300.0).min(1.0);
+            let catching = if d.starter == Some(true) { 1.0 } else { 0.0f64.max(1.0f64.min((450.0 - d.rpm) / 300.0)) * spin };
+            let freq_scale = 0.12f64.max(1.0f64.min((hz / 20.0).powf(1.5)));
+            let beat = (0.16 + 0.12 * d.throttle) * spin * k * freq_scale * self.engine_phase.sin();
+            let rough_size = (0.02 + 0.22 * catching) * k;
+            eng += V2::new(0.45, 1.0) * beat;
+            eng += V2::new(self.engine_rough.x * 0.6, self.engine_rough.y) * rough_size;
+        } else if d.n1 > 5.0 {
+            self.jet_roar += (-self.jet_roar / 0.02) * dt + rng.randn2() * dt.sqrt() * 10.0;
+            let p = 0.0f64.max(1.0f64.min((d.n1 - 60.0) / 40.0));
+            let whine = (t * 2.0 * PI * 19.0).sin() * 0.04 * (0.3 + d.n1 / 100.0) * k;
+            let ab = if d.throttle > 0.9 { ((d.throttle - 0.9) / 0.08).min(1.0) * 0.16 } else { 0.0 };
+            let roar_size = (0.10 * p + ab) * k;
+            eng += V2::new(0.3, 1.0) * whine;
+            eng += V2::new(self.jet_roar.x * 0.5, self.jet_roar.y) * roar_size;
+        }
+        let eng_len = eng.length();
+        if eng_len > 0.45 {
+            eng *= 0.45 / eng_len;
+        }
+        self.engine_level = eng_len.min(0.45);
+        out += eng;
+        // gear and flaps: a rumble while they move, a clunk as the gear locks, and buffet from gear hanging in the wind
+        let gear_rate = (d.gear_pct - self.last_gear_pct).abs() / dt.max(0.001);
+        self.gear_moving += ((if gear_rate > 0.02 { 1.0 } else { 0.0 }) - self.gear_moving) * (dt * 6.0).min(1.0);
+        if (self.last_gear_pct < 0.98 && d.gear_pct >= 0.98) || (self.last_gear_pct > 0.02 && d.gear_pct <= 0.02) {
+            self.jolt += V2::new(0.0, 0.07 * f.systems);
+        }
+        self.last_gear_pct = d.gear_pct;
+        let flap_rate = (d.flaps - self.last_flaps).abs() / dt.max(0.001);
+        self.flaps_moving += ((if flap_rate > 0.01 { 1.0 } else { 0.0 }) - self.flaps_moving) * (dt * 6.0).min(1.0);
+        self.last_flaps = d.flaps;
+        let windy = if d.on_ground { 0.0 } else { (self.live.map(|l| l.speed).unwrap_or(0.0) / 160.0).min(1.0) };
+        let shake = self.gear_moving * 0.035 + self.flaps_moving * 0.02 + if d.gear_pct > 0.5 { 0.012 * windy } else { 0.0 };
+        out += V2::new(self.rumble.x * 0.5, self.rumble.y) * shake * f.systems;
+        out
+    }
+
+    /// Extra spring stiffness per axis (0…1+), from G and airspeed (`springs()`).
+    pub fn springs(&self, f: &SimFeel) -> V2 {
+        let s = self.live.map(|l| l.speed).unwrap_or(self.speed);
+        let q = 2.2f64.min((s / 160.0) * (s / 160.0));
+        let from_speed = f.speed_weight * 0.0f64.max(q - 0.3) * 0.8;
+        let from_g = f.g_weight * 0.0f64.max(1.3f64.min((self.load - 1.0) / 6.0)) * 1.2;
+        let slack = 1.0 - 0.75 * self.stall;
+        let k = V2::new((from_speed * f.roll_share * 1.2) * slack, (from_speed + from_g) * slack);
+        // live MSFS: never less than a gentle centring, even parked (the airflow springs build on top of it)
+        if self.live.is_some() {
+            return k.max(V2::splat(0.5 * f.centring));
+        }
+        k
+    }
+
+    /// `buffetLevel`
+    pub fn buffet_level(&self) -> f64 {
+        if let Some(l) = self.live {
+            return l.onset.max(self.stall).max(l.flutter);
+        }
+        let onset = 0.0f64.max(1.0f64.min((self.aoa - 11.0) / 5.0));
+        let flutter = 0.0f64.max(1.0f64.min((self.speed - 275.0) / 40.0));
+        onset.max(self.stall).max(flutter)
+    }
+
+    /// `forces(dt, model)`: the flight force. x: + pushes right, y: + pushes back.
+    fn forces(&mut self, dt: f64, i: &FlightIn, rng: &mut Rng, notes: &mut Vec<Note>) -> V2 {
+        let f = i.profile;
+        let t = i.t;
+        let stick = i.stick;
+        let mut out = ZERO;
+
+        if let (true, Some(target)) = (self.ghost_on, self.ghost_target) {
+            // the stick flies itself: a soft, well-damped hold toward where Trim wants it, the push rate-limited too
+            let err = target - stick;
+            // the integral slowly finds whatever push the base's own spring needs
+            self.ghost_i = (self.ghost_i + err * dt * 1.1).clamp(-0.6, 0.6);
+            let want = target * 0.6 + err * 0.8 + self.ghost_i - i.hold_vel * 0.18;
+            self.ghost_push = glide(self.ghost_push, want, 1.6 * dt);
+            out += self.ghost_push;
+            // the pilot takes over by moving the stick away from where Trim is taking it (or holding it far off);
+            // the smoothed speed keeps the engine's shake from reading as a grab
+            self.ghost_vel += (i.hold_vel - self.ghost_vel) * (dt / 0.15).min(1.0);
+            let fighting = err.length() > 0.35 && self.ghost_vel.dot(err) < -0.4;
+            let held_off = err.length() > 0.7;
+            self.takeover = if fighting { self.takeover + dt } else if held_off { self.takeover + dt * 0.25 } else { 0.0f64.max(self.takeover - dt) };
+            if self.takeover > 0.4 {
+                self.takeover_note = format!("{} err {:.2},{:.2} vel {:.2},{:.2}", if fighting { "fighting" } else { "held off" },
+                                             err.x, err.y, self.ghost_vel.x, self.ghost_vel.y);
+                self.ghost_on = false;
+                self.ghost_target = None;
+                notes.push(Note::TookControl);
+            }
+        } else if self.live_now && i.dcs_active {
+            // DCS is driving the stick's feel itself (its own FFB, relayed): its springs, trim and forces replace
+            // Trim's spring and G model. Trim's effects below stay on top.
+        } else if let (true, Some(l)) = (self.live_now, self.live) {
+            // live: the force builds over the whole travel, and G stiffens the stick as well as pushing it back:
+            // stiffness = centring + speed + G, the spring progressive, a smaller per-G push on top. F/A-18 as tuned:
+            // ~0.15 for a light pull at 1 G, ~0.75 holding 4 G, the 0.9 ceiling from ~5 G.
+            let c = f.centring / 0.5;
+            let sf = 0.0f64.max(1.0f64.min(((l.speed / 160.0) * (l.speed / 160.0) - 0.2) / 1.3));
+            let slack = 1.0 - 0.75 * self.stall;
+            let flying = self.live_data.as_ref().map(|d| !d.on_ground && d.ias > 40.0).unwrap_or(false);
+            let gw = f.g_weight / 0.6;
+            let g_load = if flying { (-0.25f64).max(1.3f64.min((self.load - 1.0) / 1.0f64.max(f.g_range))) } else { 0.0 };
+            let g_stiff = 0.5 * gw * 0.0f64.max(g_load);
+            let kx = (0.15 * c + 0.3 * (f.speed_weight / 0.4) * (f.roll_share / 0.45) * sf + g_stiff * (f.roll_share / 0.45) * 0.4) * slack;
+            let ky = (0.2 * c + 0.3 * (f.speed_weight / 0.4) * sf + g_stiff) * slack;
+            let per_g = 0.25 * gw * g_load * slack;
+            let prog = |v: f64| v * (1.0 + 0.9 * v.abs());
+            out += V2::new(-kx * prog(stick.x), -ky * prog(stick.y) - per_g);
+            // breakout: a fly-by-wire stick (and a heavy yoke) takes a definite push to leave centre (F/A-18 ≈ 0.05)
+            let bo = 0.0f64.max(f.centring - 0.35) * 0.2;
+            if bo > 0.0 {
+                out -= V2::new((stick.x / 0.06).tanh(), (stick.y / 0.06).tanh()) * bo * slack;
+            }
+        } else {
+            // heavier controls: a spring on top of the base's own, scaled by G and speed
+            let k = self.springs(f);
+            out -= V2::new(k.x * stick.x, k.y * stick.y) * 3.0;
+        }
+        let held = out;
+
+        // turbulence: gusts push the stick around, chop taps it
+        let chop = (t * 2.0 * PI * 11.3 + (t * 3.1).sin() * 2.0).sin() * 0.11;
+        let mut bumps = (self.gust * 0.5 + V2::new(chop * 0.7, chop * 1.3)) * self.turb * f.turbulence * 2.2;
+        if self.live_now {
+            // live: quick light taps that follow the jolts, never a slow shove
+            self.chop_noise += (-self.chop_noise / 0.03) * dt + rng.randn2() * dt.sqrt() * 8.0; // about unit size
+            bumps = (V2::new(self.chop_noise.x * 0.5, self.chop_noise.y) * 0.08 + self.gust * 0.1) * self.turb * (f.turbulence / 0.7);
+            bumps = bumps.clamp(-0.15, 0.15);
+        }
+        out += bumps;
+
+        // buffet and flutter: a fast shudder, mostly in pitch
+        let b = self.buffet_level();
+        let mut buffet = ZERO;
+        if b > 0.0 {
+            let s = (t * 2.0 * PI * 14.5).sin() * 0.7 + (t * 2.0 * PI * 9.2).sin() * 0.3;
+            buffet = V2::new(s * 0.4, s) * b * 0.5 * f.buffet;
+            out += buffet;
+        }
+
+        // the afterburner's rattle and the guns (demos)
+        let mut rattle = ZERO;
+        if self.afterburner {
+            let a = (t * 2.0 * PI * 31.0).sin() * 0.5 + (t * 2.0 * PI * 17.5).sin() * 0.5;
+            rattle += V2::new(a * 0.015, a * 0.03);
+        }
+        if self.running && i.demo.map(|d| d.guns_firing).unwrap_or(false) {
+            let r = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
+            rattle += V2::new(rng.randn() * 0.03, r * 0.1 + 0.04) * f.guns * 1.4;
+        }
+        out += rattle;
+
+        let mut fx = ZERO;
+        if self.live_now {
+            if let Some(d) = self.live_data.take() {
+                fx = self.live_effects(&d, dt, f, t, rng).clamp(-0.25, 0.25);
+                self.live_data = Some(d);
+            }
+        }
+        out += fx;
+        let mid_total = out;
+
+        // the airframe: a faint hum that grows with speed, so the stick never feels dead
+        let hum = (t * 2.0 * PI * 23.0).sin() * 0.025 * 1.5f64.min(self.live.map(|l| l.speed).unwrap_or(self.speed) / 220.0);
+        let hum_v = V2::new(hum * 0.5, hum);
+        out += hum_v;
+        // live: air loads rattle the airframe as dynamic pressure builds (fast and low shakes; slow and high doesn't)
+        let mut airframe = ZERO;
+        if self.live_now {
+            if let Some(d) = self.live_data.as_ref().filter(|d| !d.on_ground) {
+                let ias = d.ias;
+                self.airframe += (-self.airframe / 0.015) * dt + rng.randn2() * dt.sqrt() * 11.0;
+                let q = (ias / 350.0) * (ias / 350.0);
+                let size = 0.03 * 2.5f64.min(0.0f64.max(q - 0.3)) * (f.turbulence / 0.5);
+                airframe = V2::new(self.airframe.x * 0.5, self.airframe.y) * size;
+                out += airframe;
+            }
+        }
+
+        out += self.jolt;
+        self.force = out;
+        self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt,
+                             log_total: mid_total, total: out };
+        out
+    }
+}

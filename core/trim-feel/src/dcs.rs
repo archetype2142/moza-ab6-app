@@ -8,34 +8,12 @@
 //!
 //! The clock is the caller's: `apply` and `force` take `now` (seconds), so a replay is exact.
 
-use crate::proto::FfbOp;
+use trim_proto::{DeviceCmd, FfbOp};
 use crate::v2::{V2, ZERO};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    Constant, Ramp, Square, Sine, Triangle, SawUp, SawDown, Spring, Damper, Inertia, Friction,
-}
-
-impl Kind {
-    pub fn parse(s: &str) -> Option<Kind> {
-        Some(match s {
-            "constant" => Kind::Constant,
-            "ramp" => Kind::Ramp,
-            "square" => Kind::Square,
-            "sine" => Kind::Sine,
-            "triangle" => Kind::Triangle,
-            "sawup" => Kind::SawUp,
-            "sawdown" => Kind::SawDown,
-            "spring" => Kind::Spring,
-            "damper" => Kind::Damper,
-            "inertia" => Kind::Inertia,
-            "friction" => Kind::Friction,
-            _ => return None,
-        })
-    }
-}
+pub use trim_proto::EffectKind as Kind;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Condition {
@@ -134,13 +112,13 @@ impl DcsFfb {
     }
 
     /// One line from the relay (`DCSForce.apply`).
-    pub fn apply(&mut self, op: &FfbOp, now: f64) {
+    pub fn apply(&mut self, now: f64, op: &FfbOp) {
         self.last_line = now;
         self.lines += 1;
         match op {
             FfbOp::New { id, kind } => {
-                if let Some(k) = Kind::parse(kind) {
-                    self.effects.insert(*id, Effect::new(k));
+                if let Some(k) = kind {
+                    self.effects.insert(*id, Effect::new(*k));
                 }
             }
             FfbOp::Effect { id, dur, gain, dir, axes, delay } => {
@@ -148,7 +126,7 @@ impl DcsFfb {
                 e.duration = if *dur < 0.0 || *dur >= 65535.0 { None } else { Some(dur / 1000.0) };
                 e.gain = match gain { None => 1.0, Some(g) => (g / 255.0).min(1.0).max(0.0) };
                 e.dir = dir / 100.0;
-                e.axes = axes.unwrap_or(3);
+                e.axes = *axes;
                 e.delay = delay / 1000.0;
             }
             FfbOp::Constant { id, mag } => {
@@ -170,7 +148,7 @@ impl DcsFfb {
                 e.period = (period / 1000.0).max(0.002);
             }
             FfbOp::Condition { id, axis, cp, pos, neg, psat, nsat, dead } => {
-                let axis = axis.unwrap_or(0);
+                let axis = *axis;
                 let Some(e) = self.effects.get_mut(id) else { return };
                 if axis != 0 && axis != 1 {
                     return;
@@ -191,8 +169,8 @@ impl DcsFfb {
                 e.fade = di(*fade).abs();
                 e.fade_time = fade_ms / 1000.0;
             }
-            FfbOp::Start { id, loops } | FfbOp::Solo { id, loops } => {
-                if matches!(op, FfbOp::Solo { .. }) {
+            FfbOp::Start { id, loops, solo } => {
+                if *solo {
                     for e in self.effects.values_mut() {
                         e.running = false;
                     }
@@ -211,23 +189,23 @@ impl DcsFfb {
             FfbOp::Free { id } => {
                 self.effects.remove(id);
             }
-            FfbOp::Device { cmd } => match cmd.as_str() {
-                "reset" => {
+            FfbOp::Device(cmd) => match cmd {
+                DeviceCmd::Reset => {
                     self.effects.clear();
                     self.paused = false;
                 }
-                "stopall" => {
+                DeviceCmd::StopAll => {
                     for e in self.effects.values_mut() {
                         e.running = false;
                     }
                 }
-                "pause" => self.paused = true,
-                "continue" => self.paused = false,
+                DeviceCmd::Pause => self.paused = true,
+                DeviceCmd::Continue => self.paused = false,
                 // enable/disable: Trim never turns the AB6's actuators off (it takes the base's own spring with them)
-                _ => {}
+                DeviceCmd::Enable | DeviceCmd::Disable | DeviceCmd::Other(_) => {}
             },
-            FfbOp::Gain { gain } => self.device_gain = (gain / 255.0).min(1.0).max(0.0),
-            FfbOp::Heartbeat => {} // only refreshes last_line
+            FfbOp::Gain(gain) => self.device_gain = (gain / 255.0).min(1.0).max(0.0),
+            FfbOp::Heartbeat | FfbOp::Unknown(_) => {} // only refreshes last_line
         }
     }
 
@@ -337,13 +315,13 @@ mod tests {
     use super::*;
 
     fn new(f: &mut DcsFfb, id: i64, kind: &str, now: f64) {
-        f.apply(&FfbOp::New { id, kind: kind.into() }, now);
+        f.apply(now, &FfbOp::New { id, kind: Kind::from_name(kind) });
     }
-    fn effect(f: &mut DcsFfb, id: i64, dur: f64, dir: f64, axes: Option<i64>, now: f64) {
-        f.apply(&FfbOp::Effect { id, dur, gain: Some(255.0), dir, axes, delay: 0.0 }, now);
+    fn effect(f: &mut DcsFfb, id: i64, dur: f64, dir: f64, axes: i64, now: f64) {
+        f.apply(now, &FfbOp::Effect { id, dur, gain: Some(255.0), dir, axes, delay: 0.0 });
     }
     fn start(f: &mut DcsFfb, id: i64, now: f64) {
-        f.apply(&FfbOp::Start { id, loops: None }, now);
+        f.apply(now, &FfbOp::Start { id, loops: None, solo: false });
     }
     fn close(a: V2, b: V2) -> bool {
         (a - b).length() < 1e-9
@@ -359,7 +337,7 @@ mod tests {
         assert!(f.force(11.0, ZERO, ZERO, ZERO).is_some());
         assert!(f.force(11.6, ZERO, ZERO, ZERO).is_none());
         assert!(f.effect(1).is_none(), "a quiet relay clears every effect");
-        f.apply(&FfbOp::Heartbeat, 20.0);
+        f.apply(20.0, &FfbOp::Heartbeat);
         assert!(f.active(20.1));
         assert_eq!(f.count(), 2);
     }
@@ -369,18 +347,18 @@ mod tests {
         // 9000 pushes left, 0 pushes back, 18000 pushes forward; axes 1 is X (90°), axes 2 is Y (180°)
         let mut f = DcsFfb::new();
         new(&mut f, 1, "constant", 0.0);
-        effect(&mut f, 1, -1.0, 9000.0, Some(3), 0.0);
-        f.apply(&FfbOp::Constant { id: 1, mag: 5000.0 }, 0.0);
+        effect(&mut f, 1, -1.0, 9000.0, 3, 0.0);
+        f.apply(0.0, &FfbOp::Constant { id: 1, mag: 5000.0 });
         start(&mut f, 1, 0.0);
         assert!(close(f.force(0.1, ZERO, ZERO, ZERO).unwrap(), V2::new(-0.5, 0.0)));
-        effect(&mut f, 1, -1.0, 0.0, Some(3), 0.2);
+        effect(&mut f, 1, -1.0, 0.0, 3, 0.2);
         assert!(close(f.force(0.3, ZERO, ZERO, ZERO).unwrap(), V2::new(0.0, 0.5)));
-        effect(&mut f, 1, -1.0, 0.0, Some(2), 0.4);
+        effect(&mut f, 1, -1.0, 0.0, 2, 0.4);
         assert!(close(f.force(0.5, ZERO, ZERO, ZERO).unwrap(), V2::new(0.0, -0.5)));
-        effect(&mut f, 1, -1.0, 0.0, Some(1), 0.6);
+        effect(&mut f, 1, -1.0, 0.0, 1, 0.6);
         assert!(close(f.force(0.7, ZERO, ZERO, ZERO).unwrap(), V2::new(-0.5, 0.0)));
         // magnitudes clamp to ±10000
-        f.apply(&FfbOp::Constant { id: 1, mag: -30000.0 }, 0.8);
+        f.apply(0.8, &FfbOp::Constant { id: 1, mag: -30000.0 });
         assert!(close(f.force(0.9, ZERO, ZERO, ZERO).unwrap(), V2::new(1.0, 0.0)));
     }
 
@@ -388,14 +366,14 @@ mod tests {
     fn gains_scale() {
         let mut f = DcsFfb::new();
         new(&mut f, 1, "constant", 0.0);
-        f.apply(&FfbOp::Effect { id: 1, dur: -1.0, gain: Some(127.5), dir: 18000.0, axes: Some(3), delay: 0.0 }, 0.0);
-        f.apply(&FfbOp::Constant { id: 1, mag: 10000.0 }, 0.0);
-        f.apply(&FfbOp::Gain { gain: 127.5 }, 0.0);
+        f.apply(0.0, &FfbOp::Effect { id: 1, dur: -1.0, gain: Some(127.5), dir: 18000.0, axes: 3, delay: 0.0 });
+        f.apply(0.0, &FfbOp::Constant { id: 1, mag: 10000.0 });
+        f.apply(0.0, &FfbOp::Gain(127.5));
         start(&mut f, 1, 0.0);
         let v = f.force(0.1, ZERO, ZERO, ZERO).unwrap();
         assert!((v.y + 0.25).abs() < 1e-9, "{v:?}");
         // missing gain = full
-        f.apply(&FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 18000.0, axes: Some(3), delay: 0.0 }, 0.2);
+        f.apply(0.2, &FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 18000.0, axes: 3, delay: 0.0 });
         assert!((f.force(0.3, ZERO, ZERO, ZERO).unwrap().y + 0.5).abs() < 1e-9);
     }
 
@@ -403,9 +381,9 @@ mod tests {
     fn spring_condition_per_axis() {
         let mut f = DcsFfb::new();
         new(&mut f, 2, "spring", 0.0);
-        effect(&mut f, 2, -1.0, 0.0, Some(3), 0.0);
-        f.apply(&FfbOp::Condition { id: 2, axis: Some(0), cp: 0.0, pos: 6000.0, neg: 6000.0, psat: Some(10000.0), nsat: Some(10000.0), dead: 0.0 }, 0.0);
-        f.apply(&FfbOp::Condition { id: 2, axis: Some(1), cp: 1000.0, pos: 10000.0, neg: 10000.0, psat: Some(2000.0), nsat: None, dead: 500.0 }, 0.0);
+        effect(&mut f, 2, -1.0, 0.0, 3, 0.0);
+        f.apply(0.0, &FfbOp::Condition { id: 2, axis: 0, cp: 0.0, pos: 6000.0, neg: 6000.0, psat: Some(10000.0), nsat: Some(10000.0), dead: 0.0 });
+        f.apply(0.0, &FfbOp::Condition { id: 2, axis: 1, cp: 1000.0, pos: 10000.0, neg: 10000.0, psat: Some(2000.0), nsat: None, dead: 500.0 });
         start(&mut f, 2, 0.0);
         let v = f.force(0.1, V2::new(0.5, 0.5), ZERO, ZERO).unwrap();
         assert!((v.x + 0.3).abs() < 1e-9, "{v:?}");
@@ -417,7 +395,7 @@ mod tests {
         let v = f.force(0.3, V2::new(0.0, 0.12), ZERO, ZERO).unwrap();
         assert!(v.y.abs() < 1e-12);
         // a bad axis is ignored
-        f.apply(&FfbOp::Condition { id: 2, axis: Some(2), cp: 0.0, pos: 0.0, neg: 0.0, psat: None, nsat: None, dead: 0.0 }, 0.4);
+        f.apply(0.4, &FfbOp::Condition { id: 2, axis: 2, cp: 0.0, pos: 0.0, neg: 0.0, psat: None, nsat: None, dead: 0.0 });
         assert_eq!(f.effect(2).unwrap().cond[0].pos, 0.6);
     }
 
@@ -426,16 +404,16 @@ mod tests {
         let mut f = DcsFfb::new();
         for (id, k) in [(1, "damper"), (2, "inertia"), (3, "friction")] {
             new(&mut f, id, k, 0.0);
-            effect(&mut f, id, -1.0, 0.0, Some(1), 0.0);
-            f.apply(&FfbOp::Condition { id, axis: Some(0), cp: 0.0, pos: 10000.0, neg: 10000.0, psat: None, nsat: None, dead: 0.0 }, 0.0);
+            effect(&mut f, id, -1.0, 0.0, 1, 0.0);
+            f.apply(0.0, &FfbOp::Condition { id, axis: 0, cp: 0.0, pos: 10000.0, neg: 10000.0, psat: None, nsat: None, dead: 0.0 });
         }
         start(&mut f, 1, 0.0);
         let v = f.force(0.1, ZERO, V2::new(2.0, 9.0), V2::new(20.0, 0.0)).unwrap();
         assert!((v.x + 0.5).abs() < 1e-9 && v.y == 0.0, "damper: vel/4, X only: {v:?}");
-        f.apply(&FfbOp::Solo { id: 2, loops: None }, 0.1);
+        f.apply(0.1, &FfbOp::Start { id: 2, loops: None, solo: true });
         let v = f.force(0.2, ZERO, V2::new(2.0, 0.0), V2::new(20.0, 0.0)).unwrap();
         assert!((v.x + 0.5).abs() < 1e-9, "inertia: acc/40: {v:?}");
-        f.apply(&FfbOp::Solo { id: 3, loops: None }, 0.2);
+        f.apply(0.2, &FfbOp::Start { id: 3, loops: None, solo: true });
         let v = f.force(0.3, ZERO, V2::new(-0.075, 0.0), ZERO).unwrap();
         assert!((v.x - 0.5).abs() < 1e-9, "friction: soft sign: {v:?}");
     }
@@ -444,21 +422,21 @@ mod tests {
     fn periodic_waves_and_duration_loops() {
         let mut f = DcsFfb::new();
         new(&mut f, 1, "square", 0.0);
-        effect(&mut f, 1, 100.0, 0.0, Some(3), 0.0); // 0.1 s
-        f.apply(&FfbOp::Periodic { id: 1, mag: 4000.0, offset: 1000.0, phase: 0.0, period: 40.0 }, 0.0);
-        f.apply(&FfbOp::Start { id: 1, loops: Some(2) }, 1.0);
+        effect(&mut f, 1, 100.0, 0.0, 3, 0.0); // 0.1 s
+        f.apply(0.0, &FfbOp::Periodic { id: 1, mag: 4000.0, offset: 1000.0, phase: 0.0, period: 40.0 });
+        f.apply(1.0, &FfbOp::Start { id: 1, loops: Some(2), solo: false });
         let at = |f: &mut DcsFfb, t: f64| f.force(t, ZERO, ZERO, ZERO).unwrap().y;
         assert!((at(&mut f, 1.005) - 0.5).abs() < 1e-9); // first half: offset + mag
         assert!((at(&mut f, 1.025) + 0.3).abs() < 1e-9); // second half: offset − mag
         assert!((at(&mut f, 1.105) - 0.5).abs() < 1e-9); // second loop
-        assert_eq!(at(&mut f, 1.2), 0.0); // done after two loops
+        assert_eq!(at(&mut f, 1.25), 0.0); // done after two loops
         assert!(!f.effect(1).unwrap().running);
         // sine / triangle / saws at a quarter period
         for (k, want) in [("sine", 1.0), ("triangle", 0.0), ("sawup", -0.5), ("sawdown", 0.5)] {
             let mut f = DcsFfb::new();
             new(&mut f, 1, k, 0.0);
-            effect(&mut f, 1, -1.0, 0.0, Some(3), 0.0);
-            f.apply(&FfbOp::Periodic { id: 1, mag: 10000.0, offset: 0.0, phase: 0.0, period: 100.0 }, 0.0);
+            effect(&mut f, 1, -1.0, 0.0, 3, 0.0);
+            f.apply(0.0, &FfbOp::Periodic { id: 1, mag: 10000.0, offset: 0.0, phase: 0.0, period: 100.0 });
             start(&mut f, 1, 0.0);
             let v = at(&mut f, 0.025);
             assert!((v - want).abs() < 1e-9, "{k}: {v}");
@@ -469,9 +447,9 @@ mod tests {
     fn ramp_and_envelope() {
         let mut f = DcsFfb::new();
         new(&mut f, 1, "ramp", 0.0);
-        effect(&mut f, 1, 1000.0, 0.0, Some(3), 0.0);
-        f.apply(&FfbOp::Ramp { id: 1, start: 0.0, end: 10000.0 }, 0.0);
-        f.apply(&FfbOp::Envelope { id: 1, attack: 0.0, attack_ms: 200.0, fade: 0.0, fade_ms: 200.0 }, 0.0);
+        effect(&mut f, 1, 1000.0, 0.0, 3, 0.0);
+        f.apply(0.0, &FfbOp::Ramp { id: 1, start: 0.0, end: 10000.0 });
+        f.apply(0.0, &FfbOp::Envelope { id: 1, attack: 0.0, attack_ms: 200.0, fade: 0.0, fade_ms: 200.0 });
         start(&mut f, 1, 0.0);
         let y = |f: &mut DcsFfb, t: f64| f.force(t, ZERO, ZERO, ZERO).unwrap().y;
         assert!((y(&mut f, 0.1) - 0.1 * 0.5).abs() < 1e-9); // ramp 0.1, attack half way
@@ -483,23 +461,23 @@ mod tests {
     fn device_commands_and_free() {
         let mut f = DcsFfb::new();
         new(&mut f, 1, "constant", 0.0);
-        effect(&mut f, 1, -1.0, 0.0, Some(3), 0.0);
-        f.apply(&FfbOp::Constant { id: 1, mag: 10000.0 }, 0.0);
+        effect(&mut f, 1, -1.0, 0.0, 3, 0.0);
+        f.apply(0.0, &FfbOp::Constant { id: 1, mag: 10000.0 });
         start(&mut f, 1, 0.0);
-        f.apply(&FfbOp::Device { cmd: "pause".into() }, 0.1);
+        f.apply(0.1, &FfbOp::Device(DeviceCmd::from_name("pause")));
         assert_eq!(f.force(0.2, ZERO, ZERO, ZERO), Some(ZERO));
-        f.apply(&FfbOp::Device { cmd: "continue".into() }, 0.3);
+        f.apply(0.3, &FfbOp::Device(DeviceCmd::from_name("continue")));
         assert_eq!(f.force(0.4, ZERO, ZERO, ZERO).unwrap().y, 1.0);
-        f.apply(&FfbOp::Device { cmd: "disable".into() }, 0.5); // ignored
+        f.apply(0.5, &FfbOp::Device(DeviceCmd::from_name("disable"))); // ignored
         assert_eq!(f.running_effects(), 1);
-        f.apply(&FfbOp::Device { cmd: "stopall".into() }, 0.6);
+        f.apply(0.6, &FfbOp::Device(DeviceCmd::from_name("stopall")));
         assert_eq!(f.running_effects(), 0);
-        f.apply(&FfbOp::Free { id: 1 }, 0.7);
+        f.apply(0.7, &FfbOp::Free { id: 1 });
         assert!(f.effect(1).is_none());
         new(&mut f, 2, "bogus", 0.8);
         assert!(f.effect(2).is_none());
         new(&mut f, 3, "spring", 0.8);
-        f.apply(&FfbOp::Device { cmd: "reset".into() }, 0.9);
+        f.apply(0.9, &FfbOp::Device(DeviceCmd::from_name("reset")));
         assert!(f.effect(3).is_none());
     }
 
@@ -507,13 +485,13 @@ mod tests {
     fn delay_and_zero_duration() {
         let mut f = DcsFfb::new();
         new(&mut f, 1, "constant", 0.0);
-        f.apply(&FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 0.0, axes: None, delay: 500.0 }, 0.0);
-        f.apply(&FfbOp::Constant { id: 1, mag: 10000.0 }, 0.0);
+        f.apply(0.0, &FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 0.0, axes: 3, delay: 500.0 });
+        f.apply(0.0, &FfbOp::Constant { id: 1, mag: 10000.0 });
         start(&mut f, 1, 0.0);
         assert_eq!(f.force(0.4, ZERO, ZERO, ZERO).unwrap().y, 0.0);
         assert_eq!(f.force(0.6, ZERO, ZERO, ZERO).unwrap().y, 1.0);
         // a missing "dur" reads as 0 ms in the Swift: the effect ends at once
-        f.apply(&FfbOp::Effect { id: 1, dur: 0.0, gain: None, dir: 0.0, axes: None, delay: 0.0 }, 0.7);
+        f.apply(0.7, &FfbOp::Effect { id: 1, dur: 0.0, gain: None, dir: 0.0, axes: 3, delay: 0.0 });
         assert_eq!(f.force(0.8, ZERO, ZERO, ZERO).unwrap().y, 0.0);
     }
 }

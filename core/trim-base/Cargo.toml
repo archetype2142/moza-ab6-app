@@ -1,0 +1,10 @@
+[package]
+name = "trim-base"
+description = "The MOZA AB6 + MHG: HID input, PID force, serial settings, the safety blocklist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
