@@ -23,6 +23,8 @@ pub struct SimState {
     pub counted_from: f64,
     pub per_sec: f64,
     pub games: Option<GameList>,
+    /// When the newest games list came (it repeats every few seconds while the agent runs).
+    pub games_at: f64,
     pub efb: Option<EfbData>,
     pub near: Option<Vec<EfbNearby>>,
     pub airports: HashMap<String, EfbAirport>,

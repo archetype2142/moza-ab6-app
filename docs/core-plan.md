@@ -233,9 +233,18 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     Trim's own stream and hold are scaled, never a write to the base. Full to 45 °C, linear to 50% at 55 °C, held,
     stopped at 60 °C (back below 58); falls at once, rises 0.1/s; a reading over 30 s old while force is on changes
     nothing and says so; under DCS only a warning. Band changes logged; the status line has temp and factor.
+  - DCS: `SimView.dcs_export_missing` from the agent's `"sim":{…,"dcs_export_missing":true}` (6 s after the
+    last), shown on the Mac's Play page and deck status, and the Windows sidebar, DCS drawer and Play page.
+  - `SimView.games_age`: the games list repeats unchanged, so screens judge its freshness by age (the Mac's shelf
+    emptied 10 s after the list last changed).
+  - Windows: Play page (the Mac's shelf: missing/idle/starting/running/flying, Start sends LAUNCH:<id>, a flight
+    starting opens the deck) and Settings page (stick to the PC, mini stick as hat, trim follow and ratio, speed feel
+    from air pressure, travel shrink, motor temperature limits, Record this flight). The Mac got the last two
+    missing controls: "Speed feel from air pressure" and the limits on the Force page (`trim.thermal*` keys).
+  - The no-base log: the first three tries, then once a minute.
   - Live force graph (`trace.rs`, `Core::force_trace()`): 10 s of the force that went out at 30 Hz in fixed rings
-    (no allocation in the feel tick) and a breakdown by source from trim-feel's Parts (envelope × thermal scaled),
-    the hold and DCS's relayed effects. Mac: ForceGraph on the Force page (TimelineView, 30 Hz while shown);
+    (no allocation in the feel tick) and a breakdown from trim-feel's `FeelOutput::sources` (envelope × thermal
+    scaled), which adds up to the force shown. Mac: ForceGraph on the Force page (TimelineView, 30 Hz while shown);
     Windows: GET /trace, polled at 30 Hz only while the Force page is open.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
     lib.rs on every platform; `msfs::EVENTS` still works).

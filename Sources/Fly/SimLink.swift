@@ -196,6 +196,13 @@ final class SimLink {
         for game in g where game.running { launching[game.id] = nil }
     }
 
+    /// The core's games list is `age` seconds old (it repeats unchanged while the agent runs, so its text can't
+    /// tell): the shelf stays while it's fresh.
+    func gamesSeen(age: Double) {
+        let at = Date.timeIntervalSinceReferenceDate - age
+        if abs(at - gamesAt) > 1 { gamesAt = at }
+    }
+
     /// Every snapshot: the packet's age and the link's status, published four times a second.
     func tick(age: Double?, status s: String, perSecond: Double) {
         self.age = age

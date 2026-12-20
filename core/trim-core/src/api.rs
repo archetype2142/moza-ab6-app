@@ -116,6 +116,8 @@ record! {
         pub source: String,
         /// The newest games list and EFB objects, as JSON.
         pub games_json: Option<String>,
+        /// Seconds since the games list last came (it repeats every few seconds: older than 10 s, the agent is gone).
+        pub games_age: Option<f64>,
         pub efb_json: Option<String>,
         pub near_json: Option<String>,
         pub airports_json: Option<String>,

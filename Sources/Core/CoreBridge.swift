@@ -223,6 +223,8 @@ final class CoreBridge {
         m.update(\.followSimTrim, c.followSimTrim)
         m.update(\.followSimTrimRatio, c.followSimTrimRatio)
         m.update(\.travelShrink, c.travelShrink)
+        m.update(\.dynPressure, c.dynPressure)
+        m.update(\.thermal, c.thermal)
         m.update(\.apMovesStick, c.apMovesStick)
         m.update(\.leversToSim, c.leversToSim)
         m.update(\.reverseSlider, c.reverseSlider)
@@ -247,6 +249,7 @@ final class CoreBridge {
             gamesJSON = v.gamesJson
             if let o = Self.object(v.gamesJson) { m.simLink.receiveGames(o) }
         }
+        if let a = v.gamesAge { m.simLink.gamesSeen(age: a) }
         var efb: [String: Any] = [:]
         if v.efbJson != efbJSON { efbJSON = v.efbJson; if let o = Self.object(v.efbJson) { efb["efb"] = o } }
         if v.nearJson != nearJSON {

@@ -257,7 +257,10 @@ impl Loop {
                     s.sim.dcs_export_missing = export_missing(&h.extra).then_some(now);
                     s.sim.host_status = Some((h.text, now));
                 }
-                Message::Games(g) => s.sim.games = Some(g),
+                Message::Games(g) => {
+                    s.sim.games = Some(g);
+                    s.sim.games_at = now;
+                }
                 Message::Efb(e) => s.sim.efb = Some(e),
                 Message::Nearby(n) => s.sim.near = Some(n),
                 Message::Airport(a) => {

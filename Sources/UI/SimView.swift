@@ -137,6 +137,8 @@ struct SimSettings: View {
                    $model.followSimTrim)
             toggle("Travel shrinks with speed", "As airspeed builds, a firm wall closes in on the stick's travel, as the air loads a real elevator and ailerons.",
                    $model.travelShrink)
+            toggle("Speed feel from air pressure", "The stick stiffens with the sim's dynamic pressure rather than airspeed alone, so the same speed feels lighter in thin air up high.",
+                   $model.dynPressure)
             if model.followSimTrim {
                 knob("Trim follow", "How much of the sim's trim the stick follows. 100% moves it as far as the trim (as MOZA's Full); MOZA suggests 20% for a lighter touch.", $model.followSimTrimRatio)
             }

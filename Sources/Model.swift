@@ -158,6 +158,12 @@ final class AppModel {
     var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
     /// The spring's centre moves with the sim's trim; the stick goes to the PC measured from it (trim-core trimfollow.rs).
     var followSimTrim = true { didSet { flag(.followSimTrim, followSimTrim, oldValue) } }
+    /// Speed feel from the sim's dynamic pressure rather than airspeed alone (trim-feel FeelOptions::dyn_pressure).
+    var dynPressure = true { didSet { flag(.dynPressure, dynPressure, oldValue) } }
+    /// Motor temperature protection's limits, °C (trim-core thermal.rs): Trim scales its own force, never the base's.
+    var thermal = ThermalLimits(fullBelow: 45, halfAt: 55, stopAt: 60) {
+        didSet { if !applying && thermal != oldValue { bridge.send(.setThermal(limits: thermal)) } }
+    }
     /// The stick's travel shrinks with speed (trim-feel FeelOptions::travel_shrink). Off by default.
     var travelShrink = false { didSet { flag(.travelShrink, travelShrink, oldValue) } }
     /// How much of the sim's trim the stick follows, 0…1 (1 "Full").

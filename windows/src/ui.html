@@ -73,6 +73,23 @@ button, input, select { font:inherit; color:inherit; }
 
 /* grouped rows: plates on a 1px rule */
 .group { display:flex; flex-direction:column; gap:8px; }
+.play { padding:28px 30px 30px; display:flex; flex-direction:column; gap:22px; max-width:980px; }
+.shelf { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:16px; }
+.game { background:var(--plate); border:1px solid var(--rule-soft); border-radius:10px; overflow:hidden; }
+.game.flying { border-color:rgba(134,199,127,.6); }
+.game .head { padding:20px 18px 18px; background:linear-gradient(var(--rail), var(--plate)); border-bottom:1px solid var(--rule-soft); }
+.game .mark { font:700 30px var(--mono); letter-spacing:-.5px; color:var(--ink); }
+.game.missing .mark { color:var(--ink4); }
+.game .name { font-size:12.5px; color:var(--ink3); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.game .foot { display:flex; align-items:center; gap:10px; padding:14px 18px; min-height:30px; }
+.game .state { flex:1; display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:500; white-space:nowrap; overflow:hidden; }
+.game .state i { width:7px; height:7px; border-radius:50%; flex:none; }
+.btn.start { background:var(--live); border-color:var(--live); color:var(--strip-ink); font-weight:600; }
+.btn.start svg { width:11px; height:11px; }
+.waiting { display:flex; gap:14px; padding:18px; max-width:620px; background:var(--plate); border:1px solid var(--rule-soft); border-radius:10px; }
+.waiting b { display:block; font-size:14px; color:var(--ink); }
+.waiting span { display:block; font-size:12.5px; color:var(--ink3); margin-top:5px; }
+input.num { width:56px; height:24px; padding:0 6px; border-radius:5px; border:1px solid var(--control-edge); background:var(--control); font:600 13px var(--mono); text-align:right; }
 .fgraph { background:var(--plate); border:1px solid var(--rule-soft); border-radius:6px; padding:16px; display:flex; flex-direction:column; gap:12px; }
 .fkeys { display:flex; gap:16px; align-items:center; font-size:12px; color:var(--ink3); }
 .fkeys i { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-right:6px; }
@@ -274,6 +291,7 @@ dialog .row { justify-content:flex-end; }
     <symbol id="i-lights" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5a4.6 4.6 0 0 0-2.7 8.3c.5.4.8 1 .8 1.6v.6h3.8v-.6c0-.6.3-1.2.8-1.6A4.6 4.6 0 0 0 8 1.5Z"/><path d="M6.3 14.4h3.4"/></symbol>
     <symbol id="i-msfs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.6"/><path d="M8 3.8v8.2M4.3 8.4 8 6.9l3.7 1.5M6.4 11.6 8 11l1.6.6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-playnav" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M5 3.2v9.6l7.6-4.8Z"/></symbol>
     <symbol id="i-play" viewBox="0 0 16 16"><path d="M4 2.6v10.8a.6.6 0 0 0 .9.5l8.6-5.4a.6.6 0 0 0 0-1L4.9 2.1a.6.6 0 0 0-.9.5Z" fill="currentColor"/></symbol>
     <symbol id="i-window" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.2h4.3v4.3M13.8 2.2 8 8"/><path d="M12 9.4v3a1.4 1.4 0 0 1-1.4 1.4H3.6a1.4 1.4 0 0 1-1.4-1.4V5.4A1.4 1.4 0 0 1 3.6 4h3"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4.5h7M13 4.5h1M2 11.5h2M8 11.5h6"/><circle cx="11" cy="4.5" r="1.8"/><circle cx="6" cy="11.5" r="1.8"/></symbol>
@@ -288,7 +306,9 @@ dialog .row { justify-content:flex-end; }
       <button data-page="buttons" title="Ctrl+2"><svg height="16"><use href="#i-buttons"/></svg>Buttons</button>
       <button data-page="force" title="Ctrl+3"><svg height="16"><use href="#i-force"/></svg>Force</button>
       <button data-page="lights" title="Ctrl+4"><svg height="16"><use href="#i-lights"/></svg>Lights</button>
+      <button data-page="play" title="Ctrl+6"><svg height="16"><use href="#i-playnav"/></svg>Play</button>
       <button data-page="msfs" title="Ctrl+5"><svg height="16"><use href="#i-msfs"/></svg><span id="nav-sim">MSFS</span><i class="tail" id="simdot"></i></button>
+      <button data-page="settings" title="Ctrl+7"><svg height="16"><use href="#i-sliders"/></svg>Settings</button>
     </nav>
     <div class="device">
       <div class="dot" id="d-dot"></div>
@@ -403,6 +423,36 @@ dialog .row { justify-content:flex-end; }
       </section>
 
       <!-- MSFS: the flight deck, with the stick and feel settings behind a button -->
+      <section class="page" id="p-play">
+        <div class="scroll" style="flex:1"><div class="play">
+          <div><h2 class="h-big">Play</h2><p class="sub" id="play-sub"></p><p class="err" id="play-dcsexport" hidden style="margin-top:6px"></p></div>
+          <div id="play-games"></div>
+          <div class="row" style="gap:10px"><button class="link" id="play-deck" style="font-size:12.5px">Open the flight deck</button><span class="faint">Map, panel and EFB without a flight running.</span></div>
+        </div></div>
+      </section>
+      <section class="page" id="p-settings">
+        <div class="scroll" style="flex:1"><div class="force-main" style="max-width:760px">
+          <div><h2 class="h-page">Settings</h2><p class="sub">Kept on this PC and used every time Trim starts.</p></div>
+          <div class="group"><span class="label">Stick to the sim</span><div class="rows">
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Send this stick to the PC</b><span>MSFS sees it as a joystick: vJoy if it's installed on the PC, else an Xbox pad.</span></div><span class="switch"><input type="checkbox" id="s-sendstick" aria-label="Send this stick to the PC"><i></i></span></div>
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Mini stick acts as a hat</b><span>The POV mini stick also works the joystick's hat on the PC: up, right, down, left. DCS's hat trims and MSFS's hat view pan use it.</span></div><span class="switch"><input type="checkbox" id="s-hat" aria-label="Mini stick acts as a hat"><i></i></span></div>
+          </div></div>
+          <div class="group"><span class="label">Feel</span><div class="rows">
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Stick follows sim trim</b><span>The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.</span></div><span class="switch"><input type="checkbox" id="s-followtrim" aria-label="Stick follows sim trim"><i></i></span></div>
+            <div class="set"><div class="rt"><b>Trim follow</b><span>How much of the sim's trim the stick follows. 100% moves it as far as the trim (as MOZA's Full); MOZA suggests 20% for a lighter touch.</span></div><input type="range" min="0" max="100" id="s-followratio" aria-label="Trim follow"><span class="val" id="s-followratiov">–</span></div>
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Speed feel from air pressure</b><span>The stick stiffens with the sim's dynamic pressure rather than airspeed alone, so the same speed feels lighter in thin air up high.</span></div><span class="switch"><input type="checkbox" id="s-dynpressure" aria-label="Speed feel from air pressure"><i></i></span></div>
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Travel shrinks with speed</b><span>As airspeed builds, a firm wall closes in on the stick's travel, as the air loads a real elevator and ailerons.</span></div><span class="switch"><input type="checkbox" id="s-shrink" aria-label="Travel shrinks with speed"><i></i></span></div>
+          </div></div>
+          <div class="group"><div class="between"><span class="label">Motor temperature</span><button class="link" id="s-thermalreset">Defaults</button></div><div class="rows">
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Full force up to</b><span>Below this the motors get all of Trim's force.</span></div><span class="row" style="gap:6px"><input type="number" class="num" id="s-tfull" min="30" max="90" step="1" aria-label="Full force up to"><span class="faint">°C</span></span></div>
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Half force at</b><span>Above full, Trim's force fades evenly to half here.</span></div><span class="row" style="gap:6px"><input type="number" class="num" id="s-thalf" min="30" max="90" step="1" aria-label="Half force at"><span class="faint">°C</span></span></div>
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Trim's force stops at</b><span>Trim stops its own force until the base cools 2 °C below this. The base's own settings are never changed.</span></div><span class="row" style="gap:6px"><input type="number" class="num" id="s-tstop" min="30" max="90" step="1" aria-label="Trim's force stops at"><span class="faint">°C</span></span></div>
+          </div><p class="faint" id="s-thermalnow"></p></div>
+          <div class="group"><span class="label">Recording</span><div class="rows">
+            <div class="set"><div class="rt" style="flex:1;width:auto"><b>Record this flight</b><span>Saves the flight data and every force Trim sends, so the shared core can be checked against how the stick feels. Stops by itself after 15 minutes. About 5 MB a minute.</span></div><span class="switch"><input type="checkbox" id="s-record" aria-label="Record this flight"><i></i></span></div>
+          </div><div class="row" style="gap:10px"><span class="mono faint" id="s-recfile"></span><button class="link" id="s-recshow">Show recordings in Explorer</button></div></div>
+        </div></div>
+      </section>
       <section class="page" id="p-msfs">
         <div class="msfs">
           <iframe id="deckframe" title="Flight deck"></iframe>
@@ -460,7 +510,7 @@ function wireRange(el, onset) {
 }
 
 // ---- sections ----
-const PAGES = { live: "Live", buttons: "Buttons", force: "Force", lights: "Lights", msfs: "MSFS" };
+const PAGES = { live: "Live", buttons: "Buttons", force: "Force", lights: "Lights", msfs: "MSFS", play: "Play", settings: "Settings" };
 let page = localStorage.getItem("trim.page") || "live";
 function show(p) {
   if (!PAGES[p]) p = "live";
@@ -969,7 +1019,7 @@ $("quit").onclick = async () => { if (await confirmIt("Quit Trim?", "Force stops
 document.addEventListener("keydown", e => {
   if (recording) return;
   if (e.ctrlKey && e.key === ".") { e.preventDefault(); send({ cmd: "stop" }); }
-  if (e.ctrlKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); show(Object.keys(PAGES)[+e.key - 1]); }
+  if (e.ctrlKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); show(Object.keys(PAGES)[+e.key - 1]); }
 });
 
 // ---- polling and rendering ----
@@ -1030,6 +1080,8 @@ function render() {
   if (page === "force") renderForce();
   if (page === "lights") renderLights();
   if (page === "msfs") renderMsfs();
+  if (page === "play") renderPlay();
+  if (page === "settings") renderSettings();
 }
 function meter(el, v, centred, dim, range) {
   let h = "";
@@ -1063,6 +1115,90 @@ function renderLive() {
   const n = knownList().length, p = held.length;
   $("rackcount").textContent = `${n} found` + (p ? ` · ${p} held` : "");
 }
+// ---- Play: the games on the PC (the agent's list), one card each with a Start key; a flight starting takes the
+// page to the deck, as on the Mac ----
+const launching = {};
+const MARK = { msfs2024: "MSFS 2024", msfs2020: "MSFS 2020", dcs: "DCS" };
+let wasFlying = false;
+function gamePhase(g) {
+  const m = S.sim, d = S.dcs || {};
+  if (!g.installed) return "missing";
+  if (g.running) {
+    const flying = g.id === "dcs" ? d.age != null && d.age < 1.5 && d.flying !== false
+      : m.age != null && m.age < 0.6 && !m.menu && !(d.age != null && d.age < 1.5);
+    return flying ? "flying" : "running";
+  }
+  if (g.starting) return "starting";
+  if (launching[g.id] && Date.now() - launching[g.id] < 240e3) return "starting";
+  return "idle";
+}
+function renderPlay() {
+  const p = S.play || {}, fresh = p.games && p.games.length && p.age != null && p.age < 10;
+  const games = fresh ? p.games : [];
+  for (const g of games) if (g.running) delete launching[g.id];
+  $("play-sub").textContent = fresh
+    ? "Start a game on the PC. When the flight begins, this page becomes your flight deck and the stick feels the aircraft."
+    : "The games on this PC appear here once Trim's agent is running.";
+  const flying = games.some(g => gamePhase(g) === "flying");
+  if (flying && !wasFlying) { wasFlying = true; return show("msfs"); }
+  wasFlying = flying;
+  const html = !games.length
+    ? `<div class="waiting"><svg width="20" height="20" style="color:var(--ink3);flex:none;margin-top:1px"><use href="#i-window"/></svg><div><b>Waiting for the agent</b><span>Trim's agent lists Microsoft Flight Simulator and DCS World here every few seconds, and starts whichever you pick.</span></div></div>`
+    : `<div class="shelf">${games.map(g => {
+      const ph = gamePhase(g);
+      const state = {
+        missing: `<span style="color:var(--ink4)">Not installed on this PC</span>`,
+        idle: `<i style="background:var(--ink4)"></i><span style="color:var(--ink3)">${g.via === "steam" ? "Ready · Steam" : "Ready"}</span>`,
+        starting: `<span style="color:var(--live)">Starting… loading takes a minute or two</span>`,
+        running: `<i style="background:var(--live)"></i><span style="color:var(--ink2)">Running · waiting for a flight</span>`,
+        flying: `<i style="background:var(--ok)"></i><span style="color:var(--ok)">In flight</span>`,
+      }[ph];
+      const act = ph === "idle" ? `<button class="btn lg start" data-launch="${esc(g.id)}"><svg><use href="#i-play"/></svg>Start</button>`
+        : ph === "running" || ph === "flying" ? `<button class="btn lg" data-deck="1">Open deck</button>` : "";
+      return `<div class="game ${ph}"><div class="head"><div class="mark">${esc(MARK[g.id] || g.name)}</div><div class="name">${esc(g.name)}</div></div><div class="foot"><div class="state">${state}</div>${act}</div></div>`;
+    }).join("")}</div>`;
+  if ($("play-games").dataset.html !== html) { $("play-games").innerHTML = html; $("play-games").dataset.html = html; }
+}
+$("play-games").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.launch) { launching[b.dataset.launch] = Date.now(); send({ cmd: "sim", e: "LAUNCH:" + b.dataset.launch, v: 0 }).then(render); }
+  if (b.dataset.deck) show("msfs");
+};
+$("play-deck").onclick = () => show("msfs");
+
+// ---- Settings ----
+function renderSettings() {
+  const c = S.settings, t = c.thermal;
+  $("s-sendstick").checked = c.send_stick; $("s-hat").checked = c.thumb_as_hat;
+  $("s-followtrim").checked = c.follow_sim_trim; $("s-dynpressure").checked = c.dyn_pressure; $("s-shrink").checked = c.travel_shrink;
+  setRange($("s-followratio"), Math.round(c.follow_sim_trim_ratio * 100)); $("s-followratio").disabled = !c.follow_sim_trim;
+  $("s-followratiov").textContent = (busy($("s-followratio")) ? $("s-followratio").value : Math.round(c.follow_sim_trim_ratio * 100)) + "%";
+  for (const [id, k] of [["s-tfull", "full_below"], ["s-thalf", "half_at"], ["s-tstop", "stop_at"]]) if (document.activeElement !== $(id)) $(id).value = t[k];
+  const th = S.base.serial.thermal || {};
+  $("s-thermalnow").textContent = th.note || (th.temp != null ? `The base is at ${Math.round(th.temp)} °C: Trim's force at ${Math.round((th.factor ?? 1) * 100)}%.` : "");
+  $("s-record").checked = !!c.recording;
+  $("s-recfile").textContent = c.recording ? c.recording.split(/[\\/]/).pop() : "";
+}
+$("s-sendstick").onchange = () => send({ cmd: "toggle", key: "send_stick" });
+$("s-hat").onchange = () => send({ cmd: "toggle", key: "thumb_as_hat" });
+$("s-followtrim").onchange = () => send({ cmd: "toggle", key: "follow_sim_trim" });
+$("s-dynpressure").onchange = () => send({ cmd: "toggle", key: "dyn_pressure" });
+$("s-shrink").onchange = () => send({ cmd: "toggle", key: "travel_shrink" });
+wireRange($("s-followratio"), v => send({ cmd: "follow_ratio", v: v / 100 }));
+for (const id of ["s-tfull", "s-thalf", "s-tstop"]) $(id).onchange = () => {
+  const v = id => +$(id).value;
+  // in order, or the core falls back to the defaults: keep the others clear of the one just set
+  let [f, h, st] = [v("s-tfull"), v("s-thalf"), v("s-tstop")];
+  if (id === "s-tfull") { h = Math.max(h, f + 1); st = Math.max(st, h + 1); }
+  if (id === "s-thalf") { f = Math.min(f, h - 1); st = Math.max(st, h + 1); }
+  if (id === "s-tstop") { h = Math.min(h, st - 1); f = Math.min(f, h - 1); }
+  send({ cmd: "thermal", full_below: f, half_at: h, stop_at: st }).then(() => $(id).blur());
+};
+$("s-thermalreset").onclick = () => send({ cmd: "thermal", full_below: 45, half_at: 55, stop_at: 60 });
+$("s-record").onchange = () => send({ cmd: "record", on: $("s-record").checked });
+$("s-recshow").onclick = () => send({ cmd: "show_recordings" });
+
 // The Force page's live graph: GET /trace at 30 Hz, only while the page is open and the window visible.
 const fnum = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2);
 let traceBusy = false;

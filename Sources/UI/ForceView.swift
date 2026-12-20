@@ -1,4 +1,5 @@
 import SwiftUI
+import TrimCore
 
 /// Force: the base's own feel (stored in the base, always on, with or without Trim running), its limits,
 /// where it rests (trim), and how strong game and Trim effects come through.
@@ -28,6 +29,7 @@ struct ForceView: View {
                         row("Game force", "How strongly force effects from games come through.", .gameGain)
                         effectsRow
                     }
+                    thermalGroup
                     VStack(alignment: .leading, spacing: 8) {
                         SectionLabel(text: "Trim's force now")
                         ForceGraph(bridge: model.bridge)
@@ -130,6 +132,41 @@ struct ForceView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The motors will push the stick forward, back, left and right, one after another, for about 16 seconds. Let go of the stick and keep clear of its travel. This turns on Trim effects if they're off.")
+        }
+    }
+
+    /// Motor temperature protection's limits. Trim only eases its own force; the base's settings stay as they are.
+    private var thermalGroup: some View {
+        let t = model.thermal
+        func set(_ f: Double? = nil, _ h: Double? = nil, _ s: Double? = nil) {
+            model.thermal = ThermalLimits(fullBelow: f ?? t.fullBelow, halfAt: h ?? t.halfAt, stopAt: s ?? t.stopAt)
+        }
+        func limit(_ title: String, _ detail: String, _ v: Double, _ range: ClosedRange<Double>, _ change: @escaping (Double) -> Void) -> some View {
+            HStack(spacing: 18) {
+                RowText(title: title, detail: detail)
+                Spacer()
+                Text("\(Int(v)) °C").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.ink)
+                Stepper(title, value: Binding(get: { v }, set: change), in: range, step: 1).labelsHidden()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 13)
+            .background(Theme.plate)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionLabel(text: "Motor temperature")
+                Spacer()
+                Button("Defaults") { model.thermal = ThermalLimits(fullBelow: 45, halfAt: 55, stopAt: 60) }
+                    .buttonStyle(.link).font(.system(size: 12))
+            }
+            VStack(spacing: 1) {
+                limit("Full force up to", "Below this the motors get all of Trim's force.", t.fullBelow, 30...(t.halfAt - 1)) { set($0) }
+                limit("Half force at", "Above full, Trim's force fades evenly to half here.", t.halfAt, (t.fullBelow + 1)...(t.stopAt - 1)) { set(nil, $0) }
+                limit("Trim's force stops at", "Trim stops its own force until the base cools 2 °C below this. The base's own settings are never changed.",
+                      t.stopAt, (t.halfAt + 1)...90) { set(nil, nil, $0) }
+            }
+            .background(Theme.ruleSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.ruleSoft))
         }
     }
 

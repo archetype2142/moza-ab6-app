@@ -168,6 +168,9 @@ pub const MAC_KEYS: &[&str] = &[
     "trim.followSimTrimRatio",
     "trim.dynPressure",
     "trim.travelShrink",
+    "trim.thermalFullBelow",
+    "trim.thermalHalfAt",
+    "trim.thermalStopAt",
     "twistDeadzone",
 ];
 
@@ -319,6 +322,13 @@ pub fn import_mac(defaults: &Value) -> Settings {
     s.sim_ap_button = number(get("trim.simAPButton")).map(|n| n as i64).filter(|n| (1..=8).contains(n)).map(|n| n as u8);
     s.twist_deadzone = number(get("twistDeadzone")).unwrap_or(0.0).clamp(0.0, 0.5);
     s.follow_sim_trim_ratio = number(get("trim.followSimTrimRatio")).unwrap_or(1.0).clamp(0.0, 1.0);
+    let d = crate::types::ThermalLimits::default();
+    s.thermal = crate::types::ThermalLimits {
+        full_below: number(get("trim.thermalFullBelow")).unwrap_or(d.full_below),
+        half_at: number(get("trim.thermalHalfAt")).unwrap_or(d.half_at),
+        stop_at: number(get("trim.thermalStopAt")).unwrap_or(d.stop_at),
+    }
+    .checked();
     if let Some(t) = data(get("trim.travel")).and_then(|v| serde_json::from_value(v).ok()) {
         s.travel = t;
     }
@@ -519,6 +529,9 @@ pub fn export_mac(s: &Settings) -> Value {
         "trim.followSimTrimRatio": s.follow_sim_trim_ratio,
         "trim.dynPressure": s.dyn_pressure,
         "trim.travelShrink": s.travel_shrink,
+        "trim.thermalFullBelow": s.thermal.full_below,
+        "trim.thermalHalfAt": s.thermal.half_at,
+        "trim.thermalStopAt": s.thermal.stop_at,
         "trim.simAPButton": s.sim_ap_button.unwrap_or(0),
         "twistDeadzone": s.twist_deadzone,
         "trim.travel": serde_json::to_string(&s.travel).unwrap_or_else(|_| "{}".into()),

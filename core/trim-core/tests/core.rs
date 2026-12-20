@@ -337,6 +337,13 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     assert_eq!(settings::export_mac(&a)["trim.travelShrink"], serde_json::json!(true));
     assert!(settings::import_mac(&serde_json::json!({})).thumb_as_hat, "on by default, as the Swift app");
     assert_eq!(settings::export_mac(&a)["trim.thumbAsHat"], serde_json::json!(false));
+    // motor temperature limits: 45/55/60 by default, kept as set, nonsense falls back
+    assert_eq!(d.thermal, trim_core::types::ThermalLimits { full_below: 45.0, half_at: 55.0, stop_at: 60.0 });
+    let mut t = d.clone();
+    t.thermal = trim_core::types::ThermalLimits { full_below: 40.0, half_at: 50.0, stop_at: 58.0 };
+    assert_eq!(settings::import_mac(&settings::export_mac(&t)).thermal, t.thermal);
+    let bad = serde_json::json!({"trim.thermalFullBelow": 70.0, "trim.thermalHalfAt": 50.0});
+    assert_eq!(settings::import_mac(&bad).thermal, d.thermal);
     let out = settings::export_mac(&a);
     if let Ok(p) = std::env::var("TRIM_EXPORT_TO") {
         std::fs::write(p, out.to_string()).unwrap();
@@ -734,6 +741,15 @@ fn moza_cockpit_removing_trims_dcs_line_shows_until_the_agent_stops_saying_so() 
     let core = Core::with_link(config(&dir, None), Arc::new(NoHost), dev, Box::new(link));
     std::thread::sleep(Duration::from_millis(500));
     assert!(core.snapshot().sim.dcs_export_missing, "{:?}", core.snapshot().sim.status);
+    // the games list: its age, for the Play page (it repeats unchanged, so the screens can't tell by its text)
+    assert_eq!(core.snapshot().sim.games_age, None);
+    *now.lock().unwrap() = br#"{"games":[{"id":"dcs","name":"DCS World","installed":true,"running":true,"starting":false,"via":"steam"}]}"#.to_vec();
+    std::thread::sleep(Duration::from_millis(300));
+    let s = core.snapshot().sim;
+    assert!(s.games_age.is_some_and(|a| a < 0.3), "{:?}", s.games_age);
+    assert!(s.games_json.unwrap().contains("DCS World"));
+    *now.lock().unwrap() = br#"{"sim":{"st":"DCS is running","joy":"vjoy 1","dcs_export_missing":true}}"#.to_vec();
+    std::thread::sleep(Duration::from_millis(300));
     *now.lock().unwrap() = br#"{"sim":{"st":"DCS is running","joy":"vjoy 1"}}"#.to_vec();
     std::thread::sleep(Duration::from_millis(400));
     assert!(!core.snapshot().sim.dcs_export_missing, "the key is gone: so is the notice");

@@ -364,6 +364,7 @@ impl Core {
                     None => String::new(),
                 },
                 games_json: sim.games.as_ref().map(wire::games),
+                games_age: sim.games.as_ref().map(|_| now - sim.games_at),
                 efb_json: sim.efb.as_ref().map(wire::efb),
                 near_json: sim.near.as_ref().map(|n| wire::near(n)),
                 airports_json: (!sim.airports.is_empty()).then(|| wire::airports(&sim.airports)),

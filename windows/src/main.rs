@@ -56,6 +56,9 @@ pub fn log(s: &str) {
 
 // ---- the app ------------------------------------------------------------------------------------------------
 
+/// Where "Record this flight" writes (`<log dir>/recordings`), for "Show recordings in Explorer".
+static RECORDINGS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 struct App {
     core: Arc<Core>,
     /// DCS.exe is running (host::dcs_running, checked once a second).
@@ -310,7 +313,23 @@ fn state_json(app: &App) -> Value {
             "g": num("g"),
             "ap": boolean("ap"),
             "on_ground": boolean("gnd"),
+            "menu": boolean("menu"),
             "efb": parse::<Value>(&s.sim.efb_json),
+        },
+        // the Play page: the agent's games list and how old it is (it repeats every few seconds)
+        "play": {
+            "games": parse::<Value>(&s.sim.games_json).and_then(|g| g.get("games").cloned()),
+            "age": s.sim.games_age,
+        },
+        "settings": {
+            "send_stick": c.send_stick,
+            "thumb_as_hat": c.thumb_as_hat,
+            "follow_sim_trim": c.follow_sim_trim,
+            "follow_sim_trim_ratio": c.follow_sim_trim_ratio,
+            "dyn_pressure": c.dyn_pressure,
+            "travel_shrink": c.travel_shrink,
+            "thermal": {"full_below": c.thermal.full_below, "half_at": c.thermal.half_at, "stop_at": c.thermal.stop_at},
+            "recording": s.recording,
         },
         "dcs": {
             "running": app.dcs.load(std::sync::atomic::Ordering::SeqCst),
@@ -439,6 +458,20 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
             log("force: resumed (it ramps back in)");
         }
         "follow_ratio" => app.send(Command::SetFollowSimTrimRatio { ratio: num()?.clamp(0.0, 1.0) }),
+        // motor temperature limits, °C (the core falls back to 45/55/60 if they're out of order)
+        "thermal" => {
+            let n = |k: &str| c.get(k).and_then(|v| v.as_f64()).ok_or(format!("missing {k}"));
+            let limits = ThermalLimits { full_below: n("full_below")?, half_at: n("half_at")?, stop_at: n("stop_at")? };
+            app.send(Command::SetThermal { limits });
+        }
+        "record" => app.send(Command::SetRecording { on: c.get("on").and_then(|v| v.as_bool()).unwrap_or(false) }),
+        "show_recordings" => {
+            use std::os::windows::process::CommandExt;
+            if let Some(dir) = RECORDINGS.get() {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = std::process::Command::new("explorer.exe").arg(dir).creation_flags(0x0800_0000).spawn();
+            }
+        }
         "strength" => {
             let mut f = app.core.config().feel;
             f.strength = num()?.clamp(0.0, 1.0);
@@ -452,6 +485,9 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
                 "ap_moves_stick" => (Flag::ApMovesStick, !c.ap_moves_stick),
                 "follow_sim_trim" => (Flag::FollowSimTrim, !c.follow_sim_trim),
                 "travel_shrink" => (Flag::TravelShrink, !c.travel_shrink),
+                "send_stick" => (Flag::SendStick, !c.send_stick),
+                "thumb_as_hat" => (Flag::ThumbAsHat, !c.thumb_as_hat),
+                "dyn_pressure" => (Flag::DynPressure, !c.dyn_pressure),
                 "bindings_on" => (Flag::BindingsOn, !c.bindings_on),
                 _ => return Err(format!("unknown toggle {key}")),
             };
@@ -650,6 +686,7 @@ fn main() {
     if dcs {
         log("dcs: running at start (DCS drives the base's force)");
     }
+    let _ = RECORDINGS.set(logs.join("recordings"));
     let config = CoreConfig {
         data_dir: data.display().to_string(),
         log_dir: logs.display().to_string(),
