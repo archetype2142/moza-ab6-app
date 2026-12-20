@@ -150,7 +150,7 @@ struct SimSettings: View {
                 Text("Record this flight").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
             }
             .toggleStyle(.switch).controlSize(.small).tint(Theme.live)
-            Text("Saves the flight data and every force Trim sends, so the new shared core can be checked against how the stick feels now. Stops by itself after 15 minutes. About 10 MB a minute.")
+            Text("Saves the flight data and every force Trim sends, so the new shared core can be checked against how the stick feels now. Stops by itself after 15 minutes. About 3 MB a minute.")
                 .font(.system(size: 11)).foregroundStyle(Theme.ink4)
                 .fixedSize(horizontal: false, vertical: true)
             if model.recording, let f = model.recorder.file {

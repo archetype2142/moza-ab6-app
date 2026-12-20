@@ -17,7 +17,7 @@ import simd
 final class FlightRecorder: @unchecked Sendable {
     static let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Trim/recordings", isDirectory: true)
-    /// A recording stops by itself after this long, so a forgotten switch can't fill the disk (~10 MB a minute).
+    /// A recording stops by itself after this long, so a forgotten switch can't fill the disk (~3 MB a minute at ~120 ticks/s).
     static let maxLength: Double = 15 * 60
 
     private let queue = DispatchQueue(label: "Trim recorder", qos: .utility)
