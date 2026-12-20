@@ -314,6 +314,11 @@ pub struct SimData {
     pub chaff: Option<i64>,
     /// `flares`: flares left (DCS LoGetSnares).
     pub flares: Option<i64>,
+    /// `ap_moves_stick`: whether the autopilot moves the stick/yoke. False for the fly-by-wire Airbus add-ons (FBW
+    /// A32NX, Fenix), whose sidesticks stay put with the AP on: skip AP follow there, keep takeover detection. None =
+    /// not known, i.e. as before (follow). (`autopilot`, `ap`, includes the add-on's own AP-engaged L:vars, and the
+    /// agent names the add-on in `ap_src`, not modelled.)
+    pub ap_moves_stick: Option<bool>,
     /// `rotor_rpm`: main rotor rpm (MSFS ROTOR RPM:1; DCS has no generic source).
     pub rotor_rpm: Option<f64>,
     /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
@@ -464,6 +469,7 @@ impl Default for SimData {
             chaff: None,
             flares: None,
             rotor_rpm: None,
+            ap_moves_stick: None,
             extra: crate::Extra::default(),
         }
     }
