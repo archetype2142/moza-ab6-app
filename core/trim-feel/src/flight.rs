@@ -109,13 +109,16 @@ pub struct FlightIn<'a> {
     pub dcs_active: bool,
     /// "Stick follows sim trim": the live spring's centre follows the sim's elevator and aileron trim (MSFS only).
     pub trim_follow: bool,
+    /// Trim follow's ratio: 1 = the centre moves 1:1 with ELEVATOR/AILERON TRIM PCT in full-travel units (as MOZA's
+    /// firmware does on the AB6), 0.2 = a fifth of that. "Full" is 1, "Custom" any 0…1, "Off" is `trim_follow` false.
+    pub trim_follow_ratio: f64,
 }
 
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
 /// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
 pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
-/// Trim follow moves the stick's centre at most this far (like the autopilot's half travel).
-pub const TRIM_FOLLOW_CAP: f64 = 0.5;
+/// Trim follow moves the stick's centre at most this far: full travel (1:1 with a full trim).
+pub const TRIM_FOLLOW_CAP: f64 = 1.0;
 /// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
 pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
@@ -450,9 +453,12 @@ impl Flight {
     fn follow_msfs(&mut self, d: &SimData, dt: f64, k: f64, i: &FlightIn) {
         let f = i.profile;
         let msfs = d.source == Source::Msfs;
-        // trim follow: the sim's trim (−1…1) as a stick offset, capped, gliding like the trim hold
+        // trim follow: the sim's trim (−1…1) as a stick offset, 1:1 × the ratio × the profile's share (0 for a
+        // fly-by-wire stick), capped, gliding like the trim hold. A pause or the menus end live, and the centre
+        // glides home (`step`); it glides back out when flying resumes.
         let goal = if msfs && i.trim_follow {
-            V2::new(d.trim_aileron * TRIM_SIGN.x * f.trim_roll, d.trim_elevator * TRIM_SIGN.y * f.trim_pitch)
+            let r = clamp01(i.trim_follow_ratio);
+            V2::new(d.trim_aileron * TRIM_SIGN.x * f.trim_roll * r, d.trim_elevator * TRIM_SIGN.y * f.trim_pitch * r)
                 .clamp(-TRIM_FOLLOW_CAP, TRIM_FOLLOW_CAP)
         } else {
             ZERO

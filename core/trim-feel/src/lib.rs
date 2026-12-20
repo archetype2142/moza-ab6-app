@@ -71,6 +71,10 @@ pub struct FeelInput {
     /// relative to `FeelOutput::stick_centre`, or the sim counts the trim twice. The app's default is on; off here,
     /// so an input built without it behaves as before.
     pub trim_follow: bool,
+    /// Trim follow's ratio (0…1): 1 = 1:1 with the sim's trim in full-travel units ("Full", the default), less for a
+    /// "Custom" share (MOZA suggests 0.2). The autopilot following the stick wins over trim follow: while it flies
+    /// the stick, the hold doesn't pull to the trim centre (the centre still tracks the trim, for the hand-back).
+    pub trim_follow_ratio: f64,
 }
 
 impl Default for FeelInput {
@@ -80,6 +84,7 @@ impl Default for FeelInput {
             settings: FeelSettings::default(), profile: SimFeel::default(), trim_point: [0.0; 2], force_on: true,
             halted: false, connected: true, feel_sim: true, ap_moves_stick: true, demo: None,
             trim_follow: false,
+            trim_follow_ratio: 1.0,
         }
     }
 }
@@ -237,6 +242,7 @@ impl Feel {
             shake_guard_until: self.shake_guard_until,
             dcs_active: self.dcs.active(i.t),
             trim_follow: i.trim_follow,
+            trim_follow_ratio: i.trim_follow_ratio,
         };
         self.sim_force = self.flight.step(&fi, &mut self.rng, &mut self.notes);
     }
@@ -268,7 +274,8 @@ impl Feel {
                 dcs: &mut self.dcs,
                 dt: fixed.and_then(|m| m.dt),
                 dcs_fixed: fixed.and_then(|m| m.dcs).map(|d| d.map(V2::from)),
-                live_centre: self.flight.trim_centre,
+                // the autopilot (or a ghost) flying the stick wins over trim follow
+                live_centre: if self.flight.ghost_on { V2::default() } else { self.flight.trim_centre },
             },
             &mut self.shake_guard_until,
         );
