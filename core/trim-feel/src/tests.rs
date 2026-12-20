@@ -1661,3 +1661,203 @@ fn nan_in_a_demo_or_a_dcs_effect_never_becomes_force() {
         assert!(all_finite(&o), "{o:?}");
     }
 }
+
+// MARK: the force by source
+
+/// Every tick: the sources add up to the mixer's output before the envelope, and a live tick leaves nothing over.
+fn check_sources(r: &mut Run, n: usize, vary: impl Fn(&mut Run, usize)) -> Sources {
+    let mut most = Sources::default();
+    for k in 0..n {
+        vary(r, k);
+        let o = r.step();
+        let env = r.feel.hold_state_mut().envelope;
+        let total = o.sources.total();
+        let sent = V2::from(o.stream) + V2::from(o.hold);
+        assert!((sent - total * env).length() < 1e-12, "tick {k}: sent {sent:?} sources {total:?} × {env}\n{:?}", o.sources);
+        assert!(o.sources.other.length() < 1e-12, "tick {k}: {:?}", o.sources.other);
+        let m = |a: &mut V2, b: V2| *a = V2::new(a.x.max(b.x.abs()), a.y.max(b.y.abs()));
+        for ((_, b), a) in o.sources.named().iter().zip([&mut most.spring, &mut most.hold, &mut most.dcs, &mut most.stall,
+                                                          &mut most.ground, &mut most.engine, &mut most.aero,
+                                                          &mut most.weapons, &mut most.rotor, &mut most.turbulence,
+                                                          &mut most.other]) {
+            m(a, *b);
+        }
+    }
+    most
+}
+
+fn big(v: V2) -> f64 {
+    v.x.max(v.y)
+}
+
+#[test]
+fn sources_add_up_to_the_mixers_output() {
+    // a C172 on full knobs: taxi on rough grass with the brakes, take off into bumps, gear and flaps, trim follow
+    let c = find("c172").feel;
+    let mut r = Run::new(SimData { on_ground: true, ground_kt: 15.0, ias: 15.0, rpm: 1200.0, throttle: 0.3, trim_elevator: 0.2,
+                                   contact_compress_0: Some(0.3), contact_compress_1: Some(0.4), contact_compress_2: Some(0.4),
+                                   ..cruise() }, c);
+    r.i.trim_follow = true;
+    r.i.stick = [0.1, -0.1];
+    let most = check_sources(&mut r, 900, |r, k| {
+        let t = k as f64 * DT;
+        let d = r.sim();
+        d.brake_left = Some(if k < 300 { 0.6 } else { 0.0 });
+        let w = |hz: f64, p: f64| 0.02 * (t * 2.0 * PI * hz + p).sin();
+        d.contact_compress_0 = Some(0.3 + w(7.0, 0.0));
+        d.contact_compress_1 = Some(0.4 + w(9.0, 1.0));
+        d.contact_compress_2 = Some(0.4 + w(8.0, 2.0));
+        if k == 450 {
+            (d.on_ground, d.ground_kt, d.ias, d.rpm, d.throttle) = (false, 70.0, 70.0, 2400.0, 1.0);
+            (d.contact_compress_0, d.contact_compress_1, d.contact_compress_2) = (Some(0.0), Some(0.0), Some(0.0));
+        }
+        if k > 450 {
+            d.ay = 12.0 * (t * 2.0 * PI * 3.0).sin();
+            d.gear_pct = 1.0 - ((k - 450) as f64 / 300.0).min(1.0);
+        }
+        if k >= 450 {
+            (d.contact_compress_0, d.contact_compress_1, d.contact_compress_2) = (Some(0.0), Some(0.0), Some(0.0));
+        }
+    });
+    for (name, v) in [("spring", most.spring), ("hold", most.hold), ("ground", most.ground), ("engine", most.engine),
+                      ("aero", most.aero), ("turbulence", most.turbulence)] {
+        assert!(big(v) > 0.005, "{name}: {v:?}");
+    }
+    assert_eq!((most.dcs, most.rotor, most.weapons, most.stall), (V2::default(), V2::default(), V2::default(), V2::default()));
+
+    // an F/A-18 pulling hard into the stall warning: the ±0.9 clamp scales the sources
+    let mut r = Run::new(SimData { ias: 350.0, g: 7.5, aoa: 8.0, n1: 90.0, throttle: 0.95, ..cruise() }, find("fa18").feel);
+    r.i.stick = [0.6, 0.9];
+    let most = check_sources(&mut r, 200, |r, k| r.sim().stall_warning = (100..150).contains(&k));
+    assert!(big(most.stall) > 0.01 && big(most.spring) > 0.3 && big(most.engine) > 0.001, "{most:?}");
+    let o = r.step();
+    assert!(o.sim_force.unwrap()[1].abs() > 0.9, "the clamp was reached: {:?}", o.sim_force);
+    let sent = V2::from(o.stream) + V2::from(o.hold);
+    assert!((sent - o.sources.total() * r.feel.hold_state_mut().envelope).length() < 1e-12);
+
+    // a helicopter through translational lift
+    let mut r = Run::new(SimData { ias: 25.0, on_ground: false, ..cruise() }, find("helo").feel);
+    let most = check_sources(&mut r, 200, |_, _| {});
+    assert!(big(most.rotor) > 0.01, "{most:?}");
+
+    // DCS's Su-25T: its own constant force, a store, flares, the speedbrake out, transonic
+    let mut r = Run::new(SimData { source: trim_proto::Source::Dcs, ias: 450.0, mach: Some(0.8), speedbrake: Some(1.0),
+                                   stores: Some(4), flares: Some(64), gun_rounds: Some(200), ..cruise() }, find("su25").feel);
+    let t = r.i.t;
+    r.feel.apply_ffb(t, &FfbOp::New { id: 1, kind: Some(EffectKind::Constant) });
+    r.feel.apply_ffb(t, &FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 9000.0, axes: 3, delay: 0.0 });
+    r.feel.apply_ffb(t, &FfbOp::Constant { id: 1, mag: 3000.0 });
+    r.feel.apply_ffb(t, &FfbOp::Start { id: 1, loops: None, solo: false });
+    let most = check_sources(&mut r, 300, |r, k| {
+        let t = r.i.t;
+        r.feel.apply_ffb(t, &FfbOp::Heartbeat);
+        let d = r.sim();
+        if k == 100 {
+            d.stores = Some(3);
+        }
+        if k == 150 {
+            d.flares = Some(62);
+        }
+        if k > 200 {
+            d.gun_rounds = Some(200 - (k as i64 - 200));
+        }
+    });
+    for (name, v) in [("dcs", most.dcs), ("weapons", most.weapons), ("aero", most.aero)] {
+        assert!(big(v) > 0.005, "{name}: {v:?}");
+    }
+
+    // a demo: its jolts and gusts are turbulence
+    let mut r = Run::new(cruise(), find("c172").feel);
+    r.i.sim = None;
+    r.i.demo = Some(DemoInput { run: 1, speed: 150.0, load: 1.5, turb: 0.6, gust: V2::new(0.3, -0.2), jolt: V2::new(0.0, 0.1),
+                                ..DemoInput::default() });
+    let most = check_sources(&mut r, 100, |_, _| {});
+    assert!(big(most.turbulence) > 0.01, "{most:?}");
+}
+
+#[test]
+fn sources_name_each_effect() {
+    // one knob at a time: the source equals the part it comes from
+    let brakes = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0);
+    let mut r = Run::new(SimData { source: trim_proto::Source::Msfs, on_ground: true, ground_kt: 30.0, ias: 30.0,
+                                   brake_left: Some(1.0), ..cruise() }, brakes);
+    r.steps(50);
+    for _ in 0..50 {
+        let o = r.step();
+        assert!(o.parts.wheels.length() > 0.0 || o.sources.ground == V2::default());
+        assert!((o.sources.ground - o.parts.wheels).length() < 1e-15, "{:?}", o.sources);
+    }
+    // a replay's recorded sim force is `other`
+    let mut r = Run::new(cruise(), quiet());
+    r.steps(100);
+    r.i.t += DT;
+    let o = r.feel.hold_step_with(&r.i, Some(MixFixed { dt: Some(DT), sim_force: Some([0.2, -0.3]), live_now: true, dcs: Some(None) }));
+    assert_eq!((o.sources.other, o.sources.spring), (V2::new(0.2, -0.3), V2::default()));
+    // nothing flying: only the hold
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.trim_point = [0.2, 0.1];
+    let o = r.steps(200);
+    assert!(o.sources.hold.length() > 0.0);
+    assert_eq!(o.sources.total(), o.sources.hold);
+}
+
+// MARK: the surface's texture from per-leg compression
+
+fn ground_run(comp: impl Fn(f64) -> Option<[f64; 3]>, n: usize) -> (Vec<V2>, flight::Flight) {
+    let f = SimFeel { ground: 0.8, ..quiet() };
+    let taxi = SimData { on_ground: true, ground_kt: 20.0, ias: 20.0, ..cruise() };
+    let mut r = Run::new(taxi, f);
+    let mut out = vec![];
+    for k in 0..n {
+        let c = comp(k as f64 * DT);
+        let d = r.sim();
+        (d.contact_compress_0, d.contact_compress_1, d.contact_compress_2) = (c.map(|c| c[0]), c.map(|c| c[1]), c.map(|c| c[2]));
+        out.push(r.step().sources.ground);
+    }
+    (out, r.feel.flight.clone())
+}
+
+fn rms(v: &[V2]) -> f64 {
+    (v.iter().map(|v| v.length_squared()).sum::<f64>() / v.len() as f64).sqrt()
+}
+
+#[test]
+fn runway_texture_from_each_legs_compression() {
+    let n = 2000;
+    // no per-leg data: today's model; steady compression (a smooth runway): exactly the same
+    let (none, _) = ground_run(|_| None, n);
+    let (paved, f) = ground_run(|_| Some([0.3, 0.45, 0.45]), n);
+    assert_eq!(none, paved);
+    assert_eq!(f.rough, 0.0);
+    // grass: each leg rides over bumps (a few % of its stroke at 5–11 Hz): rougher, and no paving joints
+    let bumpy = |a: f64| move |t: f64| {
+        let w = |hz: f64, p: f64| a * ((t * 2.0 * PI * hz + p).sin() * 0.7 + (t * 2.0 * PI * hz * 1.9 + p).sin() * 0.3);
+        Some([0.3 + w(5.3, 0.0), 0.45 + w(7.1, 1.0), 0.45 + w(9.7, 2.0)])
+    };
+    let (grass, f) = ground_run(bumpy(0.02), n);
+    assert!(f.rough > flight::ROUGH_REF, "{}", f.rough);
+    assert!(rms(&grass[500..]) > 1.5 * rms(&paved[500..]), "{} {}", rms(&grass[500..]), rms(&paved[500..]));
+    // the bumps themselves: roll from the mains, pitch from all three
+    let (mild, fm) = ground_run(bumpy(0.004), n);
+    assert!(fm.rough > 0.0 && fm.rough < f.rough && rms(&mild[500..]) < rms(&grass[500..]));
+    // capped like the other ground effects
+    let (rough, _) = ground_run(bumpy(0.2), n);
+    assert!(rough.iter().all(|g| g.x.abs() <= 0.25 + 1e-12 && g.y.abs() <= 0.25 + 1e-12));
+    // a leg touching down or lifting off is no bump (its thump is the touchdown's)
+    let (lift, f) = ground_run(|t| Some(if t < 5.0 { [0.3, 0.45, 0.45] } else { [0.0, 0.45, 0.45] }), 600);
+    assert_eq!(f.rough, 0.0);
+    assert_eq!(lift, ground_run(|_| None, 600).0);
+}
+
+#[test]
+fn runway_texture_is_ground_only() {
+    // airborne: the legs hang free, no texture
+    let f = SimFeel { ground: 0.8, ..quiet() };
+    let mut r = Run::new(SimData { on_ground: false, contact_compress_0: Some(0.0), contact_compress_1: Some(0.02),
+                                   contact_compress_2: Some(0.0), ..cruise() }, f);
+    for k in 0..200 {
+        r.sim().contact_compress_1 = Some(0.02 * (k as f64 * 0.7).sin().abs());
+        assert_eq!(r.step().sources.ground, V2::default());
+    }
+}

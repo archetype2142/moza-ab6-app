@@ -16,7 +16,8 @@ fn same_engine_same_seed_passes_everything() {
         let s = swift(&rec, 5, 0.0);
         let rep = check_swift(&s, 5, SwiftTolerance::default());
         assert!(rep.passed(), "{name}\n{}", rep.summary());
-        assert!(rep.compared > 900, "{name}");
+        let ticks = rec.lines.iter().filter(|l| l.k == Kind::Tick).count();
+        assert!(rep.compared * 10 >= ticks * 9, "{name}: {} of {ticks}", rep.compared);
         assert_eq!(rep.presence_mismatch, 0, "{name}");
         assert!(rep.mixer_max.values().all(|e| *e < 1e-12), "{name}\n{}", rep.summary());
         assert!(rep.slow_worst < 0.05, "{name}\n{}", rep.summary()); // only the first tick's dt differs
