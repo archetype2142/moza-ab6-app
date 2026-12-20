@@ -35,6 +35,22 @@
   .note { color:var(--amber); }
   .toggles { display:flex; gap:18px; margin-top:8px; }
   .toggles label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+  .tabbar { display:flex; gap:6px; flex-wrap:wrap; }
+  .tabbar button.on { background:#16384a; border-color:var(--cyan); color:var(--cyan); }
+  .tabbar .deck { margin-left:auto; }
+  .page { display:grid; gap:12px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; padding:2px 0; } .kv span:first-child { color:var(--dim); }
+  .keysgrid { display:grid; grid-template-columns: 1fr 1fr; gap:6px 24px; }
+  .keyrow { display:flex; align-items:center; gap:8px; }
+  .keyrow b { width:22px; text-align:center; background:#1f262e; border-radius:5px; padding:2px 0; }
+  input[type=color] { width:38px; height:28px; padding:0; border:1px solid #2e3843; border-radius:6px; background:none; cursor:pointer; }
+  select.small { width:auto; padding:4px 6px; }
+  .chips { display:flex; flex-wrap:wrap; gap:5px; min-height:26px; }
+  .chip { background:#1f262e; border:1px solid #2e3843; border-radius:6px; padding:2px 8px; font-size:12px; }
+  .chip.on { background:#14432a; border-color:var(--green); }
+  .prog { height:8px; background:#0e1114; border:1px solid var(--line); border-radius:4px; overflow:hidden; } .prog i { display:block; height:100%; background:var(--cyan); }
+  .bind { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); }
+  .warnbox { border:1px solid #6b4a10; background:#2a1f08; border-radius:8px; padding:8px 10px; color:#ffd27a; }
 </style>
 </head>
 <body>
@@ -54,6 +70,12 @@
     <div class="note" id="note" style="margin-top:8px"></div>
   </section>
 
+  <div class="tabbar" id="tabbar">
+    <button data-tab="fly">Fly</button><button data-tab="base">Base</button><button data-tab="lights">Lights</button><button data-tab="buttons">Buttons</button>
+    <button class="deck" id="opendeck" title="Map, instruments, panel and EFB, for a second screen">Flight deck ↗</button>
+  </div>
+
+  <div class="page" id="p-fly">
   <section class="panel">
     <h2>Stick and force</h2>
     <div class="bars">
@@ -81,6 +103,74 @@
       <span class="hint" id="ptuned"></span>
     </div>
   </section>
+  </div>
+
+  <div class="page" id="p-base" style="display:none">
+    <section class="panel">
+      <h2>The base</h2>
+      <div id="baseinfo"></div>
+      <div class="note" id="baseerr"></div>
+    </section>
+    <section class="panel" id="basesettings">
+      <h2>Force settings (kept in the base)</h2>
+      <div class="hint" style="margin-bottom:6px">These live in the base itself, like in MOZA Cockpit. Each change goes in with the base's force output briefly closed, then is read back.</div>
+      <div id="baseparams"></div>
+      <div class="toggles"><label><input type="checkbox" id="adaptive"> Adaptive centring</label></div>
+      <div class="warnbox" id="restnote" style="display:none;margin-top:8px">The stick's rest position isn't centred (another app moved it). <button id="restreset" style="margin-left:6px">Centre it</button></div>
+      <div class="row" style="margin-top:10px"><button id="baserestore">Restore the original settings</button><span class="hint" id="restorehint"></span></div>
+    </section>
+    <section class="panel">
+      <h2>Motor calibration</h2>
+      <div class="hint">The base sweeps the stick by itself for about a minute. Let go of the stick and keep the space around it clear.</div>
+      <div class="row" style="margin-top:8px"><button id="calib">Calibrate the motors</button><div class="prog grow" style="flex:1"><i id="calibbar" style="width:0"></i></div></div>
+      <div class="hint" id="calibnote"></div>
+    </section>
+  </div>
+
+  <div class="page" id="p-lights" style="display:none">
+    <section class="panel">
+      <h2>Base buttons</h2>
+      <div class="row" style="margin-bottom:8px"><span class="hint">All buttons</span><input type="color" id="allkeys"><span class="grow"></span><button id="readlights">Read again</button></div>
+      <div class="keysgrid" id="keycolors"></div>
+      <div class="hint" style="margin-top:6px">Press light: lights up in its colour while held, or switches each press. Needs the base buttons learnt (Buttons page).</div>
+    </section>
+    <section class="panel">
+      <h2>Rows</h2>
+      <div class="toggles" style="margin:0 0 6px"><label><input type="checkbox" id="rowslinked" checked> Both rows together</label></div>
+      <div id="rows"></div>
+      <div class="row" style="margin-top:8px"><span class="hint">Autopilot light</span><select class="small" id="aplight"></select><span class="hint">green while the sim's autopilot is on</span></div>
+    </section>
+    <section class="panel">
+      <h2>Grip</h2>
+      <div id="grip"></div>
+    </section>
+    <div class="note" id="lightnote"></div>
+  </div>
+
+  <div class="page" id="p-buttons" style="display:none">
+    <section class="panel">
+      <h2>Live</h2>
+      <div class="hint">Pressed now</div>
+      <div class="chips" id="pressed"></div>
+      <div class="bars" id="axes" style="margin-top:8px"></div>
+    </section>
+    <section class="panel">
+      <h2>Base buttons</h2>
+      <div class="hint" id="teachhint">Trim learns which stick button each base button is, for their lights.</div>
+      <div class="row" style="margin-top:6px"><button id="teach">Learn base buttons</button><span class="num hint" id="teachmap"></span></div>
+    </section>
+    <section class="panel">
+      <h2>What buttons do</h2>
+      <div class="toggles" style="margin:0 0 8px"><label><input type="checkbox" id="bindon"> Use these bindings</label></div>
+      <div class="hint">MSFS still sees every button. Bind a button here only for something MSFS can't do, and leave it unbound in MSFS.</div>
+      <div class="row" style="margin-top:8px"><button id="pick">Pick a button</button><span id="picked" class="hint">Press it on the stick after clicking.</span></div>
+      <div id="editor" style="display:none;margin-top:8px">
+        <div class="row"><select class="small" id="kind"><option value="">Nothing (joystick only)</option><option value="key">Keyboard key</option><option value="mouse">Mouse</option><option value="sim">Sim event</option></select>
+          <span id="kindedit"></span><button id="save">Save</button></div>
+      </div>
+      <div id="bindlist" style="margin-top:10px"></div>
+    </section>
+  </div>
 
   <div class="row" style="justify-content:space-between">
     <span class="hint">Bind the stick in MSFS: Controls → MOZA AB6. Trim only pushes the motors.</span>
@@ -169,6 +259,185 @@ async function poll() {
     if (dragging === k) continue;
     $("f-" + k).value = Math.round(p.feel[k] * 100); $("v-" + k).textContent = Math.round(p.feel[k] * 100);
   }
+  if (s.base.serial) renderPages(s);
+}
+
+
+// ---- tabs ----
+let tab = localStorage.getItem("trim.tab") || "fly";
+function showTab() {
+  for (const t of ["fly", "base", "lights", "buttons"]) $("p-" + t).style.display = t === tab ? "" : "none";
+  for (const b of document.querySelectorAll("#tabbar [data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
+}
+for (const b of document.querySelectorAll("#tabbar [data-tab]")) b.onclick = () => { tab = b.dataset.tab; localStorage.setItem("trim.tab", tab); showTab(); };
+$("opendeck").onclick = () => cmd({ cmd: "deck" });
+showTab();
+
+const hex = c => c ? "#" + c.map(v => v.toString(16).padStart(2, "0")).join("") : "#000000";
+const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const busy = el => el === document.activeElement || el.dataset.drag === "1";
+function slider(el, onset) { el.oninput = () => { el.dataset.drag = "1"; }; el.onchange = () => { el.dataset.drag = ""; onset(+el.value); }; }
+
+// ---- base ----
+const PARAMS = [["overall", "Overall strength"], ["max_torque", "Maximum torque"], ["game_gain", "Game effects"], ["spring", "Spring"], ["damper", "Damper"],
+  ["inertia", "Inertia"], ["friction", "Friction"], ["strength_roll", "Roll strength"], ["strength_pitch", "Pitch strength"]];
+$("baseparams").innerHTML = PARAMS.map(([k, n]) => `<div class="slider"><label for="bp-${k}">${n}</label><input type="range" id="bp-${k}" min="0" max="100"><span class="val num" id="bv-${k}">–</span></div>`).join("");
+for (const [k] of PARAMS) slider($("bp-" + k), v => cmd({ cmd: "base_set", key: k, v }));
+$("adaptive").onchange = () => cmd({ cmd: "base_set", key: "adaptive_centering", v: $("adaptive").checked ? 1 : 0 });
+$("restreset").onclick = () => cmd({ cmd: "base_rest_reset" });
+$("baserestore").onclick = () => { if (confirm("Put the base's force settings back to how they were when Trim first met it?")) cmd({ cmd: "base_restore" }); };
+$("calib").onclick = () => { if (confirm("Calibrate the motors now?\n\nThe stick will move by itself for about a minute. Let go of it and keep the area around it clear.")) cmd({ cmd: "calibrate", sure: true }); };
+
+function renderBase(sr) {
+  const i = sr.info || {};
+  $("baseinfo").innerHTML = !sr.ready
+    ? `<div class="hint">${sr.opening ? "Opening the base's settings port…" : "The settings port isn't open (the base needs to be plugged in)."}</div>`
+    : [["Port", sr.port || "–"], ["Firmware", i.firmware || "–"], ["MCU temperature", i.mcu_temp != null ? i.mcu_temp.toFixed(1) + " °C" : "–"],
+       ["Force output", sr.values.force_gate === 1 ? "Closed (Stop)" : "Open"],
+       ["Factory calibration", ["Never run", "Running", "Done", "Failed"][i.calibration] ?? "–"]].map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join("");
+  $("baseerr").textContent = sr.error || "";
+  $("basesettings").style.opacity = sr.ready ? 1 : .45;
+  for (const [k] of PARAMS) {
+    const el = $("bp-" + k), v = sr.values[k];
+    el.disabled = !sr.ready;
+    if (!busy(el) && v != null) el.value = v;
+    $("bv-" + k).textContent = busy(el) ? el.value : (v ?? "–");
+  }
+  $("adaptive").checked = sr.values.adaptive_centering === 1; $("adaptive").disabled = !sr.ready;
+  $("restnote").style.display = sr.rest_moved ? "" : "none";
+  $("baserestore").disabled = !sr.changed; $("restorehint").textContent = sr.changed ? "Some settings differ from the originals." : "Same as the originals.";
+  $("calib").disabled = !sr.ready || sr.calibration != null;
+  $("calibbar").style.width = (sr.calibration ?? 0) + "%";
+  $("calibnote").textContent = sr.calibration != null ? `Calibrating… ${sr.calibration}%` : (sr.calibration_note || "");
+}
+
+// ---- lights ----
+const EFFECTS = [[4, "Steady"], [1, "Breathing"], [2, "Pulse"], [0, "Blinking"], [3, "Flowing"], [5, "Off"]];
+const GRIPFX = ["Off", "Steady", "Breathing", "Strobe"], GRIPSRC = ["Trim", "Games", "The grip itself"];
+$("keycolors").innerHTML = [1, 5, 2, 6, 3, 7, 4, 8].map(n => `<div class="keyrow"><b>${n}</b><input type="color" id="kc-${n}">
+  <select class="small" id="pl-${n}"><option value="">No press light</option><option value="held">Lit while held</option><option value="toggle">Switch each press</option></select>
+  <input type="color" id="plc-${n}" value="#ffffff" title="Press colour"></div>`).join("");
+for (let n = 1; n <= 8; n++) {
+  $("kc-" + n).onchange = e => cmd({ cmd: "key_color", n, rgb: rgbOf(e.target.value) });
+  const pl = () => cmd({ cmd: "press_light", n, light: $("pl-" + n).value ? { mode: $("pl-" + n).value, color: rgbOf($("plc-" + n).value) } : null });
+  $("pl-" + n).onchange = pl; $("plc-" + n).onchange = pl;
+}
+$("allkeys").onchange = e => cmd({ cmd: "all_keys", rgb: rgbOf(e.target.value) });
+$("readlights").onclick = () => cmd({ cmd: "read_lights" });
+$("aplight").innerHTML = `<option value="">None</option>` + [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}">Button ${n}</option>`).join("");
+$("aplight").onchange = () => cmd({ cmd: "ap_light", n: $("aplight").value ? +$("aplight").value : null });
+$("rows").innerHTML = [0, 1].map(r => `<div class="slider" id="rowline-${r}"><label>${r ? "Right row (5–8)" : "Left row (1–4)"}</label>
+  <div class="row"><select class="small" id="rf-${r}">${EFFECTS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select><input type="range" id="rb-${r}" min="0" max="15" title="Brightness"></div><span class="val num" id="rbv-${r}"></span></div>`).join("");
+for (const r of [0, 1]) {
+  $("rf-" + r).onchange = () => cmd({ cmd: "row_effect", row: $("rowslinked").checked ? null : r, v: +$("rf-" + r).value });
+  slider($("rb-" + r), v => cmd({ cmd: "row_brightness", row: $("rowslinked").checked ? null : r, v }));
+}
+$("grip").innerHTML = [0, 1].map(p => `<div class="slider"><label>${p ? "TGL button" : "Status light"}</label>
+  <div class="row"><input type="color" id="gc-${p}"><select class="small" id="ge-${p}">${GRIPFX.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select>
+  <select class="small" id="gs-${p}" title="What drives it">${GRIPSRC.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select><input type="range" id="gb-${p}" min="0" max="15" title="Brightness"></div><span class="val num" id="gbv-${p}"></span></div>`).join("");
+let gripNow = [null, null];
+function setGrip(p, change) { const l = gripNow[p]; if (!l) return; cmd({ cmd: "grip", part: p, light: Object.assign({}, l, change) }); }
+for (const p of [0, 1]) {
+  $("gc-" + p).onchange = e => setGrip(p, { color: rgbOf(e.target.value) });
+  $("ge-" + p).onchange = e => setGrip(p, { effect: +e.target.value });
+  $("gs-" + p).onchange = e => setGrip(p, { source: +e.target.value });
+  slider($("gb-" + p), v => setGrip(p, { brightness: v }));
+}
+function renderLights(L, btn) {
+  for (let n = 1; n <= 8; n++) {
+    const el = $("kc-" + n); el.disabled = !L.ready || !L.keys[n - 1];
+    if (!busy(el) && L.keys[n - 1]) el.value = hex(L.keys[n - 1]);
+    const pl = btn.press_lights[n];
+    if (!busy($("pl-" + n))) $("pl-" + n).value = pl ? pl.mode : "";
+    if (!busy($("plc-" + n)) && pl) $("plc-" + n).value = hex(pl.color);
+  }
+  for (const r of [0, 1]) {
+    if (!busy($("rf-" + r)) && L.row_effect[r] != null) $("rf-" + r).value = L.row_effect[r];
+    if (!busy($("rb-" + r)) && L.row_brightness[r] != null) $("rb-" + r).value = L.row_brightness[r];
+    $("rbv-" + r).textContent = $("rb-" + r).value;
+    $("rowline-" + r).style.display = r === 1 && $("rowslinked").checked ? "none" : "";
+  }
+  if (!busy($("aplight"))) $("aplight").value = btn.ap_light ?? "";
+  gripNow = L.grip;
+  for (const p of [0, 1]) {
+    const g = L.grip[p];
+    for (const id of ["gc-", "ge-", "gs-", "gb-"]) $(id + p).disabled = !g;
+    if (!g) { $("gbv-" + p).textContent = "–"; continue; }
+    if (!busy($("gc-" + p))) $("gc-" + p).value = hex(g.color);
+    if (!busy($("ge-" + p))) $("ge-" + p).value = g.effect;
+    if (!busy($("gs-" + p))) $("gs-" + p).value = g.source;
+    if (!busy($("gb-" + p))) $("gb-" + p).value = g.brightness;
+    $("gbv-" + p).textContent = $("gb-" + p).value;
+  }
+  $("lightnote").textContent = !L.ready ? "The lights show once the base's settings port is open." : (L.note || "");
+}
+
+// ---- buttons ----
+let EVENTS = [];
+fetch("/meta").then(r => r.json()).then(m => { EVENTS = m.events || []; });
+const HATS = ["Hat up", "Hat up-right", "Hat right", "Hat down-right", "Hat down", "Hat down-left", "Hat left", "Hat up-left"];
+const ctlName = id => id >= 200 ? HATS[id - 200] : `Button ${id + 1}`;
+let lastPressed = new Set(), teaching = 0, teachMap = {}, picking = false, pickedId = null, recorded = null;
+$("axes").innerHTML = ["X", "Y", "Z", "Rx", "Ry", "Rz", "Slider", "Dial"].map((a, i) => `<span class="hint">${a}</span><div class="bar"><div class="mid"></div><i id="ax-${i}"></i></div>`).join("");
+$("teach").onclick = () => { teaching = teaching ? 0 : 1; teachMap = {}; };
+$("bindon").onchange = () => cmd({ cmd: "toggle", key: "bindings_on" });
+$("pick").onclick = () => { picking = true; pickedId = null; $("picked").textContent = "Press the button (or push the hat) now…"; $("editor").style.display = "none"; };
+$("kind").onchange = () => editKind(null);
+function editKind(a) {
+  const k = $("kind").value; recorded = a && a.kind === "key" ? a : null;
+  if (k === "key") $("kindedit").innerHTML = `<button id="rec">${recorded ? recorded.label : "Record a key"}</button>`;
+  else if (k === "mouse") $("kindedit").innerHTML = `<select class="small" id="mousew">${["left", "right", "middle", "scroll_up", "scroll_down"].map(w => `<option value="${w}">${w.replace("_", " ")}</option>`).join("")}</select>`;
+  else if (k === "sim") $("kindedit").innerHTML = `<select class="small" id="simev">${EVENTS.map(e => `<option>${e}</option>`).join("")}</select> <input type="number" id="simv" value="0" style="width:80px" title="Value">`;
+  else $("kindedit").innerHTML = "";
+  if (k === "mouse" && a) $("mousew").value = a.which;
+  if (k === "sim" && a) { $("simev").value = a.event; $("simv").value = a.value; }
+  const rec = $("rec");
+  if (rec) rec.onclick = () => { rec.textContent = "Press a key…"; const h = e => { e.preventDefault(); if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+    recorded = { kind: "key", vk: e.keyCode, mods: (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), label: e.key.length === 1 ? e.key.toUpperCase() : (e.code.startsWith("Numpad") ? "Num " + e.code.slice(6) : e.key) };
+    rec.textContent = [recorded.mods & 1 && "Ctrl", recorded.mods & 2 && "Alt", recorded.mods & 4 && "Shift", recorded.mods & 8 && "Win", recorded.label].filter(Boolean).join("+");
+    document.removeEventListener("keydown", h, true); }; document.addEventListener("keydown", h, true); };
+}
+$("save").onclick = () => {
+  if (pickedId == null) return;
+  const k = $("kind").value;
+  let action = null;
+  if (k === "key") { if (!recorded) return alert("Record a key first."); action = recorded; }
+  else if (k === "mouse") action = { kind: "mouse", which: $("mousew").value };
+  else if (k === "sim") action = { kind: "sim", event: $("simev").value, value: +$("simv").value || 0 };
+  cmd({ cmd: "bind", id: pickedId, action });
+  $("editor").style.display = "none"; $("picked").textContent = `${ctlName(pickedId)} saved.`; pickedId = null;
+};
+function renderButtons(b, btn) {
+  const now = new Set(b.buttons || []); if (b.hat != null) now.add(200 + b.hat);
+  $("pressed").innerHTML = [...now].map(id => `<span class="chip on">${ctlName(id)}${btn.base_keys[id] ? ` · base ${btn.base_keys[id]}` : ""}</span>`).join("") || `<span class="hint">Nothing</span>`;
+  (b.axes || []).forEach((v, i) => bar($("ax-" + i), v));
+  const fresh = [...now].filter(id => !lastPressed.has(id));
+  lastPressed = now;
+  if (teaching && fresh.length) {
+    const id = fresh[0];
+    if (id < 200) { cmd({ cmd: "map_base", n: teaching, id }); teachMap[teaching] = id; teaching = teaching < 8 ? teaching + 1 : 0; }
+  }
+  $("teach").textContent = teaching ? "Stop" : "Learn base buttons";
+  $("teachhint").innerHTML = teaching ? `<b style="color:var(--cyan)">Press button ${teaching} on the base.</b>` : "Trim learns which stick button each base button is, for their lights.";
+  const learnt = Object.entries(btn.base_keys).sort((a, c) => a[1] - c[1]).map(([id, n]) => `${n}=B${+id + 1}`).join("  ");
+  $("teachmap").textContent = learnt || "None learnt yet";
+  if (picking && fresh.length) {
+    picking = false; pickedId = fresh[0];
+    $("picked").textContent = ctlName(pickedId);
+    const cur = btn.bindings[pickedId]; $("kind").value = cur ? cur.action.kind : ""; editKind(cur ? cur.action : null);
+    $("editor").style.display = "";
+  }
+  $("bindon").checked = btn.on;
+  const list = Object.entries(btn.bindings).sort((a, c) => a[0] - c[0]);
+  const html = list.length ? list.map(([id, v]) => `<div class="bind"><b style="width:120px">${ctlName(+id)}</b><span class="grow" style="flex:1">${v.summary}</span><button data-unbind="${id}">Remove</button></div>`).join("") : `<div class="hint">No buttons bound.</div>`;
+  if ($("bindlist")._h !== html) { $("bindlist")._h = html; $("bindlist").innerHTML = html; }
+}
+$("bindlist").onclick = e => { const id = e.target.dataset.unbind; if (id != null) cmd({ cmd: "bind", id: +id, action: null }); };
+
+function renderPages(s) {
+  renderBase(s.base.serial);
+  renderLights(s.base.serial.lights, s.buttons);
+  renderButtons(s.base, s.buttons);
 }
 
 $("stop").onclick = () => cmd({ cmd: $("stop").classList.contains("resume") ? "resume" : "stop" });

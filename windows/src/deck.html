@@ -92,7 +92,7 @@
 
   /* views that scroll */
   .scroll { position:absolute; inset:0; overflow:auto; padding:2px; }
-  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  .cols { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:8px; }
   .tabs { display:flex; gap:4px; margin-bottom:8px; flex-wrap:wrap; }
   input[type=text], input[type=number], textarea { font:inherit; color:var(--white); background:#0f1317; border:1px solid var(--rule); border-radius:5px; padding:6px 8px; }
   textarea { width:100%; min-height:240px; resize:vertical; user-select:text; }
@@ -367,6 +367,7 @@ function drawADI() {
   const [g, w, h] = ctx2d($("adi"));
   g.clearRect(0, 0, w, h);
   const R = Math.min(w, h) / 2 - 8, cx = w / 2, cy = h / 2;
+  if (R < 20) return;
   if (!D) { g.fillStyle = C.dim; g.font = "12px Segoe UI"; g.textAlign = "center"; g.fillText("ATTITUDE", cx, cy); return; }
   attitude(g, cx, cy, R, -(n("pitch") || 0), -(n("bank") || 0), () => { g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip(); });
   g.strokeStyle = C.rule || "#263039"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
@@ -410,6 +411,7 @@ function drawHSI() {
   const [g, w, h] = ctx2d($("hsi"));
   g.clearRect(0, 0, w, h);
   const R = Math.min(w, h - 26) / 2 - 16, cx = w / 2, cy = (h - 22) / 2 + 22;
+  if (R < 20) return;
   if (!D) { g.fillStyle = C.dim; g.font = "12px Segoe UI"; g.textAlign = "center"; g.fillText("COMPASS", cx, h / 2); return; }
   const hdg = n("hdg") || 0, mv = n("magvar") || 0;
   const wp = n("wp_dist") > 0 ? n("wp_brg") : null;
@@ -452,7 +454,7 @@ function tape(g, x, y, w, h, value, step, major, fmtv, right, bug) {
 function drawPFD() {
   const [g, w, h] = ctx2d($("pfd"));
   g.clearRect(0, 0, w, h);
-  if (!D) return;
+  if (!D || w < 200 || h < 200) return;
   const cx = w / 2, cy = h * .45, R = Math.min(w * .42, h * .5);
   attitude(g, cx, cy, R, -(n("pitch") || 0), -(n("bank") || 0), () => { g.beginPath(); g.rect(0, 0, w, h * .82); g.clip(); });
   const tw = Math.max(70, w * .085), th = h * .62, ty = cy - th / 2;
@@ -471,6 +473,7 @@ function drawPFD() {
 
 function drawMap() {
   const [g, w, h] = ctx2d($("map"));
+  if (w < 50 || h < 50) return;
   g.fillStyle = "#07121a"; g.fillRect(0, 0, w, h);
   const brief = !S || !S.live;
   let cLat, cLon, up = 0;
@@ -486,8 +489,9 @@ function drawMap() {
   const nm = brief && route.length > 1 ? mapFit : mapNm;
   const cy0 = brief ? h / 2 : h * .62;
   const ppn = Math.min(w, h) / 2 / nm; // pixels per nm
-  const rot = -up * Math.PI / 180;
+  const rot = up * Math.PI / 180;
   const P = (la, lo) => {
+    // east and north in nm, turned so the track points up: across = right of track, along = ahead
     const dx = (lo - cLon) * 60 * Math.cos(cLat * Math.PI / 180), dy = (la - cLat) * 60;
     const x = dx * Math.cos(rot) - dy * Math.sin(rot), y = dx * Math.sin(rot) + dy * Math.cos(rot);
     return [w / 2 + x * ppn, cy0 - y * ppn];
@@ -724,10 +728,10 @@ function efbLoad(e) {
   if (!count) h += `<div class="note">This aircraft reports no payload stations.</div>`;
   for (let i = 1; i <= count; i++) {
     const key = "pl_w" + i, w = shownEfb(e, key);
-    h += `<div class="row"><span class="grow">${esc(names[i - 1] || "Station " + i)}</span>
-      ${[-50, -10].map(s => `<button class="key" style="flex:none;width:44px" data-station="${i}" data-lb="${Math.max(0, w + s)}">${s}</button>`).join("")}
-      <b class="num" style="width:70px;text-align:right">${fmt(w)} lb</b>
-      ${[10, 50].map(s => `<button class="key" style="flex:none;width:44px" data-station="${i}" data-lb="${w + s}">+${s}</button>`).join("")}</div>`;
+    h += `<div class="row" style="gap:5px"><span class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(names[i - 1] || "Station " + i)}</span>
+      ${[-50, -10].map(s => `<button class="key" style="flex:none;width:38px;padding:0" data-station="${i}" data-lb="${Math.max(0, w + s)}">${s}</button>`).join("")}
+      <b class="num" style="width:62px;text-align:right">${fmt(w)} lb</b>
+      ${[10, 50].map(s => `<button class="key" style="flex:none;width:38px;padding:0" data-station="${i}" data-lb="${w + s}">+${s}</button>`).join("")}</div>`;
   }
   const tot = e.w_total, max = e.w_max;
   h += `</div><div class="glass box stack"><span class="lbl">Weight and balance</span>${kv("Empty", fmt(e.w_empty) + " lb")}${kv("Fuel", fmt(e.w_fuel) + " lb")}
@@ -902,12 +906,14 @@ function knob(which, step, big) {
 
 let slow = 0;
 function frame() {
-  const v = mainView();
-  if (v === "map") drawMap();
-  if (v === "pfd") drawPFD();
-  else { drawADI(); drawHSI(); }
-  if (performance.now() - slow > 150) { slow = performance.now(); updateTop(); updateMain(); }
+  // one drawing failing must never stop the others, or the next frame
   requestAnimationFrame(frame);
+  const v = mainView();
+  const safe = f => { try { f(); } catch (e) { console.error(e); } };
+  if (performance.now() - slow > 150) { slow = performance.now(); safe(updateTop); safe(updateMain); }
+  if (v === "map") safe(drawMap);
+  if (v === "pfd") safe(drawPFD);
+  else { safe(drawADI); safe(drawHSI); }
 }
 poll();
 requestAnimationFrame(frame);
