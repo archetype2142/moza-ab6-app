@@ -158,6 +158,11 @@ final class SimLink {
     private(set) var packetsPerSecond = 0
     /// What the stick is on the PC, as the PC last said ("vjoy 1", "xbox", "none", "").
     private(set) var pcStick = ""
+    /// The games the PC has, from its agent every ~3 s while PC Viewer is connected (the Play page's shelf).
+    private(set) var games: [PCGame] = []
+    private(set) var gamesAt = 0.0
+    /// When each game was asked to start, so its card can say "Starting…" until the PC reports it running.
+    var launching: [String: Double] = [:]
     private(set) var status = "No flight data yet. It comes from the PC through PC Viewer: open the PC's screen there with MSFS running."
 
     /// Base button (1–8) that lights green while the sim's autopilot is on; nil for none.
@@ -237,6 +242,12 @@ final class SimLink {
 
     private func ingest(_ obj: [String: Any]) {
         let now = Date.timeIntervalSinceReferenceDate
+        if let list = obj["games"] as? [[String: Any]] {
+            let g = list.compactMap(PCGame.init)
+            if g != games { games = g }
+            gamesAt = now
+            for game in g where game.running { launching[game.id] = nil }
+        }
         guard let sim = obj["sim"] as? [String: Any] else { return }
         if let j = sim["joy"] as? String, j != pcStick { pcStick = j }
         if let st = sim["st"] as? String {
@@ -308,7 +319,7 @@ private final class PacketBox: @unchecked Sendable {
     func put(_ obj: [String: Any]) -> Bool {
         lock.lock(); defer { lock.unlock() }
         let sim = obj["sim"] as? [String: Any]
-        if sim?["route"] != nil || sim?["plan"] != nil || sim?["st"] != nil { keep.append(obj) } else { newest = obj }
+        if sim?["route"] != nil || sim?["plan"] != nil || sim?["st"] != nil || obj["games"] != nil { keep.append(obj) } else { newest = obj }
         if scheduled { return false }
         scheduled = true
         return true
@@ -320,5 +331,26 @@ private final class PacketBox: @unchecked Sendable {
         if let n = newest { out.append(n) }
         keep = []; newest = nil; scheduled = false
         return out
+    }
+}
+
+/// One game on the PC (the agent's `games` packet).
+struct PCGame: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let installed: Bool
+    let running: Bool
+    /// The PC launched it and is waiting for its process (up to ~3 minutes).
+    let starting: Bool
+    let via: String
+
+    init?(_ d: [String: Any]) {
+        guard let id = d["id"] as? String else { return nil }
+        self.id = id
+        name = d["name"] as? String ?? id
+        installed = (d["installed"] as? Bool) ?? ((d["installed"] as? NSNumber)?.boolValue ?? false)
+        running = (d["running"] as? Bool) ?? ((d["running"] as? NSNumber)?.boolValue ?? false)
+        starting = (d["starting"] as? Bool) ?? ((d["starting"] as? NSNumber)?.boolValue ?? false)
+        via = d["via"] as? String ?? ""
     }
 }

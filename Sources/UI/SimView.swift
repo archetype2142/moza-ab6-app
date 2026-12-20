@@ -12,12 +12,27 @@ struct SimView: View {
     private var link: SimLink { model.simLink }
     private var sim: FlightSim { model.flight }
 
+    /// Play: the game shelf until a game sends flight data, then the deck. The deck's Games key goes back to
+    /// the shelf; "Open deck" opens the deck without a flight. The separate deck window is always the deck.
+    @State private var shelfChosen = false
+    @State private var deckChosen = false
+    private var showDeck: Bool { inWindow || deckChosen || (link.live && !shelfChosen) }
+
     var body: some View {
-        DeckView(d: link.shown, fast: { [link] in link.fresh && link.latest?.menu != true ? link.latest : nil }, status: status, trail: DeckTrail.shared,
-                 send: { model.stickLink.event($0, $1) }, aircraft: model.aircraft,
-                 openWindow: inWindow ? nil : { openWindow(id: "deck") }) {
-            SimSettings(model: model)
+        Group {
+            if showDeck {
+                DeckView(d: link.shown, fast: { [link] in link.fresh && link.latest?.menu != true ? link.latest : nil }, status: status, trail: DeckTrail.shared,
+                         send: { model.stickLink.event($0, $1) }, aircraft: model.aircraft,
+                         openWindow: inWindow ? nil : { openWindow(id: "deck") },
+                         onGames: inWindow ? nil : { shelfChosen = true; deckChosen = false }) {
+                    SimSettings(model: model)
+                }
+            } else {
+                GameShelf(model: model) { deckChosen = true; shelfChosen = false }
+            }
         }
+        // a flight starting takes the page to the deck again
+        .onChange(of: link.live) { _, live in if live { shelfChosen = false } }
     }
 
     private var status: DeckStatus {
@@ -26,7 +41,8 @@ struct SimView: View {
         let paused = link.live && link.shown?.menu == true
         s.live = link.live && !paused
         s.paused = paused
-        s.text = paused ? "In MSFS's menus, or paused. The deck wakes up when you're flying."
+        let game = link.shown?.isDCS == true ? "DCS" : "MSFS"
+        s.text = paused ? "In \(game)'s menus, or paused. The deck wakes up when you're flying."
                         : model.feelSim || link.live ? link.status : "Feel the sim is off."
         s.perSecond = link.packetsPerSecond
         s.sim = link.shown?.isDCS == true ? "DCS" : "MSFS"

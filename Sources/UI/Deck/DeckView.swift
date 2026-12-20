@@ -14,13 +14,15 @@ struct DeckView<Settings: View>: View {
     /// The aircraft profile id, for the EFB's checklist.
     var aircraft: String = ""
     var openWindow: (() -> Void)? = nil
+    /// Back to the Play page's game shelf (nil in the separate deck window).
+    var onGames: (() -> Void)? = nil
     @ViewBuilder let settings: () -> Settings
 
     var body: some View {
         // everything grows with the window: 1 on a 1400×860 window, up to 1.7 on a big second screen
         GeometryReader { g in
             let sc = min(1.7, max(0.82, min(g.size.width / 1400, g.size.height / 860)))
-            DeckBoard(d: d, fast: fast, status: status, trail: trail, send: send, aircraft: aircraft, openWindow: openWindow, settings: settings)
+            DeckBoard(d: d, fast: fast, status: status, trail: trail, send: send, aircraft: aircraft, openWindow: openWindow, onGames: onGames, settings: settings)
                 .environment(\.deckScale, sc)
         }
     }
@@ -34,6 +36,7 @@ private struct DeckBoard<Settings: View>: View {
     let send: (String, Int) -> Void
     let aircraft: String
     var openWindow: (() -> Void)?
+    var onGames: (() -> Void)?
     let settings: () -> Settings
 
     @Environment(\.deckScale) private var s
@@ -282,6 +285,9 @@ private struct DeckBoard<Settings: View>: View {
             }
             .padding(.trailing, 12)
 
+            if let onGames {
+                DeckIconKey(icon: "square.grid.2x2", help: "Games: start MSFS or DCS on the PC", width: 32, height: 28) { onGames() }
+            }
             DeckIconKey(icon: "slider.horizontal.3", help: "Feel and stick settings", width: 32, height: 28) { showSettings.toggle() }
                 .popover(isPresented: $showSettings, arrowEdge: .bottom) {
                     settings().frame(width: 340, height: 560)
