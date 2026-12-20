@@ -8,7 +8,11 @@ This is the Windows counterpart of the Mac app at the root of this repo. Its for
 `Sources/Fly/FlightSim.swift` (the live MSFS path), `Sources/Model+Hold.swift` (the mixer) and
 `Sources/Fly/AircraftFeel.swift`. Its force reports are a port of `Sources/Device/ForceFeedback.swift`.
 
-## Step 1 (this build): force and stick
+## What's in it
+
+Everything below is built. None of it has been tried with the base plugged in yet.
+
+### Force and stick
 
 - **Force from MSFS.** Weight with airspeed and G, stall buffet, turbulence bumps, the runway, the engine, gear
   and flaps, and the touchdown thump.
@@ -18,8 +22,43 @@ This is the Windows counterpart of the Mac app at the root of this repo. Its for
   tuning per profile.
 - **A small window.** It shows the base, MSFS and force status, the stick and the push, strength, and the
   profile picker with its feel sliders.
-- **Ctrl+.** stops all force from anywhere, including inside MSFS. So does the Stop button. Resume brings
+- **Ctrl+.** stops all force from anywhere, including inside MSFS. So does the Stop button. Both also close
+  the base's own force output (its force gate), like the Mac's emergency stop. Resume reopens it and brings
   force back gently.
+
+### The window's pages
+
+- **Fly:** force status, strength, the aircraft profile and its feel sliders.
+- **Base:** the settings the base keeps in itself (overall strength, maximum torque, game effects, spring,
+  damper, inertia, friction, roll and pitch strength, adaptive centring), its port, firmware and temperature.
+  Also a button to put back the values Trim first read, one to centre the rest position if another app moved
+  it, and motor calibration (only when you click it, after a confirm).
+- **Lights:** the eight base buttons' colours, press lights (lit while held, or switching each press), the
+  two rows' effect and brightness, the grip's status light and TGL button, and an autopilot light (a base
+  button that turns green while the sim's autopilot is on).
+- **Buttons:** a live view of every axis, button and the hat. It also learns which stick button each base
+  button is, and binds buttons to a key, a mouse click or a sim event. MSFS still sees every button, so bind
+  here only what MSFS can't do.
+
+### Flight deck (http://127.0.0.1:47620/deck, or the Flight deck button)
+
+A glass cockpit for a second screen, ported from the Mac's Deck views:
+- **Along the top:** radios, transponder, ground speed and track, fuel time, and destination time.
+- **Under it:** the autopilot's modes, and cautions (stall, overspeed, pull up, sink rate, gear, low fuel,
+  parking brake, AP off).
+- **The main display:** a moving map (route, the active leg, trail, nearby airports, track or north up), a
+  PFD, a start-up panel (auto start, magnetos and mixture on piston aircraft, fuel pump, electrical, lights),
+  and the EFB.
+- **The EFB:** fuel and load you can set, weather and QNH, airports with runways, wind components and COM1
+  frequencies, performance (V-speeds, endurance, 3° descent, glide range), a checklist for the aircraft, and
+  notes with a timer.
+- **The side column:** attitude, compass, an engine table (one column per engine on twins and quads) and
+  systems.
+- **Along the bottom:** the autopilot controller with HDG, ALT, VS and SPD knobs (click, or scroll the value;
+  Shift for big steps).
+
+What the deck and panel show follows the aircraft: piston-only controls, gear only on retractable aircraft,
+and the checklist and glide ratio for the profile.
 
 ## Build
 
@@ -58,15 +97,24 @@ Files:
 - **The stream effects expire.** They run 3 s at a time and Trim refreshes them every second. If Trim is
   killed or hangs, the base lets go within 3 s by itself. The Mac app runs them without end instead.
 - **No PID Device Control 0x02.** It turns off the base's actuators, and its own centring spring with them.
-- **No serial yet.** This step writes nothing on the serial port. The serial rules (never group 0x20
-  subcommand 15, never 0x82 or 0xC1, no guessed commands) will apply when the Force page arrives.
+- **Serial: only documented commands.** `serial.rs` checks every frame just before it goes on the wire. It
+  never sends group 0x20 subcommand 15, never writes 0x82 or 0xC1, and sends nothing outside the
+  documented settings, lights and calibration start. A setting that shapes force goes in with the force
+  gate closed, is read back, and then the gate returns to how it was.
+- **The gate has no slider.** Only Stop and Resume open and close it.
 
-## Next
+## To try with the base plugged in
 
-2. Flight deck and EFB: map, PFD, panel and EFB, served from the same page, so it can also be opened on the
-   Mac or iPad over the LAN.
-3. Buttons and lights.
-4. Base settings (the Force page).
+1. Base page: the port opens, and the values match MOZA Cockpit's.
+2. Ctrl+.: the stick goes loose, the log says `force: stopped`, and the Base page shows the force output
+   closed. Resume ramps the force back in.
+3. In flight: force ramps in with no jolt. Hold a steady pull and feel for a 1 Hz pulse, because the stream
+   is refreshed every second. With the autopilot on, the stick moves the right way.
+4. Lights: a colour change, a press light, and the autopilot light.
+5. Learn the base buttons, then bind one to a key and check it in a text editor.
+6. Flight deck: the map follows, and the autopilot knobs and EFB fuel settings take effect in MSFS.
+
+The deck is on 127.0.0.1 only, for now. Opening it on the Mac or iPad over the LAN is a later step.
 
 ## DCS World
 
