@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum Section: String, CaseIterable, Identifiable {
-    case live = "Live", buttons = "Buttons", force = "Force", lights = "Lights", sim = "MSFS", fly = "Fly"
+    case live = "Live", buttons = "Buttons", force = "Force", lights = "Lights", sim = "Play", fly = "Practice"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -76,7 +76,7 @@ enum Section: String, CaseIterable, Identifiable {
         case .buttons: "list.bullet.rectangle"
         case .force: "dial.medium"
         case .lights: "lightbulb"
-        case .sim: "airplane.circle"
+        case .sim: "play.circle"
         case .fly: "airplane"
         }
     }
@@ -211,14 +211,14 @@ struct MenuBarContent: View {
             HStack(spacing: 8) {
                 Circle().fill(model.simLink.live ? Theme.ok : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
                 if model.simLink.live, let d = model.simLink.shown {
-                    Text(String(format: "MSFS  %.0f kt  %.1f G%@", d.ias, d.g, d.autopilot ? "  AP" : ""))
+                    Text(String(format: "%@  %.0f kt  %.1f G%@", d.isDCS ? "DCS" : "MSFS", d.ias, d.g, d.autopilot ? "  AP" : ""))
                         .font(Theme.mono(11))
                 } else {
-                    Text("MSFS: no data").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("No game running").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Toggle("Feel", isOn: $model.feelSim).toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                    .help("Feel the sim: MSFS's flight drives the stick")
+                    .help("Feel the game: the flight drives the stick")
             }
             HStack {
                 Text("Strength").font(.system(size: 12))
