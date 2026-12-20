@@ -20,7 +20,8 @@ pub struct Step {
 pub fn parts_map(p: &Parts) -> std::collections::BTreeMap<String, [f64; 2]> {
     [
         ("held", p.held), ("bumps", p.bumps), ("buffet", p.buffet), ("rattle", p.rattle), ("effects", p.effects),
-        ("hum", p.hum), ("airframe", p.airframe), ("jolt", p.jolt), ("log_total", p.log_total), ("total", p.total),
+        ("hum", p.hum), ("airframe", p.airframe), ("jolt", p.jolt), ("controls", p.controls), ("shaker", p.shaker), ("wheels", p.wheels),
+        ("log_total", p.log_total), ("total", p.total),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.arr()))

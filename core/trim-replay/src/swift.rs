@@ -40,6 +40,9 @@ pub struct Cfg {
     pub sim_feel: SimFeel,
     #[serde(default)]
     pub aircraft: String,
+    /// "Stick follows sim trim" (trim-core's recorder; the Swift has none, so absent = off).
+    #[serde(default, rename = "trimFollow")]
+    pub trim_follow: bool,
 }
 
 /// One `tickForce` sample.
@@ -294,6 +297,7 @@ pub fn check_swift(rec: &SwiftRecording, seed: u64, tol: SwiftTolerance) -> Swif
             SwiftLine::Cfg(c) => {
                 i.settings = c.feel;
                 i.profile = c.sim_feel;
+                i.trim_follow = c.trim_follow;
             }
             SwiftLine::Sim { t, obj } => {
                 let bytes = serde_json::to_vec(obj).unwrap_or_default();
