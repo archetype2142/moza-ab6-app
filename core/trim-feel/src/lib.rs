@@ -66,6 +66,15 @@ pub struct FeelInput {
     pub ap_moves_stick: bool,
     /// A Swift demo is flying (None in live use).
     pub demo: Option<DemoInput>,
+    /// "Stick follows sim trim" (Trim's own, not in the Swift): live MSFS moves the stick's resting centre with the
+    /// sim's elevator and aileron trim, by the profile's `trim_pitch`/`trim_roll`. The stick must then go to the sim
+    /// relative to `FeelOutput::stick_centre`, or the sim counts the trim twice. The app's default is on; off here,
+    /// so an input built without it behaves as before.
+    pub trim_follow: bool,
+    /// Trim follow's ratio (0…1): 1 = 1:1 with the sim's trim in full-travel units ("Full", the default), less for a
+    /// "Custom" share (MOZA suggests 0.2). The autopilot following the stick wins over trim follow: while it flies
+    /// the stick, the hold doesn't pull to the trim centre (the centre still tracks the trim, for the hand-back).
+    pub trim_follow_ratio: f64,
 }
 
 impl Default for FeelInput {
@@ -74,6 +83,8 @@ impl Default for FeelInput {
             t: 0.0, dt: 0.01, stick: [0.0; 2], stick_raw: [0.0; 2], sim: None, sim_fresh: false,
             settings: FeelSettings::default(), profile: SimFeel::default(), trim_point: [0.0; 2], force_on: true,
             halted: false, connected: true, feel_sim: true, ap_moves_stick: true, demo: None,
+            trim_follow: false,
+            trim_follow_ratio: 1.0,
         }
     }
 }
@@ -109,6 +120,11 @@ pub struct Status {
     pub dcs_active: bool,
     pub dcs_lines: u64,
     pub dcs_running: usize,
+    /// Trim follow's centre (stick units, +right, +back): where the stick rests from the sim's trim.
+    pub trim_centre: V2,
+    /// Elevator droop's push and the stick shaker's level, for the MSFS page.
+    pub droop: f64,
+    pub shaker: f64,
 }
 
 /// One tick's result.
@@ -131,6 +147,9 @@ pub struct FeelOutput {
     pub notes: Vec<Note>,
     /// The shake guard is holding force off.
     pub shake_guard: bool,
+    /// Where the stick rests with no hand on it, from the sim's trim (trim follow; [0, 0] when it doesn't follow).
+    /// The stick sender sends `stick − stick_centre` to the sim, so the trim isn't counted twice.
+    pub stick_centre: [f64; 2],
     pub status: Status,
 }
 
@@ -222,6 +241,8 @@ impl Feel {
             hold_vel: self.hold.vel,
             shake_guard_until: self.shake_guard_until,
             dcs_active: self.dcs.active(i.t),
+            trim_follow: i.trim_follow,
+            trim_follow_ratio: i.trim_follow_ratio,
         };
         self.sim_force = self.flight.step(&fi, &mut self.rng, &mut self.notes);
     }
@@ -253,6 +274,8 @@ impl Feel {
                 dcs: &mut self.dcs,
                 dt: fixed.and_then(|m| m.dt),
                 dcs_fixed: fixed.and_then(|m| m.dcs).map(|d| d.map(V2::from)),
+                // the autopilot (or a ghost) flying the stick wins over trim follow
+                live_centre: if self.flight.ghost_on { V2::default() } else { self.flight.trim_centre },
             },
             &mut self.shake_guard_until,
         );
@@ -291,6 +314,9 @@ impl Feel {
             dcs_active: self.dcs.active(i.t),
             dcs_lines: self.dcs.count(),
             dcs_running: self.dcs.running_effects(),
+            trim_centre: f.trim_centre,
+            droop: f.droop,
+            shaker: f.shaker_level,
         };
         FeelOutput {
             stream: o.stream.arr(),
@@ -303,6 +329,7 @@ impl Feel {
             parts: if self.sim_force.is_some() { self.flight.parts } else { Parts::default() },
             notes,
             shake_guard: i.t < self.shake_guard_until,
+            stick_centre: self.flight.trim_centre.arr(),
             status,
         }
     }

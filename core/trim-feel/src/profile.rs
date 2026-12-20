@@ -24,6 +24,25 @@ pub struct SimFeel {
     /// true: the stick only goes light when the sim calls a stall (fighters fly past the wing's book angle);
     /// false: it softens past the stall angle (light aircraft)
     pub stall_on_warning: bool,
+    // Trim's own MSFS effects, beyond the Swift (2026-12-20, after comparing MOZA Cockpit's MSFS feel). Each is 0
+    // (off) when a saved profile lacks it, so a profile saved before them feels as it did; the built-in profiles set
+    // them. Live MSFS only: DCS packets never get them.
+    /// Trim follow: the share of the 1:1 trim-to-centre relation this aircraft gets (1 = the stick rests where the
+    /// trim puts it, 0 = it doesn't follow, as a fly-by-wire stick). Needs `FeelInput::trim_follow`; scaled by its ratio.
+    pub trim_pitch: f64,
+    /// The same for aileron trim (an aircraft without one simply reports 0 trim).
+    pub trim_roll: f64,
+    /// Elevator droop: the stick's weight aft with no airflow over the tail, lifting as airspeed and prop wash build
+    /// (0…1, props only).
+    pub droop: f64,
+    /// Stick shaker: a crisp ~26 Hz rattle while the sim's stall warning is on, for aircraft that have one (0…1).
+    pub shaker: f64,
+    /// Brake shudder: rises with brake pressure × groundspeed (0…1).
+    pub brakes: f64,
+    /// Nosewheel shimmy: a light 12–15 Hz roll wobble at moderate taxi speed (0…1).
+    pub shimmy: f64,
+    /// Rate damping: the stick resists the aircraft's own pitch and roll rate (0…1).
+    pub rate_damping: f64,
 }
 
 impl Default for SimFeel {
@@ -41,6 +60,13 @@ impl Default for SimFeel {
             centring: 0.5,
             g_range: 6.5,
             stall_on_warning: true,
+            trim_pitch: 0.0,
+            trim_roll: 0.0,
+            droop: 0.0,
+            shaker: 0.0,
+            brakes: 0.0,
+            shimmy: 0.0,
+            rate_damping: 0.0,
         }
     }
 }
@@ -80,7 +106,17 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
               buffet: f64, ground: f64, engine: f64, systems: f64, stall_on_warning: bool) -> SimFeel {
     // guns keeps SimFeel's default: no profile sets it
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
-              g_range, stall_on_warning }
+              g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
+              rate_damping: 0.0 }
+}
+
+impl SimFeel {
+    /// The MSFS effects beyond the Swift: trim follow (pitch, roll), droop, shaker, brakes, shimmy, rate damping.
+    #[allow(clippy::too_many_arguments)]
+    pub const fn msfs(self, trim_pitch: f64, trim_roll: f64, droop: f64, shaker: f64, brakes: f64, shimmy: f64,
+                      rate_damping: f64) -> SimFeel {
+        SimFeel { trim_pitch, trim_roll, droop, shaker, brakes, shimmy, rate_damping, ..self }
+    }
 }
 
 /// `AircraftProfile.all`, in the Swift's order (the first match wins).
@@ -88,49 +124,66 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "fa18", name: "F/A-18 Super Hornet",
         detail: "Fly-by-wire fighter: firm centre, about 1/7 of the force per G up to 7.5 G, light on speed, only goes light when the sim calls a stall.",
         matches: &["f/a-18", "fa-18", "fa18", "f-18", "hornet"],
-        feel: make(0.6, 0.8, 6.5, 0.25, 0.5, 0.6, 0.7, 0.7, 0.5, 0.7, true) },
+        feel: make(0.6, 0.8, 6.5, 0.25, 0.5, 0.6, 0.7, 0.7, 0.5, 0.7, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.2) },
     // DCS World modules (matched on DCS's unit type, e.g. "F-16C_50", "A-10C_2"). When DCS's own force feedback is
     // relayed these only shape Trim's extra effects; without it they're the whole feel.
     AircraftProfile { id: "f16", name: "F-16C Viper",
         detail: "Fly-by-wire side stick: very firm centre that barely gives, heavy per G up to 9 G, light with speed.",
         matches: &["f-16", "f16"],
-        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true) },
+        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.15) },
     AircraftProfile { id: "a10", name: "A-10C Warthog",
         detail: "Hydraulic, conventional stick: solid centre, stiffens with speed, a big buffet before the stall, two fans humming behind you.",
         matches: &["a-10", "a10"],
-        feel: make(0.5, 0.7, 5.0, 0.6, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false) },
+        feel: make(0.5, 0.7, 5.0, 0.6, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5) },
     AircraftProfile { id: "f14", name: "F-14 Tomcat",
         detail: "Heavy mechanical stick: firm, loads up with G and speed, wing rock and buffet at high AoA.",
         matches: &["f-14", "f14"],
-        feel: make(0.55, 0.85, 6.5, 0.65, 0.5, 0.6, 0.9, 0.75, 0.5, 0.7, false) },
+        feel: make(0.55, 0.85, 6.5, 0.65, 0.5, 0.6, 0.9, 0.75, 0.5, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5) },
     AircraftProfile { id: "warbird", name: "Warbird (P-51, Spitfire, Bf 109, Fw 190…)",
         detail: "Cable-driven fighter: light centre, very heavy at speed, a strong stall buffet, the big piston engine pounding through the stick.",
         matches: &["p-51", "tf-51", "spitfire", "bf-109", "fw-190", "p-47", "mosquito", "i-16"],
-        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false) },
+        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6) },
     AircraftProfile { id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
         detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the rotor's beat through everything.",
         matches: &["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
-        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false) },
+        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3) },
     AircraftProfile { id: "c172", name: "Cessna 172 Skyhawk",
         detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, the engine's beat and a bumpy fixed-gear roll.",
         matches: &["172", "skyhawk"],
-        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false) },
+        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.6, 0.5) },
     AircraftProfile { id: "sf50", name: "Cirrus Vision Jet G2",
         detail: "Personal jet: medium weight, firm at speed, smooth turbine, gear that rumbles and clunks.",
         matches: &["vision", "sf50"],
-        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false) },
+        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.5, 0.4) },
     AircraftProfile { id: "c408", name: "Cessna 408 SkyCourier",
         detail: "Big twin turboprop: heavy yoke, heavy ailerons, loads up quickly with G and speed.",
         matches: &["408", "skycourier", "sky courier"],
-        feel: make(0.6, 0.7, 2.0, 0.8, 0.6, 0.6, 0.7, 0.7, 0.35, 0.5, false) },
+        feel: make(0.6, 0.7, 2.0, 0.8, 0.6, 0.6, 0.7, 0.7, 0.35, 0.5, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.5, 0.6) },
     AircraftProfile { id: "pc12", name: "Pilatus PC-12",
         detail: "Big single turboprop: solid yoke that firms up with speed and G, a strong shudder at the stall warning (its stick shaker), the turbine's hum, gear that rumbles and clunks.",
         matches: &["pc-12", "pc12", "pc 12", "pilatus"],
-        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false) },
+        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.8, 0.6, 0.5, 0.6) },
     AircraftProfile { id: "da40", name: "Diamond DA40",
         detail: "Stick-flown and crisp: light centre, light roll, a clear stall buffet, the engine's beat.",
         matches: &["da40", "da 40", "da-40"],
-        feel: make(0.3, 0.5, 2.8, 0.6, 0.35, 0.75, 0.7, 0.7, 0.5, 0.4, false) },
+        feel: make(0.3, 0.5, 2.8, 0.6, 0.35, 0.75, 0.7, 0.7, 0.5, 0.4, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.45) },
+];
+
+/// Profiles picked by engine class when no title matches (trim-core's table: 0 piston, 5 turboprop, 1 jet). Not in
+/// the Swift's list, so `choices()` and `matching()` leave them out; `find` knows them.
+pub static CLASSES: &[AircraftProfile] = &[
+    AircraftProfile { id: "piston", name: "Light piston (any)",
+        detail: "Any piston aircraft without its own profile: light centre that firms with speed, the engine's beat, a clear stall buffet.",
+        matches: &[],
+        feel: make(0.35, 0.55, 3.0, 0.65, 0.4, 0.75, 0.75, 0.7, 0.5, 0.5, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.5) },
+    AircraftProfile { id: "turboprop", name: "Turboprop (any)",
+        detail: "Any turboprop without its own profile: a solid yoke, the turbine's hum, gear that rumbles and clunks.",
+        matches: &[],
+        feel: make(0.5, 0.65, 2.4, 0.7, 0.5, 0.65, 0.8, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.5, 0.55) },
+    AircraftProfile { id: "jet", name: "Jet (any)",
+        detail: "Any jet without its own profile: a firm, airliner-like gradient, little G range, smooth engines, a stick shaker at the stall warning.",
+        matches: &[],
+        feel: make(0.55, 0.7, 1.8, 0.6, 0.5, 0.6, 0.7, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.4, 0.4) },
 ];
 
 /// `AircraftProfile.other`: the user's own settings for anything without a profile (SimFeel's defaults).
@@ -146,7 +199,7 @@ pub fn choices() -> impl Iterator<Item = &'static AircraftProfile> {
 
 /// `AircraftProfile.find(id)`: Other when the id is unknown.
 pub fn find(id: &str) -> &'static AircraftProfile {
-    choices().find(|p| p.id == id).unwrap_or(&OTHER)
+    choices().chain(CLASSES).find(|p| p.id == id).unwrap_or(&OTHER)
 }
 
 /// `AircraftProfile.matching(title)`: the profile for a sim's aircraft title, if one matches.

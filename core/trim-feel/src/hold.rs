@@ -42,6 +42,9 @@ pub struct HoldIn<'a> {
     /// Mix this DCS force instead of the one computed here (a Swift recording's `dcs`, which may come from effects
     /// created before the recording began). The DcsFfb still runs, and `HoldOut::dcs` is still its own.
     pub dcs_fixed: Option<Option<V2>>,
+    /// Trim follow's centre while live MSFS drives (ZERO when it doesn't follow): the hold keeps the stick there
+    /// against the base's own centring spring, as the trim hold does for Trim's own trim point. Not in the Swift.
+    pub live_centre: V2,
 }
 
 /// What the mixer decided.
@@ -128,17 +131,20 @@ impl HoldState {
             sim = Some(sim.unwrap_or(ZERO) + d);
         }
         let trimmed = is_trimmed(i.trim_point, i.live_now);
-        let active = force_on && !i.halted && i.connected && (trimmed || sim.is_some()) && now >= *shake_guard_until;
+        // trim follow (Trim's own): live, the sim's trim is the trim point
+        let following = i.live_now && (i.live_centre.x.abs() > 0.01 || i.live_centre.y.abs() > 0.01);
+        let holding = trimmed || following;
+        let active = force_on && !i.halted && i.connected && (holding || sim.is_some()) && now >= *shake_guard_until;
         h.envelope = if active { (h.envelope + dt / 0.8).min(1.0) } else { (h.envelope - dt / 0.25).max(0.0) };
 
         // the trim point glides, so a big drag on the pad never yanks the stick
-        let goal = if trimmed { i.trim_point } else { ZERO };
+        let goal = if trimmed { i.trim_point } else if following { i.live_centre } else { ZERO };
         h.target = glide(h.target, goal, 1.4 * dt);
 
         // The hold is in the base's own torque units (not scaled by the Trim effects slider): it has to beat the
         // base's centring spring to reach the trim point. Capped at 0.6 of the base's torque.
         let mut hf = ZERO;
-        if trimmed || h.target.length() > 0.01 {
+        if holding || h.target.length() > 0.01 {
             let err = h.target - pos;
             // a spring centred on the trim point, plus a feed-forward and an integral that learn the push which
             // cancels the base's own centring spring. The integral only freezes when the stick is far from where it
@@ -212,7 +218,7 @@ mod tests {
         }
         fn step(&mut self, now: f64, pos: V2, trim: V2, sim: Option<V2>) -> HoldOut {
             self.h.tick(HoldIn { now, pos, force_on: true, halted: false, connected: true, trim_point: trim,
-                                 live_now: false, sim_force: sim, dcs: &mut self.dcs, dt: None, dcs_fixed: None }, &mut self.until)
+                                 live_now: false, sim_force: sim, dcs: &mut self.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut self.until)
         }
     }
 
@@ -324,7 +330,7 @@ mod tests {
         r.dcs.apply(9.9, &FfbOp::Start { id: 1, loops: None, solo: false });
         let o = r.h.tick(HoldIn { now: 10.0, pos: ZERO, force_on: false, halted: false, connected: true,
                                   trim_point: ZERO, live_now: true, sim_force: Some(V2::new(0.1, 0.0)),
-                                  dcs: &mut r.dcs, dt: None, dcs_fixed: None }, &mut r.until);
+                                  dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut r.until);
         assert!(o.want_force_on);
         assert_eq!(o.dcs, Some(V2::new(0.0, 0.5)));
         assert!(o.streaming);
@@ -332,7 +338,7 @@ mod tests {
         assert!((o.stream.x - 0.1 * e).abs() < 1e-12 && (o.stream.y - 0.5 * e).abs() < 1e-12);
         // Stop force clears the relay's effects
         r.h.tick(HoldIn { now: 10.01, pos: ZERO, force_on: true, halted: true, connected: true, trim_point: ZERO,
-                          live_now: true, sim_force: None, dcs: &mut r.dcs, dt: None, dcs_fixed: None }, &mut r.until);
+                          live_now: true, sim_force: None, dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut r.until);
         assert_eq!(r.dcs.running_effects(), 0);
     }
 

@@ -441,6 +441,9 @@ impl From<&SimFeel> for trim_feel::SimFeel {
     fn from(f: &SimFeel) -> Self {
         trim_feel::SimFeel { g_weight: f.g_weight, speed_weight: f.speed_weight, roll_share: f.roll_share,
             turbulence: f.turbulence, buffet: f.buffet, guns: f.guns, ground: f.ground, engine: f.engine,
-            systems: f.systems, centring: f.centring, g_range: f.g_range, stall_on_warning: f.stall_on_warning }
+            systems: f.systems, centring: f.centring, g_range: f.g_range, stall_on_warning: f.stall_on_warning,
+            // trim-feel's MSFS knobs (trim follow, droop, shaker, brakes, shimmy, rate damping): off until this
+            // table carries them (core-app)
+            ..trim_feel::SimFeel::default() }
     }
 }
