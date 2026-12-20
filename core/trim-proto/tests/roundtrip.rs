@@ -443,3 +443,30 @@ fn combined_object_round_trips() {
     assert_eq!(msgs.len(), 4);
     assert_eq!(String::from_utf8(encode_packet(&msgs)).unwrap(), line);
 }
+
+#[test]
+fn feel_extras_brakes_rates_nose() {
+    // shaped like trim-sims' msfs.rs output: bools as 0/1 numbers, values rounded to 1e-3
+    let line = br#"{"n":7,"s":42,"sim":{"ax":0.1,"ay":-0.2,"az":3.5,"brake_l":0.75,"brake_r":0.0,"g":1.02,"ias":64.0,"nose_gnd":1.0,"rot_x":-2.5,"rot_y":0.125,"rot_z":10.0}}"#;
+    let t = tel(line);
+    assert_eq!(t.sim.brake_left, Some(0.75));
+    assert_eq!(t.sim.brake_right, Some(0.0));
+    assert_eq!(t.sim.rot_x, Some(-2.5));
+    assert_eq!(t.sim.rot_y, Some(0.125));
+    assert_eq!(t.sim.rot_z, Some(10.0));
+    assert_eq!(t.sim.nose_on_ground, Some(true));
+    let m = Message::Telemetry(t.clone());
+    assert_eq!(encode(&m), line.to_vec());
+    // nose lifted: 0 → Some(false), not None
+    let up = tel(br#"{"n":8,"s":42,"sim":{"nose_gnd":0.0}}"#);
+    assert_eq!(up.sim.nose_on_ground, Some(false));
+    // absent → None (the PC agent doesn't send them yet)
+    let none = tel(br#"{"n":9,"s":42,"sim":{"ias":64.0}}"#);
+    assert_eq!((none.sim.brake_left, none.sim.rot_x, none.sim.nose_on_ground), (None, None, None));
+    // built from scratch, they round-trip too
+    let mut fresh = Telemetry { seq: 1, ..Default::default() };
+    fresh.sim.brake_left = Some(0.5);
+    fresh.sim.rot_z = Some(-3.25);
+    fresh.sim.nose_on_ground = Some(false);
+    round_trip(&[Message::Telemetry(fresh)]);
+}

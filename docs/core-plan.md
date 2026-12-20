@@ -53,6 +53,12 @@ How it runs:
   not "Option for everything": a plain number reads 0 when missing (`g` reads 1), a flag false, and only the
   fields Swift keeps optional (flight deck, cockpit switches) are `Option`. This keeps the feel port 1:1 with
   Swift. `serde` (de)serializes `SimData` as the wire's `"sim"` object.
+- Added 2026-12-20 for trim-feel (beyond SimLink.swift, which ignores them): `brake_left`/`brake_right`
+  (`brake_l`/`brake_r`, BRAKE LEFT/RIGHT POSITION, 0–1), `rot_x`/`rot_y`/`rot_z` (ROTATION VELOCITY BODY X/Y/Z,
+  deg/s: X pitch, Y yaw, Z roll), `nose_on_ground` (`nose_gnd`, GEAR IS ON GROUND:0, the centre gear). All
+  `Option`, raw MSFS values and signs, None when the PC doesn't send them. trim-sims' msfs.rs requests them; the
+  remote-desk PC agent (the Mac's source today) doesn't yet. Signs, and what index 0 is on a taildragger, still
+  need a live check.
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back
