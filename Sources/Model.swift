@@ -124,6 +124,10 @@ final class AppModel {
         didSet { UserDefaults.standard.set(feelSim, forKey: "trim.feelSim") }
     }
     /// The stick goes to the PC as a joystick (through PC Viewer), so MSFS can fly with it.
+    /// The POV mini stick also works the hat the PC sees (DCS's hat trims, MSFS's hat view). StickLink.thumbHat.
+    var thumbAsHat = UserDefaults.standard.object(forKey: "trim.thumbAsHat") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(thumbAsHat, forKey: "trim.thumbAsHat") }
+    }
     var sendStick = UserDefaults.standard.object(forKey: "trim.sendStick") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sendStick, forKey: "trim.sendStick"); if !sendStick { stickLink.release() } }
     }
@@ -214,7 +218,7 @@ final class AppModel {
             if let i = trail.firstIndex(where: { now - $0.t < 0.9 }), i > 0 { trail.removeFirst(i) }
         }
         tickForce(now: now)
-        if sendStick && c { stickLink.send(state, now: now, centreXY: flight.apFlying) }
+        if sendStick && c { stickLink.send(state, now: now, centreXY: flight.apFlying, thumbAsHat: thumbAsHat) }
         if leversToSim && sendStick && c { sendLevers(now: now) }
     }
 
