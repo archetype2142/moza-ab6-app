@@ -2,7 +2,6 @@
 //! on every change, runs the feel tick at most every 4 ms, and talks to the sims through the link.
 
 use crate::bindings::{merged, BindingEngine, Output};
-use crate::hold::{Hold, HoldIn};
 use crate::inner::Inner;
 use crate::types::*;
 use crate::{aircraft, travel};
@@ -10,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use trim_link::Link;
+use trim_feel::{DemoInput, Feel, FeelInput, Note, V2};
 use trim_proto::{Message, SimEvent, StickFrame};
 
 const FEEL_PERIOD: f64 = 0.004;
@@ -19,7 +19,10 @@ struct Loop {
     link: Option<Box<dyn Link>>,
     engine: BindingEngine,
     bound: (u64, String),
-    hold: Hold,
+    feel: Feel,
+    /// Each Start of a demo is a new run for trim-feel (the demo goes from none to some).
+    demo_run: u32,
+    demo_was: bool,
     prev_raw: StickState,
     connected: bool,
     last_feel: f64,
@@ -27,7 +30,6 @@ struct Loop {
     last_save: f64,
     stick_sent: Option<(StickFrame, f64)>,
     lever_sent: [Option<(i64, f64)>; 2],
-    dcs_last: f64,
     dcs_lines: u64,
 }
 
@@ -37,7 +39,9 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         link,
         engine: BindingEngine::default(),
         bound: (0, String::new()),
-        hold: Hold::default(),
+        feel: Feel::new(0x5452_494d),
+        demo_run: 0,
+        demo_was: false,
         prev_raw: StickState::default(),
         connected: false,
         last_feel: 0.0,
@@ -45,7 +49,6 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         last_save: 0.0,
         stick_sent: None,
         lever_sent: [None; 2],
-        dcs_last: f64::NEG_INFINITY,
         dcs_lines: 0,
     };
     while !l.me.stop.load(Ordering::SeqCst) {
@@ -214,9 +217,9 @@ impl Loop {
                     }
                     s.sim.airports.insert(a.icao.clone(), a);
                 }
-                Message::Ffb(_op) => {
-                    // DCS's own force feedback: trim-feel's DcsFfb takes these when it lands
-                    self.dcs_last = now;
+                Message::Ffb(line) => {
+                    // DCS's own force feedback: trim-feel's DcsFfb plays it
+                    self.feel.apply_ffb(now, &line);
                     self.dcs_lines += 1;
                 }
                 Message::Stick(_) | Message::Event(_) => {}
@@ -224,26 +227,47 @@ impl Loop {
         }
     }
 
-    /// The feel tick: the hold and the sim's push to the base, the travel finder, the stick and levers to the PC,
-    /// and the autopilot light.
-    fn feel(&mut self, now: f64, _dt: f64) {
+    /// The feel tick: trim-feel's force to the base, the travel finder, the stick and levers to the PC, and the
+    /// autopilot light.
+    fn feel(&mut self, now: f64, dt: f64) {
         let me = self.me.clone();
         let mut ap_change = None;
-        let (input, send_stick, frame, levers, want_force) = {
+        let (input, send_stick, levers) = {
             let mut s = me.lock();
             let fresh = s.sim.fresh(now);
-            let menu = s.sim.latest.as_ref().is_some_and(|d| d.menu);
-            s.live_now = s.settings.feel_sim && fresh && !menu;
-            s.dcs_active = now - self.dcs_last < 1.5;
-            // the autopilot has the stick: trim-feel's AP stick decides this when it lands
-            s.ap_flying = false;
-            // the live sim's push comes from trim-feel's Feel::tick when it lands; until then only the demo pushes
-            let live_push: Option<[f64; 2]> = None;
-            // the demo's force comes from trim-feel's flight model (DemoInput) when it lands
-            let sim = live_push;
-            let trim = s.trimmed().then(|| [s.settings.feel.center_x, s.settings.feel.center_y]);
-            let pos = [s.stick.normalized(0), s.stick.normalized(1)];
-            let input = HoldIn { now, pos, force_on: s.force_on, halted: s.halted(), connected: s.connected, trim, sim };
+            let demo = s.demo.as_ref().map(|d| DemoInput {
+                run: 0,
+                speed: d.speed,
+                load: d.load,
+                aoa: d.aoa,
+                stall: d.stall,
+                turb: d.turb,
+                gust: V2::from([d.gust_x, d.gust_y]),
+                jolt: V2::from([d.jolt_x, d.jolt_y]),
+                afterburner: d.afterburner,
+                guns_firing: d.guns_firing,
+                ghost: d.ghost,
+                ghost_target: d.ghost_target.as_ref().map(|g| V2::from([g.x, g.y])),
+            });
+            let profile = crate::aircraft::feel_for(&s.settings, &s.settings.aircraft);
+            let f = &s.settings.feel;
+            let input = FeelInput {
+                t: now,
+                dt: dt.min(0.03),
+                stick: [s.stick.normalized(0), s.stick.normalized(1)],
+                stick_raw: s.raw_xy,
+                sim: s.sim.latest.clone(),
+                sim_fresh: fresh,
+                settings: f.into(),
+                profile: (&profile).into(),
+                trim_point: [f.center_x, f.center_y],
+                force_on: s.force_on,
+                halted: s.halted(),
+                connected: s.connected,
+                feel_sim: s.settings.feel_sim,
+                ap_moves_stick: s.settings.ap_moves_stick,
+                demo,
+            };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);
             // the autopilot light follows the sim while data comes in, and goes back to normal when it stops
@@ -254,7 +278,6 @@ impl Loop {
                     ap_change = Some((b, want.unwrap_or(false)));
                 }
             }
-            let frame = s.connected.then(|| frame_of(&s.stick, s.ap_flying));
             let levers = (s.settings.levers_to_sim && s.settings.send_stick && s.connected).then(|| {
                 [(6usize, "THROTTLE_SET", s.settings.reverse_slider), (7, "MIXTURE_SET", s.settings.reverse_dial)]
                     .into_iter()
@@ -268,23 +291,77 @@ impl Loop {
                     })
                     .collect::<Vec<_>>()
             });
-            let want_force = (s.live_now || s.dcs_active) && !s.force_on && !s.halted() && s.connected;
-            (input, s.settings.send_stick, frame, levers, want_force)
+            (input, s.settings.send_stick, levers)
+        };
+        let mut input = input;
+        if input.demo.is_some() != self.demo_was {
+            self.demo_was = input.demo.is_some();
+            if self.demo_was {
+                self.demo_run += 1;
+            }
+        }
+        if let Some(d) = input.demo.as_mut() {
+            d.run = self.demo_run;
+        }
+        let out = self.feel.tick(&input);
+        if out.streaming {
+            me.device.stream(out.stream, out.hold);
+        } else if out.end_stream {
+            me.device.end_stream();
+        }
+        let mut notes = vec![];
+        let mut want_force = false;
+        for n in &out.notes {
+            match n {
+                Note::WantForceOn => want_force = true,
+                Note::Live(on) => crate::log(if *on { "feel: live sim force on" } else { "feel: live sim force off" }),
+                Note::AircraftTitle(_) => {} // the link's telemetry already picked the profile
+                Note::TookControl => notes.push("You have control. Fly it out from here.".to_string()),
+                Note::ShakeGuard => crate::log("feel: shake guard cut the force"),
+                Note::DemoStopped => notes.push(
+                    "Stopped: the stick started to oscillate, so Trim cut the force. Press Start to try again.".to_string(),
+                ),
+            }
+        }
+        let frame = {
+            let mut s = me.lock();
+            let st = &out.status;
+            s.force_now = out.force_now;
+            s.shake_guard = out.shake_guard;
+            s.live_now = st.live_now;
+            s.ap_flying = st.ap_flying;
+            s.dcs_active = st.dcs_active;
+            let p = &out.parts;
+            s.parts = [("hold/AP", p.held), ("bumps", p.bumps), ("effects", p.effects), ("jolt", p.jolt), ("total", p.total)]
+                .into_iter()
+                .map(|(n, v)| ForcePart { name: n.into(), x: v.x, y: v.y })
+                .collect();
+            let sim = out.sim_force.unwrap_or([0.0; 2]);
+            let seq = s.feel.notes_seq + u64::from(!notes.is_empty());
+            s.feel = crate::api::FeelStatus {
+                live_note: st.live_note.clone(),
+                ghost_on: st.ghost_on,
+                speed: st.speed,
+                load: st.load,
+                aoa: st.aoa,
+                stall: st.stall,
+                turb: st.turb,
+                buffet: st.buffet,
+                pitch_weight: st.pitch_weight,
+                roll_weight: st.roll_weight,
+                envelope: st.envelope,
+                sim_force_x: sim[0],
+                sim_force_y: sim[1],
+                notes: if notes.is_empty() { std::mem::take(&mut s.feel.notes) } else { notes },
+                notes_seq: seq,
+            };
+            s.feel_raw = out.status.clone();
+            want_force &= !s.force_on && !s.halted() && s.connected;
+            s.connected.then(|| frame_of(&s.stick, s.ap_flying))
         };
         if want_force {
             crate::log("force: on (live sim)");
             me.set_force(true);
-        }
-        let out = self.hold.tick(&input);
-        if let Some((push, hold)) = out.stream {
-            me.device.stream(push, hold);
-        } else if out.end_stream {
-            me.device.end_stream();
-        }
-        {
-            let mut s = me.lock();
-            s.force_now = out.force_now;
-            s.shake_guard = out.shake_guard;
         }
         if let Some((b, on)) = ap_change {
             me.ap_light(b, on);

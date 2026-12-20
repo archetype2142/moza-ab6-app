@@ -428,3 +428,19 @@ record! {
     /// One part of the force for the log and the readout, -1…1 per axis.
     pub struct ForcePart { pub name: String, pub x: f64, pub y: f64 }
 }
+
+// trim-feel has the same two settings types (without the FFI and serde derives the app's need)
+impl From<&FeelSettings> for trim_feel::FeelSettings {
+    fn from(f: &FeelSettings) -> Self {
+        trim_feel::FeelSettings { strength: f.strength, spring: f.spring, damper: f.damper, friction: f.friction,
+            inertia: f.inertia, center_x: f.center_x, center_y: f.center_y }
+    }
+}
+
+impl From<&SimFeel> for trim_feel::SimFeel {
+    fn from(f: &SimFeel) -> Self {
+        trim_feel::SimFeel { g_weight: f.g_weight, speed_weight: f.speed_weight, roll_share: f.roll_share,
+            turbulence: f.turbulence, buffet: f.buffet, guns: f.guns, ground: f.ground, engine: f.engine,
+            systems: f.systems, centring: f.centring, g_range: f.g_range, stall_on_warning: f.stall_on_warning }
+    }
+}

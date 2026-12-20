@@ -63,6 +63,55 @@ How it runs:
   writes the typed fields plus the unknown keys and the received form of unchanged values. Keys are sorted at every
   level, like the agent's serde_json; no `preserve_order` (cargo would unify it into every dependant). Typed
   numbers: FFB values as integers when whole (as ffb_win.rs), everything else as f64 (as sim_win.rs).
+
+### trim-feel (the heart; pure functions, deterministic)
+```rust
+pub struct FeelInput { pub t: f64, pub dt: f64, pub stick: [f64;2] /* -1..1, +right, +back, travel-shaped */,
+    pub stick_raw: [f64;2], pub sim: Option<SimData>, pub sim_fresh: bool, pub settings: FeelSettings,
+    pub profile: SimFeel, pub trim_point: [f64;2], pub force_on: bool, pub halted: bool,
+    pub connected: bool, pub feel_sim: bool, pub ap_moves_stick: bool, pub demo: Option<DemoInput> }
+pub struct FeelOutput { pub stream: [f64;2] /* -1..1 before strength */, pub hold: [f64;2] /* base torque units */,
+    pub streaming: bool, pub end_stream: bool, pub force_now: [f64;2], pub sim_force: Option<[f64;2]>,
+    pub dcs: Option<[f64;2]>, pub parts: Parts, pub notes: Vec<Note>, pub shake_guard: bool, pub status: Status }
+pub struct Feel { /* all filter and phase state, the DcsFfb, the shake guard */ }
+impl Feel { pub fn new(seed: u64) -> Self; pub fn tick(&mut self, i: &FeelInput) -> FeelOutput;
+    pub fn apply_ffb(&mut self, now: f64, op: &FfbOp) /* each DCS line as it arrives, same clock as t */;
+    pub fn flight_step(&mut self, i: &FeelInput); pub fn hold_step(&mut self, i: &FeelInput) -> FeelOutput /* tick's halves */ }
+pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* ForceFeedback.stream()'s split */
+```
+- (Changed by core-feel, 2026-12-20: `dcs_ffb` is gone: `Feel` owns the `DcsFfb`, because DCS's damper, inertia and
+  friction need the stick's speed and acceleration that only the mixer knows; feed it with `apply_ffb`. Added
+  `connected`, `feel_sim`, `ap_moves_stick` (the Swift reads them in the same tick) and `demo` (a Swift demo's state:
+  its force goes through the same `forces()`). Notes ask trim-core to act: `WantForceOn`, `AircraftTitle(title)` (pick
+  the profile), `TookControl`, `ShakeGuard`, `DemoStopped`, `Live(bool)`.)
+- Port **from Swift**, the newer source: `Fly/FlightSim.swift` (live branch, liveEffects, followAutopilot, forces),
+  `Model+Hold.swift` (trim hold, shake guard), `Model+Travel.swift`, `Fly/DCSForce.swift`, `Fly/AircraftFeel.swift`
+  (profiles). The demos' own flight model (`fly`, World3D) stays in Swift for now; only the live path moves.
+- Randomness (runway, engine roughness) comes from a seeded RNG, so replays are exact.
+- DCS FFB synthesis keeps its own small state machine (`DcsFfb`) fed `FfbOp`s, queried by `tick`.
+- `TravelLimits::shape` and the `TravelProbe` finder (a pure state machine trim-core drives) live here too.
+
+### trim-base (all writes to the base go through here)
+```rust
+pub trait StickInput { fn state(&self) -> StickState; fn reports_per_sec(&self) -> u32 }
+pub struct Base { … } // opens HID (hidapi) + serial (serialport)
+impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64;2], hold: [f64;2], strength: f64);
+  pub fn stop_all(&self); pub fn get(&self, p: BaseParam) -> Option<i32>; pub fn set(&self, p: BaseParam, v: i32) -> Result<()>;
+  pub fn led(&self, …); pub fn grip_light(&self, …); pub fn read_travel_settings(&self) -> TravelSettings }
+```
+- Port `Sources/Device/*` (HID PID reports, stream of three constant effects, effect recovery, Device Reset once per
+  launch, serial framing and checksum, settings, LEDs, grip lights) and reconcile with `windows/src/{hid,ffb,serial,base}.rs`.
+- **Safety blocklist, enforced in one function every serial write passes through:** never group 0x20 subcommand 15;
+  never write 0x82 or 0xC1 (calibration); never Device Control 0x02 (actuators off); only BaseParams and LED/grip
+  commands listed in docs/moza-protocol.md, with their documented widths and ranges; writes are read back. Unit tests
+  prove each blocked frame is refused.
+- HID PID layouts only from the AB6's own descriptor (docs/moza-protocol.md); no guessed reports.
+
+### trim-sims / trim-link
+- `trim-sims::msfs` (cfg windows): SimConnect → SimData, from `remote-desk/host/src/sim_win.rs` and `windows/src/sim.rs`.
+  `trim-sims::dcs`: UDP listener for the Export.lua packet (docs/dcs-contract.md §1).
+- `trim-link::{Local, Remote}` both implement `Link { fn poll(&mut self) -> Vec<Message>; fn send(&mut self, m: Message) }`.
+  Remote binds today's 47615/47617 and sends to 47616.
 - As built: `trim-sims::Sim { poll, event }`, `trim_sims::all()` (DCS on 47619, plus MSFS on Windows),
   `set_joy`, `set_logger`. `trim_link::Ingest` does SimLink.swift's duplicate drop (session/seq) and route keeping
   for both links, so `poll` hands out ready-to-use telemetry. `Remote::bind_ports(RemotePorts{..})` is for tests.
@@ -75,10 +124,15 @@ How it runs:
   `command(Command)`. UniFFI exports both for Swift.
 
 ### trim-replay
-- A recording format (JSONL, one line per tick: t, stick, sim, settings, profile, output) written by the Mac app
+- A recording format (JSONL: the Mac app's `Sources/Model+Record.swift` writes `cfg`, `sim`, `ffb` and `tick`
+  lines; core/trim-replay/FORMAT.md §1, read by `trim_replay::swift`) written by the Mac app
   today (a small `Record` switch in Swift) and by trim-core later.
 - Golden tests: replay a recording through trim-feel and compare each tick's output to what Swift produced, within
-  1e-6 for the deterministic parts; for the random parts compare RMS per 1 s window within 5%.
+  1e-6 for the deterministic parts; for the random parts compare RMS per 1 s window within 5%. (core-feel,
+  2026-12-20: 1 s / 5% holds only for the same RNG. Two independent noise sources differ by ~20% per 1 s window, so
+  Swift against Rust compares the geometric mean of the 1 s RMS ratios over 5 s within 30%. A Mac recording carries
+  FlightSim's whole force, not its parts, and FlightSim runs on its own timer, so the mixer is replayed exactly and
+  FlightSim's force statistically: see FORMAT.md §1.)
 - Recordings to collect: C172 start, taxi, takeoff, AP turn, landing; F/A-18 high-G turns and high speed; a DCS
   flight with relayed FFB. Synthetic recordings are fine for unit tests but are labelled synthetic and never sent to
   Trim's live ports.

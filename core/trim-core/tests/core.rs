@@ -194,3 +194,31 @@ fn teach_and_profiles_follow_commands() {
     assert_eq!(core.snapshot().active_profile, c.profiles[0].id);
     core.shutdown();
 }
+
+#[test]
+fn a_demo_drives_force_through_trim_feel() {
+    let dir = temp("demo");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    // the Hands-off demo: Trim flies the stick toward a target well off centre
+    let demo = DemoState {
+        speed: 170.0, load: 3.0, aoa: 6.0, stall: 0.0, turb: 0.0, gust_x: 0.0, gust_y: 0.0, jolt_x: 0.0, jolt_y: 0.0,
+        afterburner: false, guns_firing: false, ghost: true, ghost_target: Some(GhostTarget { x: 0.6, y: 0.0 }),
+    };
+    for _ in 0..40 {
+        core.command(Command::DemoForce { demo: Some(demo.clone()) });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let s = core.snapshot();
+    assert!(s.feel.ghost_on, "trim-feel took the demo's ghost pilot");
+    let (push, _) = dev.last_stream();
+    assert!(push[0] > 0.05, "the stick is pushed toward the target: {push:?}");
+    // Stop force: nothing more goes out, whatever the demo asks
+    core.command(Command::HaltForce);
+    wait();
+    assert!(core.snapshot().force_halted);
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}

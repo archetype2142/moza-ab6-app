@@ -20,9 +20,9 @@ pub const PRODUCTS: [u16; 2] = [0x1002, 0x1000]; // AB6, AB9
 /// One reading of the stick, as the base reports it.
 #[derive(Clone, Copy, PartialEq)]
 pub struct StickState {
-    /// X, Y, Z, Rx, Ry, Rz, Slider, Dial: 0ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦65535, 32767 is centre.
+    /// X, Y, Z, Rx, Ry, Rz, Slider, Dial: 0 to 65535, 32767 is centre.
     pub axes: [u16; 8],
-    /// 0ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦7 clockwise from up; None when centred.
+    /// 0 to 7 clockwise from up; None when centred.
     pub hat: Option<u8>,
     /// bit n = button n+1
     pub buttons: u128,
@@ -36,7 +36,7 @@ impl Default for StickState {
 }
 
 impl StickState {
-    /// -1ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦1 around centre. Pitch (axis 1): + is back, towards the pilot.
+    /// -1 to 1 around centre. Pitch (axis 1): + is back, towards the pilot.
     pub fn normalized(&self, axis: usize) -> f64 {
         (self.axes[axis] as f64 - 32767.5) / 32767.5
     }
@@ -261,7 +261,7 @@ impl Stick {
     }
 }
 
-/// Report 0x01: [id] [8 ÃƒÆ’Ã¢â‚¬â€ u16 axes] [hat:4 | buttonsÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦]. The hat sits in the low nibble of byte 17 and the 128
+/// Report 0x01: [id] [8 x u16 axes] [hat:4 | buttons...]. The hat sits in the low nibble of byte 17 and the 128
 /// button bits follow, starting at bit 4 of that byte.
 fn parse(r: &[u8]) -> StickState {
     let mut s = StickState::default();

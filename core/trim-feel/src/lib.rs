@@ -1,80 +1,312 @@
-//! The force engine (docs/core-plan.md §2 trim-feel): pure functions, deterministic, no I/O, clocks or threads.
+//! The force engine (docs/core-plan.md §2 trim-feel): pure, deterministic, no I/O, clocks or threads.
 //!
-//! SKELETON from core-proto-link: the public API of §2 with `todo!()` bodies. core-feel owns this crate and fills
-//! in every type below; the placeholder structs (FeelSettings, SimFeel, Parts, Note) are theirs to define.
+//! A line-by-line port of the Mac app's live force path, which wins wherever the older Windows port
+//! (`windows/src/{feel,force}.rs`) differs:
+//! - `flight`: Sources/Fly/FlightSim.swift (`tick`'s live decision, `follow`, `followAutopilot`, `liveEffects`,
+//!   `forces` with every branch, `springs`, `buffetLevel`)
+//! - `hold`: Sources/Model+Hold.swift (trim hold, envelope, shake guard) and ForceFeedback.swift `stream()`'s
+//!   hold-vs-strength split
+//! - `dcs`: Sources/Fly/DCSForce.swift (DCS FFB synthesis, fed `FfbOp`s)
+//! - `travel`: Sources/Model+Travel.swift (usable-travel shaping and the finder)
+//! - `profile`: Sources/Fly/AircraftFeel.swift and `SimFeel`/`FeelSettings`
+//!
+//! In the Mac app two timers drive this: FlightSim's (100 Hz) makes `simForce` and the input loop's `tickForce`
+//! (120 Hz) mixes it. [`Feel::tick`] runs both in that order on one clock; [`Feel::flight_step`] and
+//! [`Feel::hold_step`] are the two halves, for replaying recordings that captured the two loops separately.
 
+#![allow(clippy::manual_clamp)] // Swift's max(lo, min(hi, v)), kept as written
+
+pub mod dcs;
+pub mod flight;
+pub mod hold;
+pub mod profile;
+pub mod rng;
+pub mod travel;
+pub mod v2;
+
+pub use dcs::DcsFfb;
+pub use flight::{DemoInput, LiveFeel, Note, Parts};
+pub use hold::{magnitudes, mix, HoldState, StreamMagnitudes};
+pub use profile::{FeelSettings, SimFeel};
+pub use travel::{TravelLimits, TravelProbe, TravelStep};
 pub use trim_proto::{FfbOp, SimData};
+pub use v2::V2;
 
-/// The user's feel settings (strengths, centring, …). Placeholder: core-feel defines the fields.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FeelSettings {}
+use flight::{Flight, FlightIn};
+use hold::HoldIn;
+use rng::Rng;
+use serde::{Deserialize, Serialize};
 
-/// An aircraft's feel profile (Fly/AircraftFeel.swift). Placeholder: core-feel defines the fields.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SimFeel {}
-
-/// The force broken into its parts, for the log (hold, bumps, effects, jolt, engine…). Placeholder.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Parts {}
-
-/// Something the engine wants the UI or log to know. Placeholder.
+/// Everything one tick reads. The stick is the travel-shaped one; the clock is the caller's (seconds, any epoch,
+/// but the same one passed to [`Feel::apply_ffb`]).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Note {}
-
 pub struct FeelInput {
     pub t: f64,
     pub dt: f64,
-    /// −1…1, +right, +back.
+    /// −1…1, +right, +back (travel-shaped: `TravelLimits::shape`).
     pub stick: [f64; 2],
+    /// Before travel shaping (for the travel finder and the recording; the force itself never reads it).
     pub stick_raw: [f64; 2],
+    /// The newest packet (`SimLink.latest`), repeated between packets.
     pub sim: Option<SimData>,
+    /// The packet is under 0.6 s old (`SimLink.fresh`).
     pub sim_fresh: bool,
-    pub dcs_ffb: Option<[f64; 2]>,
     pub settings: FeelSettings,
     pub profile: SimFeel,
+    /// `feel.centerX/Y`: Trim's own trim point.
     pub trim_point: [f64; 2],
     pub force_on: bool,
+    /// Stop force (`forceHalted`).
     pub halted: bool,
+    /// The base is connected.
+    pub connected: bool,
+    /// "Feel the sim" (`model.feelSim`).
+    pub feel_sim: bool,
+    /// "Autopilot moves the stick" (`model.apMovesStick`).
+    pub ap_moves_stick: bool,
+    /// A Swift demo is flying (None in live use).
+    pub demo: Option<DemoInput>,
 }
 
+impl Default for FeelInput {
+    fn default() -> FeelInput {
+        FeelInput {
+            t: 0.0, dt: 0.01, stick: [0.0; 2], stick_raw: [0.0; 2], sim: None, sim_fresh: false,
+            settings: FeelSettings::default(), profile: SimFeel::default(), trim_point: [0.0; 2], force_on: true,
+            halted: false, connected: true, feel_sim: true, ap_moves_stick: true, demo: None,
+        }
+    }
+}
+
+/// What the screens and the force log read (FlightSim's published state and the values `dumpLive` writes).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    pub live_now: bool,
+    pub live_fresh: bool,
+    pub live: Option<LiveFeel>,
+    /// Why live force is held off (shake guard), for the MSFS page.
+    pub live_note: Option<String>,
+    /// The sim's autopilot is moving the stick (the stick's pitch and roll go to the PC as centred then).
+    pub ap_flying: bool,
+    pub ap_taken_over: bool,
+    pub ap_goal: V2,
+    pub ghost_on: bool,
+    pub takeover: f64,
+    pub takeover_note: String,
+    pub speed: f64,
+    pub load: f64,
+    pub aoa: f64,
+    pub stall: f64,
+    pub turb: f64,
+    pub buffet: f64,
+    /// The readout's weights: 1 + springs × 2.2.
+    pub pitch_weight: f64,
+    pub roll_weight: f64,
+    pub envelope: f64,
+    pub rolled: f64,
+    pub ground_level: f64,
+    pub engine_level: f64,
+    pub dcs_active: bool,
+    pub dcs_lines: u64,
+    pub dcs_running: usize,
+}
+
+/// One tick's result.
+#[derive(Clone, Debug, PartialEq)]
 pub struct FeelOutput {
-    /// −1…1 before strength.
+    /// −1…1 before strength (`f`, already enveloped).
     pub stream: [f64; 2],
-    /// Base torque units.
+    /// The trim hold, base torque units (`hf`).
     pub hold: [f64; 2],
+    /// Send the stream this tick (else, if `end_stream`, zero and stop it).
+    pub streaming: bool,
+    pub end_stream: bool,
+    /// `forceNow` = stream + hold, for display.
+    pub force_now: [f64; 2],
+    /// The flight force before the mixer (`simForce`), None when nothing flies.
+    pub sim_force: Option<[f64; 2]>,
+    /// What DCS's relayed effects asked for this tick.
+    pub dcs: Option<[f64; 2]>,
     pub parts: Parts,
     pub notes: Vec<Note>,
+    /// The shake guard is holding force off.
     pub shake_guard: bool,
+    pub status: Status,
+}
+
+/// What a recorded mixer sample fixes (see `Feel::hold_step_with`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MixFixed {
+    pub dt: Option<f64>,
+    pub sim_force: Option<[f64; 2]>,
+    pub live_now: bool,
+    /// Mix this DCS force (Some(None) = none) instead of the engine's own.
+    pub dcs: Option<Option<[f64; 2]>>,
 }
 
 /// All filter and phase state.
-pub struct Feel {}
+#[derive(Clone, Debug)]
+pub struct Feel {
+    rng: Rng,
+    flight: Flight,
+    hold: HoldState,
+    dcs: DcsFfb,
+    shake_guard_until: f64,
+    sim_force: Option<V2>,
+    notes: Vec<Note>,
+}
 
 impl Feel {
-    pub fn new(_seed: u64) -> Self {
-        todo!()
+    pub fn new(seed: u64) -> Feel {
+        Feel {
+            rng: Rng::new(seed),
+            flight: Flight::default(),
+            hold: HoldState::default(),
+            dcs: DcsFfb::new(),
+            shake_guard_until: 0.0,
+            sim_force: None,
+            notes: Vec::new(),
+        }
     }
 
-    pub fn tick(&mut self, _i: &FeelInput) -> FeelOutput {
-        todo!()
+    /// One DCS force-feedback line, as it arrives (same clock as `FeelInput::t`).
+    pub fn apply_ffb(&mut self, now: f64, op: &FfbOp) {
+        self.dcs.apply(now, op);
+    }
+
+    pub fn dcs(&self) -> &DcsFfb {
+        &self.dcs
+    }
+
+    /// What the last `flight_step` made: `simForce` and its parts (parts are zero when it made none).
+    pub fn last_flight(&self) -> (Option<[f64; 2]>, Parts) {
+        (self.sim_force.map(V2::arr), if self.sim_force.is_some() { self.flight.parts } else { Parts::default() })
+    }
+
+    /// The mixer's state, to start a replay from the middle of a session (a recording starts wherever the user
+    /// switched it on).
+    pub fn hold_state_mut(&mut self) -> &mut HoldState {
+        &mut self.hold
+    }
+
+    /// Live MSFS/DCS is driving the force (FlightSim.liveNow).
+    pub fn live_now(&self) -> bool {
+        self.flight.live_now
+    }
+
+    pub fn shake_guard_until(&self) -> f64 {
+        self.shake_guard_until
+    }
+
+    /// The flight half (FlightSim's tick) then the mixer half (the input loop's `tickForce`).
+    pub fn tick(&mut self, i: &FeelInput) -> FeelOutput {
+        self.flight_step(i);
+        self.hold_step(i)
+    }
+
+    /// FlightSim's tick: makes `simForce` from the sim (or the demo). Its notes come out of the next `hold_step`.
+    pub fn flight_step(&mut self, i: &FeelInput) {
+        let fi = FlightIn {
+            t: i.t,
+            dt: i.dt,
+            stick: i.stick.into(),
+            sim: i.sim.as_ref(),
+            fresh: i.sim_fresh,
+            feel_sim: i.feel_sim,
+            ap_moves_stick: i.ap_moves_stick,
+            connected: i.connected,
+            force_on: i.force_on,
+            halted: i.halted,
+            profile: &i.profile,
+            demo: i.demo.as_ref(),
+            hold_vel: self.hold.vel,
+            shake_guard_until: self.shake_guard_until,
+            dcs_active: self.dcs.active(i.t),
+        };
+        self.sim_force = self.flight.step(&fi, &mut self.rng, &mut self.notes);
+    }
+
+    /// The input loop's `tickForce`: the trim hold, the envelope, the shake guard and DCS, mixed with the last
+    /// `simForce`.
+    pub fn hold_step(&mut self, i: &FeelInput) -> FeelOutput {
+        self.hold_step_with(i, None)
+    }
+
+    /// `hold_step` with what a Swift recording's tick line fixes from outside: its dt, the `simForce` the Swift
+    /// FlightSim had made (from its own timer), and whether it was live. For replaying the mixer exactly.
+    pub fn hold_step_with(&mut self, i: &FeelInput, fixed: Option<MixFixed>) -> FeelOutput {
+        if let Some(m) = fixed {
+            self.sim_force = m.sim_force.map(V2::from);
+        }
+        // FlightSim calls model.setForce(true) as live begins, and the mixer sees it on the same sample
+        let force_on = i.force_on || (fixed.is_none() && i.connected && !i.halted && self.notes.contains(&Note::WantForceOn));
+        let o = self.hold.tick(
+            HoldIn {
+                now: i.t,
+                pos: i.stick.into(),
+                force_on,
+                halted: i.halted,
+                connected: i.connected,
+                trim_point: i.trim_point.into(),
+                live_now: fixed.map(|m| m.live_now).unwrap_or(self.flight.live_now),
+                sim_force: self.sim_force,
+                dcs: &mut self.dcs,
+                dt: fixed.and_then(|m| m.dt),
+                dcs_fixed: fixed.and_then(|m| m.dcs).map(|d| d.map(V2::from)),
+            },
+            &mut self.shake_guard_until,
+        );
+        let mut notes = std::mem::take(&mut self.notes);
+        if o.want_force_on && !notes.contains(&Note::WantForceOn) {
+            notes.push(Note::WantForceOn);
+        }
+        if o.shake_guard_fired {
+            notes.push(Note::ShakeGuard);
+        }
+        let f = &self.flight;
+        let sp = f.springs(&i.profile);
+        let status = Status {
+            live_now: f.live_now,
+            live_fresh: f.live_fresh,
+            live: f.live,
+            live_note: f.live_note.map(String::from),
+            ap_flying: f.ap_flying,
+            ap_taken_over: f.ap_taken_over,
+            ap_goal: f.ap_goal,
+            ghost_on: f.ghost_on,
+            takeover: f.takeover,
+            takeover_note: f.takeover_note.clone(),
+            speed: f.speed,
+            load: f.load,
+            aoa: f.aoa,
+            stall: f.stall,
+            turb: f.turb,
+            buffet: f.buffet_level(),
+            pitch_weight: 1.0 + sp.y * 2.2,
+            roll_weight: 1.0 + sp.x * 2.2,
+            envelope: self.hold.envelope,
+            rolled: f.rolled,
+            ground_level: f.ground_level,
+            engine_level: f.engine_level,
+            dcs_active: self.dcs.active(i.t),
+            dcs_lines: self.dcs.count(),
+            dcs_running: self.dcs.running_effects(),
+        };
+        FeelOutput {
+            stream: o.stream.arr(),
+            hold: o.hold.arr(),
+            streaming: o.streaming,
+            end_stream: o.end_stream,
+            force_now: o.force_now.arr(),
+            sim_force: self.sim_force.map(V2::arr),
+            dcs: o.dcs.map(V2::arr),
+            parts: if self.sim_force.is_some() { self.flight.parts } else { Parts::default() },
+            notes,
+            shake_guard: i.t < self.shake_guard_until,
+            status,
+        }
     }
 }
 
-/// DCS FFB synthesis: a small state machine fed `FfbOp`s, queried by `Feel::tick`.
-pub struct DcsFfb {}
-
-impl DcsFfb {
-    pub fn new() -> Self {
-        todo!()
-    }
-
-    pub fn apply(&mut self, _now: f64, _op: &FfbOp) {
-        todo!()
-    }
-}
-
-impl Default for DcsFfb {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[cfg(test)]
+mod tests;

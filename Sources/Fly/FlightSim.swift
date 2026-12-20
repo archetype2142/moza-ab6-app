@@ -178,7 +178,6 @@ final class FlightSim {
     /// The sim's autopilot is moving the stick right now.
     var apFlying: Bool { model?.apFlying ?? false }
     @ObservationIgnored private var demoSent = false
-    @ObservationIgnored private var coreGhost = false
     @ObservationIgnored var stick = SIMD2<Double>(0, 0)
     @ObservationIgnored var shakeView = SIMD2<Double>(0, 0)
 
@@ -200,20 +199,11 @@ final class FlightSim {
     @ObservationIgnored private var phaseT = 0.0
     @ObservationIgnored private var lastGun = 0.0
     @ObservationIgnored private var ghostStick = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var takeover = 0.0
-    /// The stick's speed smoothed over ~0.15 s: the engine's buzz averages out, a real grab doesn't.
-    @ObservationIgnored private var ghostVel = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var takeoverNote = "none"
-    @ObservationIgnored private var apAil = 0.0
-    @ObservationIgnored private var apElev = 0.0
-    @ObservationIgnored private var apGoal = SIMD2<Double>(0, 0)
     @ObservationIgnored private var ghostOn = false
     @ObservationIgnored private var lightningAt: [Double] = []
     @ObservationIgnored private var publishAt = 0.0
     @ObservationIgnored private var stallSeen = false
     @ObservationIgnored private var noteUntil = 0.0
-    @ObservationIgnored private var ghostPush = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var ghostI = SIMD2<Double>(0, 0)
     @ObservationIgnored private let audio = FlightAudio()
     @ObservationIgnored private var thunder = 0
     /// The demo's sound. Kept in trim-core's settings (`fly_sound`); the bridge copies it in.
@@ -272,10 +262,7 @@ final class FlightSim {
         stallSeen = false
         lightningAt = demo == .storm ? [39.5, 44.2, 47.0, 51.3] : []
         ghostOn = demo == .ghost
-        takeover = 0
         ghostStick = stick
-        ghostPush = .zero
-        ghostI = .zero
         running = true
         direct()
     }
@@ -318,14 +305,7 @@ final class FlightSim {
             if let len = demo.length, elapsed >= len { finish() } else { direct() }
         }
         if liveNow { follow(dt, model) } else if viewing || running { fly(dt, model) }
-        // the ghost pilot let go in the core (the pilot took the stick): the demo says so
         let fs = model.feelStatus
-        if running && ghostOn && coreGhost && !fs.ghostOn {
-            ghostOn = false
-            ghostTarget = nil
-            note("You have control. Fly it out from here.")
-        }
-        coreGhost = fs.ghostOn
         // the demo's flight goes to trim-core, which makes the force
         if running {
             model.bridge.send(.demoForce(demo: demoState(model)))
@@ -560,6 +540,8 @@ final class FlightSim {
             note("Stopped: the stick started to oscillate, so Trim cut the force. Press Start to try again.")
             return
         }
+        // the pilot took the stick from the Hands-off demo (or the autopilot)
+        if n.hasPrefix("You have control") { ghostOn = false; ghostTarget = nil }
         guard viewing || running else { return }
         note(n)
     }

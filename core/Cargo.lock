@@ -676,6 +676,7 @@ name = "trim-feel"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "trim-proto",
 ]
 
@@ -702,6 +703,7 @@ dependencies = [
  "serde",
  "serde_json",
  "trim-feel",
+ "trim-link",
  "trim-proto",
 ]
 

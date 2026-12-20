@@ -507,6 +507,7 @@ impl Base {
             },
             "calibration": s.calibration,
             "calibration_note": s.calibration_note,
+            "toggled": self.toggled.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect::<Vec<_>>(),
         })
     }
 }

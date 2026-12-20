@@ -70,6 +70,8 @@ pub struct State {
     pub shake_guard: bool,
     pub demo: Option<crate::api::DemoState>,
     pub feel: crate::api::FeelStatus,
+    /// trim-feel's own status, for the force log.
+    pub feel_raw: trim_feel::Status,
     pub live_now: bool,
     pub ap_flying: bool,
     pub dcs_active: bool,
@@ -114,6 +116,7 @@ impl State {
             shake_guard: false,
             demo: None,
             feel: Default::default(),
+            feel_raw: Default::default(),
             live_now: false,
             ap_flying: false,
             dcs_active: false,

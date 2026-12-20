@@ -14,7 +14,6 @@ mod base_adapter;
 pub mod bindings;
 pub mod device;
 pub mod forcelog;
-pub mod hold;
 mod inner;
 mod runloop;
 pub mod settings;

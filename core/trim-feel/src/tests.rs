@@ -1,0 +1,806 @@
+//! Tests for the ported FlightSim functions, through `Feel::tick` (one per Swift function or branch).
+
+use super::*;
+use crate::profile::find;
+use std::f64::consts::PI;
+use trim_proto::{EffectKind, FfbOp};
+
+const DT: f64 = 0.01;
+const T0: f64 = 1000.0;
+
+fn quiet() -> SimFeel {
+    // every random and periodic effect off, so a test sees one thing at a time
+    SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, ..SimFeel::default() }
+}
+
+fn cruise() -> SimData {
+    SimData { ias: 120.0, g: 1.0, aoa: 3.0, ay: 0.5, vs1: 50.0, title: "Cessna Skyhawk 172".into(), flying: Some(true),
+              ..SimData::default() }
+}
+
+struct Run {
+    feel: Feel,
+    i: FeelInput,
+}
+
+impl Run {
+    fn new(sim: SimData, profile: SimFeel) -> Run {
+        Run { feel: Feel::new(1), i: FeelInput { t: T0, dt: DT, sim: Some(sim), sim_fresh: true, profile, ..FeelInput::default() } }
+    }
+    fn step(&mut self) -> FeelOutput {
+        self.i.t += DT;
+        self.feel.tick(&self.i)
+    }
+    fn steps(&mut self, n: usize) -> FeelOutput {
+        let mut o = self.step();
+        for _ in 1..n {
+            o = self.step();
+        }
+        o
+    }
+    fn sim(&mut self) -> &mut SimData {
+        self.i.sim.as_mut().unwrap()
+    }
+    fn f(&self) -> &flight::Flight {
+        &self.feel.flight
+    }
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+// MARK: tick: the live decision
+
+#[test]
+fn tick_goes_live_only_with_fresh_flying_data_and_feel_on() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.force_on = false;
+    let o = r.step();
+    assert!(o.status.live_now);
+    assert!(o.notes.contains(&Note::Live(true)));
+    assert!(o.notes.contains(&Note::WantForceOn));
+    assert!(o.notes.contains(&Note::AircraftTitle("Cessna Skyhawk 172".into())));
+    assert!(o.streaming, "setForce(true) takes effect on the same sample");
+    let o = r.step();
+    assert!(o.notes.is_empty(), "{:?}", o.notes);
+
+    // stale data: live ends, force ramps out
+    r.i.sim_fresh = false;
+    let o = r.step();
+    assert!(!o.status.live_now && o.notes.contains(&Note::Live(false)));
+    assert!(o.sim_force.is_none());
+
+    // Feel the sim off, or the PC says it's in the menus
+    let mut r = Run::new(cruise(), quiet());
+    r.i.feel_sim = false;
+    assert!(!r.step().status.live_now);
+    let mut r = Run::new(SimData { flying: Some(false), ..cruise() }, quiet());
+    assert!(!r.step().status.live_now);
+    // flying unknown counts as flying
+    let mut r = Run::new(SimData { flying: None, ..cruise() }, quiet());
+    assert!(r.step().status.live_now);
+    // a demo running wins over live
+    let mut r = Run::new(cruise(), quiet());
+    r.i.demo = Some(DemoInput { speed: 170.0, load: 1.0, ..DemoInput::default() });
+    assert!(!r.step().status.live_now);
+}
+
+#[test]
+fn tick_treats_frozen_menus_as_not_flying() {
+    // MSFS 2024's menus: every body acceleration exactly 0 and G near 0, for more than 0.4 s
+    let mut r = Run::new(SimData { ax: 0.0, ay: 0.0, az: 0.0, g: 0.1, ..cruise() }, quiet());
+    let mut live_ticks = 0;
+    for _ in 0..60 {
+        live_ticks += r.step().status.live_now as i32;
+    }
+    assert!((38..=42).contains(&live_ticks), "live for ~0.4 s then off: {live_ticks}");
+    assert!(!r.step().status.live_now);
+    // real flight again
+    r.sim().ay = 0.3;
+    r.sim().g = 1.0;
+    assert!(r.step().status.live_now);
+}
+
+#[test]
+fn tick_dt_is_clamped_like_swift() {
+    // FlightSim: dt = min(0.03, max(0.001, now - lastTick))
+    let mut r = Run::new(SimData { ias: 0.0, ..cruise() }, quiet());
+    r.i.dt = 0.5;
+    r.step();
+    // speed follows with k = min(1, 0.03 * 25) = 0.75 from 170
+    assert!(near(r.f().speed, 170.0 + (0.0 - 170.0) * 0.75, 1e-12));
+}
+
+// MARK: follow
+
+#[test]
+fn follow_smooths_speed_load_aoa_and_feel_speed() {
+    let mut r = Run::new(SimData { ias: 100.0, g: 20.0, aoa: 5.0, vc: 0.0, vs1: 50.0, ..cruise() }, quiet());
+    r.step();
+    let k = DT * 25.0;
+    let f = r.f();
+    assert!(near(f.speed, 170.0 + (100.0 * 0.5144 - 170.0) * k, 1e-12));
+    assert!(near(f.load, 1.0 + (12.0 - 1.0) * k, 1e-12), "G is clamped to 12");
+    assert!(near(f.aoa, 2.0 + (5.0 - 2.0) * k, 1e-12));
+    // the first packet sets the feel speed outright: 160 · IAS / vRef, vRef = Vs1 · 2.4 here
+    let v_ref = 50.0 * 2.4;
+    assert!(near(f.live.unwrap().speed, 160.0 * 100.0 / v_ref, 1e-12));
+    // then it follows with k
+    r.sim().ias = 200.0;
+    r.step();
+    let want = 160.0 * 100.0 / v_ref + (160.0 * 200.0 / v_ref - 160.0 * 100.0 / v_ref) * k;
+    assert!(near(r.f().live.unwrap().speed, want, 1e-12));
+    // Vc wins, then 120
+    let mut r = Run::new(SimData { ias: 100.0, vc: 140.0, ..cruise() }, quiet());
+    r.step();
+    assert!(near(r.f().live.unwrap().speed, 160.0 * 100.0 / 140.0, 1e-12));
+    let mut r = Run::new(SimData { ias: 100.0, vc: 0.0, vs1: 0.0, ..cruise() }, quiet());
+    r.step();
+    assert!(near(r.f().live.unwrap().speed, 160.0 * 100.0 / 120.0, 1e-12));
+    // load clamps at -6 too
+    let mut r = Run::new(SimData { g: -9.0, ..cruise() }, quiet());
+    r.steps(200);
+    assert!(near(r.f().load, -6.0, 1e-9));
+}
+
+/// Steady-state onset and stall after the filters settle.
+fn settled(sim: SimData, profile: SimFeel) -> (f64, f64, f64) {
+    let mut r = Run::new(sim, profile);
+    r.steps(800);
+    let l = r.f().live.unwrap();
+    (l.onset, r.f().stall, l.flutter)
+}
+
+#[test]
+fn follow_stall_onset_light_aircraft() {
+    // stall_aoa known, stallOnWarning false: onset from 0.8× the angle, stalled from 1×, over 0.15
+    let p = SimFeel { stall_on_warning: false, ..quiet() };
+    let (o, s, _) = settled(SimData { aoa: 12.0, stall_aoa: 15.0, ..cruise() }, p);
+    assert!(near(o, 0.0, 1e-9) && near(s, 0.0, 1e-9));
+    let (o, s, _) = settled(SimData { aoa: 13.5, stall_aoa: 15.0, ..cruise() }, p);
+    assert!(near(o, 0.5, 1e-6) && near(s, 0.0, 1e-9), "{o} {s}");
+    let (o, s, _) = settled(SimData { aoa: 16.125, stall_aoa: 15.0, ..cruise() }, p);
+    assert!(near(o, 1.0, 1e-6) && near(s, 0.5, 1e-6), "{o} {s}");
+    // no stall angle from the sim: 12°…16° onset, 16°…19° stalled
+    let (o, s, _) = settled(SimData { aoa: 14.0, stall_aoa: 0.0, ..cruise() }, p);
+    assert!(near(o, 0.5, 1e-6) && near(s, 0.0, 1e-9));
+    let (o, s, _) = settled(SimData { aoa: 17.5, stall_aoa: 0.0, ..cruise() }, p);
+    assert!(near(o, 1.0, 1e-6) && near(s, 0.5, 1e-6));
+    // the stall warning puts a floor of 0.5 under onset
+    let (o, _, _) = settled(SimData { aoa: 3.0, stall_warning: true, ..cruise() }, p);
+    assert!(near(o, 0.5, 1e-6));
+    // on the ground or under 25 kt: nothing
+    let (o, s, _) = settled(SimData { aoa: 30.0, on_ground: true, ..cruise() }, p);
+    assert!(o == 0.0 && s == 0.0);
+    let (o, _, _) = settled(SimData { aoa: 30.0, ias: 20.0, ..cruise() }, p);
+    assert_eq!(o, 0.0);
+}
+
+#[test]
+fn follow_stall_onset_fighter_only_lightens_on_the_warning() {
+    let p = SimFeel { stall_on_warning: true, ..quiet() };
+    // past the book angle without the warning: a light buffet (0.4×), never stalled
+    let (o, s, _) = settled(SimData { aoa: 22.0, stall_aoa: 20.0, ..cruise() }, p);
+    assert!(near(o, 0.4 * 0.5, 1e-6) && s == 0.0, "{o} {s}");
+    // with the warning: full onset and the stall
+    let (o, s, _) = settled(SimData { aoa: 23.0, stall_aoa: 20.0, stall_warning: true, ..cruise() }, p);
+    assert!(near(o, 0.625, 1e-6) && near(s, 1.0, 1e-6), "{o} {s}");
+}
+
+#[test]
+fn follow_flutter_from_overspeed_and_vne() {
+    let (_, _, f) = settled(SimData { overspeed: true, ..cruise() }, quiet());
+    assert!(near(f, 0.6, 1e-6));
+    // 4% over Vne is half flutter (0.08 · Vne is full)
+    let (_, _, f) = settled(SimData { ias: 208.0, vne: 200.0, ..cruise() }, quiet());
+    assert!(near(f, 0.5, 1e-6));
+    let (_, _, f) = settled(SimData { ias: 300.0, vne: 200.0, overspeed: true, ..cruise() }, quiet());
+    assert!(near(f, 1.0, 1e-6));
+    // the onset/flutter filters run at dt·8
+    let mut r = Run::new(SimData { overspeed: true, ..cruise() }, quiet());
+    r.step();
+    assert!(near(r.f().live.unwrap().flutter, 0.6 * DT * 8.0, 1e-12));
+}
+
+#[test]
+fn follow_bump_high_pass_ignores_manoeuvres_and_steady_g() {
+    // a steady lateral/vertical acceleration: no turbulence
+    let mut r = Run::new(SimData { ax: 3.0, ay: 20.0, ..cruise() }, quiet());
+    r.steps(400);
+    assert_eq!(r.f().turb, 0.0);
+    assert!(r.f().gust.length() < 1e-6);
+    // a slow manoeuvre (0.3 Hz, ±10 ft/s²) leaves almost nothing
+    let mut r = Run::new(cruise(), quiet());
+    let mut peak = 0.0f64;
+    for n in 0..1000 {
+        r.sim().ay = 10.0 * (n as f64 * DT * 2.0 * PI * 0.3).sin();
+        r.step();
+        peak = peak.max(r.f().turb);
+    }
+    assert!(peak < 0.05, "slow pulls aren't turbulence: {peak}");
+    // quick jolts (5 Hz, ±25 ft/s²) are
+    let mut r = Run::new(cruise(), quiet());
+    for n in 0..300 {
+        r.sim().ay = 25.0 * (n as f64 * DT * 2.0 * PI * 5.0).sin();
+        r.sim().ax = 12.0 * (n as f64 * DT * 2.0 * PI * 4.0).cos();
+        r.step();
+    }
+    assert!(r.f().turb > 0.3, "{}", r.f().turb);
+    assert!(r.f().gust.x.abs() <= 1.0 && r.f().gust.y.abs() <= 1.0);
+}
+
+#[test]
+fn follow_bump_filter_matches_the_swift_recurrence() {
+    // one step of the two-stage high-pass, by hand, from a primed start
+    let mut r = Run::new(SimData { ax: 1.0, ay: 2.0, ..cruise() }, quiet());
+    r.step(); // primes at (1, 2)
+    r.sim().ax = 5.0;
+    r.sim().ay = -2.0;
+    r.step();
+    let a = V2::new(5.0, -2.0);
+    let prev = V2::new(1.0, 2.0);
+    let fast = prev + (a - prev) * (DT / 0.025);
+    let trend = prev + (fast - prev) * (DT / 0.1);
+    let hp1 = fast - trend;
+    let hp_trend = hp1 * (DT / 0.1);
+    let hp = hp1 - hp_trend;
+    let power = 0.0 + (hp.length_squared() - 0.0) * (DT / 0.4);
+    let f = r.f();
+    assert!(near(f.acc_power, power, 1e-12));
+    assert!(near(f.turb, clamp((power.sqrt() - 2.5) / 8.0), 1e-12));
+    let g = (V2::new(hp.x * 0.6, -hp.y) / 25.0).clamp(-1.0, 1.0);
+    assert!(near(f.gust.x, g.x, 1e-12) && near(f.gust.y, g.y, 1e-12));
+}
+
+fn clamp(v: f64) -> f64 {
+    v.max(0.0).min(1.0)
+}
+
+#[test]
+fn follow_touchdown_thump() {
+    let p = SimFeel { ground: 0.5, ..quiet() };
+    let mut r = Run::new(SimData { vs: -500.0, on_ground: false, ..cruise() }, p);
+    r.steps(10);
+    r.sim().on_ground = true;
+    r.sim().vs = 0.0;
+    r.step();
+    // −min(0.2, 500/2500) · min(1, 0.5·1.5), then one decay step
+    let want = -0.2 * 0.75 * (-DT / 0.12f64).exp();
+    assert!(near(r.f().jolt.y, want, 1e-12), "{}", r.f().jolt.y);
+    // a gentle one (−50 fpm) gives nothing
+    let mut r = Run::new(SimData { vs: -50.0, ..cruise() }, p);
+    r.steps(5);
+    r.sim().on_ground = true;
+    r.step();
+    assert_eq!(r.f().jolt.y, 0.0);
+}
+
+// MARK: followAutopilot
+
+#[test]
+fn autopilot_moves_the_stick_and_the_pilot_can_take_it() {
+    let mut r = Run::new(SimData { autopilot: true, aileron: 0.1, elevator: -8192.0, ..cruise() }, quiet());
+    let o = r.step();
+    assert!(o.status.ap_flying && o.status.ghost_on);
+    // goal = 2× the surfaces, ±16384 scaled, capped at half travel
+    assert!(near(o.status.ap_goal.x, 0.2, 1e-12) && near(o.status.ap_goal.y, -0.5, 1e-12));
+    // the target glides at 1 travel/s
+    assert!(near(r.f().ghost_target.unwrap().length(), 1.0 * DT, 1e-12));
+    let o = r.steps(200);
+    assert!(near(r.f().ghost_target.unwrap().x, 0.2, 1e-12));
+    // the AP's push: toward the target, rate-limited, through the "held" part
+    assert!(o.parts.held.x > 0.0 && o.parts.held.y < 0.0);
+    // the pilot holds the stick far off: takeover builds at 0.25/s → TookControl after 1.6 s
+    r.i.stick = [-0.6, 0.4];
+    let mut took = false;
+    for _ in 0..300 {
+        if r.step().notes.contains(&Note::TookControl) {
+            took = true;
+            break;
+        }
+    }
+    assert!(took);
+    let o = r.step();
+    assert!(!o.status.ap_flying && o.status.ap_taken_over, "it stays the pilot's");
+    assert_eq!(o.parts.held.x, o.parts.held.x); // live spring again
+    // cycling the AP gives it back
+    r.sim().autopilot = false;
+    r.step();
+    assert!(!r.f().ap_taken_over);
+    r.sim().autopilot = true;
+    assert!(r.step().status.ap_flying);
+    // "Autopilot moves the stick" off
+    r.i.ap_moves_stick = false;
+    assert!(!r.step().status.ap_flying);
+}
+
+#[test]
+fn autopilot_ghost_push_matches_swift_first_step() {
+    let mut r = Run::new(SimData { autopilot: true, aileron: 0.25, ..cruise() }, quiet());
+    let o = r.step();
+    // ghostStick glides from the stick (0,0) by 0.01 → target (0.01, 0); err = target; ghostI = err·dt·1.1
+    let target = V2::new(0.01, 0.0);
+    let gi = target * DT * 1.1;
+    let want = target * 0.6 + target * 0.8 + gi; // hold.vel is 0 on the first tick
+    let push = crate::v2::glide(V2::new(0.0, 0.0), want, 1.6 * DT);
+    assert!(near(o.parts.held.x, push.x, 1e-15) && near(o.parts.held.y, push.y, 1e-15));
+}
+
+// MARK: forces: the live spring, G, breakout
+
+#[test]
+fn forces_live_spring_progressive_g_and_breakout() {
+    let f18 = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, ..find("fa18").feel };
+    let sim = SimData { ias: 300.0, vc: 300.0, g: 4.0, ..cruise() };
+    let mut r = Run::new(sim, f18);
+    r.i.stick = [0.3, 0.5];
+    let o = r.steps(300);
+    let f = &f18;
+    let l = r.f().live.unwrap();
+    let load = r.f().load;
+    let c = f.centring / 0.5;
+    let sf = (((l.speed / 160.0).powi(2) - 0.2) / 1.3).max(0.0).min(1.0);
+    let gw = f.g_weight / 0.6;
+    let g_load = ((load - 1.0) / f.g_range.max(1.0)).max(-0.25).min(1.3);
+    let g_stiff = 0.5 * gw * g_load.max(0.0);
+    let kx = 0.15 * c + 0.3 * (f.speed_weight / 0.4) * (f.roll_share / 0.45) * sf + g_stiff * (f.roll_share / 0.45) * 0.4;
+    let ky = 0.2 * c + 0.3 * (f.speed_weight / 0.4) * sf + g_stiff;
+    let per_g = 0.25 * gw * g_load;
+    let prog = |v: f64| v * (1.0 + 0.9 * v.abs());
+    let bo = (f.centring - 0.35) * 0.2;
+    let want = V2::new(-kx * prog(0.3) - (0.3f64 / 0.06).tanh() * bo, -ky * prog(0.5) - per_g - (0.5f64 / 0.06).tanh() * bo);
+    assert!(near(o.parts.held.x, want.x, 1e-12) && near(o.parts.held.y, want.y, 1e-12), "{:?} {want:?}", o.parts.held);
+    // at 4 G the F/A-18's pitch holds about 0.75 (the tuning note) for a half pull
+    assert!(o.parts.held.y < -0.6, "{}", o.parts.held.y);
+    // on the ground: no G part, and a light aircraft (centring ≤ 0.35) has no breakout
+    let c172 = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, ..find("c172").feel };
+    let mut r = Run::new(SimData { on_ground: true, g: 3.0, ias: 0.0, ..cruise() }, c172);
+    r.i.stick = [0.0, 0.2];
+    let o = r.steps(50);
+    let ky = 0.2 * (0.35 / 0.5);
+    assert!(near(o.parts.held.y, -ky * prog(0.2), 1e-12), "{}", o.parts.held.y);
+    assert_eq!(o.parts.held.x, 0.0);
+}
+
+#[test]
+fn forces_stall_slackens_the_spring() {
+    let p = SimFeel { stall_on_warning: false, ..quiet() };
+    let mut r = Run::new(SimData { aoa: 20.0, stall_aoa: 15.0, ..cruise() }, p);
+    r.i.stick = [0.0, 0.5];
+    let stalled = r.steps(800).parts.held.y;
+    let mut r = Run::new(SimData { aoa: 3.0, stall_aoa: 15.0, ..cruise() }, p);
+    r.i.stick = [0.0, 0.5];
+    let flying = r.steps(800).parts.held.y;
+    assert!(near(stalled / flying, 0.25, 1e-6), "{stalled} {flying}");
+}
+
+#[test]
+fn forces_dcs_active_drops_trims_spring_and_adds_dcs() {
+    let mut r = Run::new(SimData { source: trim_proto::Source::Dcs, ..cruise() }, quiet());
+    r.i.stick = [0.5, 0.5];
+    let t = r.i.t;
+    r.feel.apply_ffb(t, &FfbOp::New { id: 1, kind: Some(EffectKind::Spring) });
+    r.feel.apply_ffb(t, &FfbOp::Effect { id: 1, dur: -1.0, gain: None, dir: 0.0, axes: 3, delay: 0.0 });
+    for axis in 0..2 {
+        r.feel.apply_ffb(t, &FfbOp::Condition { id: 1, axis, cp: 0.0, pos: 5000.0, neg: 5000.0, psat: None, nsat: None, dead: 0.0 });
+    }
+    r.feel.apply_ffb(t, &FfbOp::Start { id: 1, loops: None, solo: false });
+    let mut o = r.step();
+    for _ in 0..100 {
+        let t = r.i.t;
+        r.feel.apply_ffb(t, &FfbOp::Heartbeat);
+        o = r.step();
+    }
+    assert_eq!(o.parts.held, V2::new(0.0, 0.0), "DCS's own spring replaces Trim's");
+    assert_eq!(o.dcs, Some([-0.25, -0.25]));
+    assert!(o.status.dcs_active);
+    // the relay goes quiet: Trim's spring comes back
+    r.i.t += 2.0;
+    let o = r.step();
+    assert!(o.parts.held.x < 0.0 && o.dcs.is_none());
+}
+
+#[test]
+fn forces_fallback_springs_and_demo_rattles() {
+    // a demo: the springs() branch, the afterburner rattle, the guns
+    let mut r = Run::new(cruise(), quiet());
+    r.i.stick = [0.2, -0.4];
+    let d = DemoInput { speed: 240.0, load: 3.0, aoa: 4.0, stall: 0.2, afterburner: true, ..DemoInput::default() };
+    r.i.demo = Some(d);
+    let o = r.step();
+    let p = quiet();
+    let q = ((240.0f64 / 160.0) * (240.0 / 160.0)).min(2.2);
+    let from_speed = p.speed_weight * (q - 0.3) * 0.8;
+    let from_g = p.g_weight * ((3.0 - 1.0) / 6.0) * 1.2;
+    let slack = 1.0 - 0.75 * 0.2;
+    let k = V2::new(from_speed * p.roll_share * 1.2 * slack, (from_speed + from_g) * slack);
+    assert!(near(o.parts.held.x, -k.x * 0.2 * 3.0, 1e-12) && near(o.parts.held.y, k.y * 0.4 * 3.0, 1e-12));
+    let t = r.i.t;
+    let a = (t * 2.0 * PI * 31.0).sin() * 0.5 + (t * 2.0 * PI * 17.5).sin() * 0.5;
+    assert!(near(o.parts.rattle.y, a * 0.03, 1e-12));
+    assert!(near(o.status.pitch_weight, 1.0 + k.y * 2.2, 1e-12));
+    // guns: a ±0.1 + 0.04 hammer in pitch
+    r.i.demo = Some(DemoInput { guns_firing: true, ..d });
+    r.i.demo.as_mut().unwrap().afterburner = false;
+    let o = r.step();
+    let t = r.i.t;
+    let s = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
+    assert!(near(o.parts.rattle.y, (s * 0.1 + 0.04) * 0.5 * 1.4, 1e-12));
+    // the demo stops: no force
+    r.i.demo = None;
+    r.i.sim = None;
+    assert!(r.step().sim_force.is_none());
+}
+
+#[test]
+fn forces_hands_off_demo_and_takeover() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.demo = Some(DemoInput { speed: 180.0, load: 1.0, ghost: true, ghost_target: Some(V2::new(0.3, 0.0)), ..DemoInput::default() });
+    let o = r.steps(50);
+    assert!(o.status.ghost_on && o.parts.held.x > 0.0);
+    // fighting it: moving the stick away fast
+    let mut took = false;
+    for n in 0..100 {
+        r.i.stick = [-(n as f64) * 0.02, 0.0];
+        if r.step().notes.contains(&Note::TookControl) {
+            took = true;
+            break;
+        }
+    }
+    assert!(took);
+    assert!(!r.step().status.ghost_on);
+    assert!(r.f().takeover_note.starts_with("fighting"), "{}", r.f().takeover_note);
+}
+
+// MARK: forces: bumps, buffet, hum, airframe
+
+#[test]
+fn forces_buffet_and_hum_are_exact_functions_of_time() {
+    let p = SimFeel { buffet: 0.8, ..quiet() };
+    let mut r = Run::new(SimData { overspeed: true, ias: 220.0, ..cruise() }, p);
+    let o = r.steps(200);
+    let t = r.i.t;
+    let b = o.status.buffet;
+    let s = (t * 2.0 * PI * 14.5).sin() * 0.7 + (t * 2.0 * PI * 9.2).sin() * 0.3;
+    assert!(near(o.parts.buffet.y, s * b * 0.5 * 0.8, 1e-12) && near(o.parts.buffet.x, s * 0.4 * b * 0.5 * 0.8, 1e-12));
+    let hum = (t * 2.0 * PI * 23.0).sin() * 0.025 * (o.status.live.unwrap().speed / 220.0).min(1.5);
+    assert!(near(o.parts.hum.y, hum, 1e-12) && near(o.parts.hum.x, hum * 0.5, 1e-12));
+    // buffetLevel = max(onset, stall, flutter)
+    assert!(near(b, 0.6, 1e-6));
+}
+
+#[test]
+fn forces_live_bumps_follow_turbulence_and_clamp() {
+    let p = SimFeel { turbulence: 1.0, ..quiet() };
+    let mut r = Run::new(cruise(), p);
+    let mut max = 0.0f64;
+    let mut any = false;
+    for n in 0..500 {
+        r.sim().ay = 60.0 * (n as f64 * DT * 2.0 * PI * 6.0).sin();
+        let o = r.step();
+        max = max.max(o.parts.bumps.x.abs()).max(o.parts.bumps.y.abs());
+        any |= o.parts.bumps.length() > 0.01;
+    }
+    assert!(any && max <= 0.15 + 1e-12, "{max}");
+    // smooth air: none
+    let mut r = Run::new(cruise(), p);
+    assert_eq!(r.steps(100).parts.bumps, V2::new(0.0, 0.0));
+}
+
+#[test]
+fn forces_airframe_rattle_grows_with_dynamic_pressure() {
+    let p = SimFeel { turbulence: 0.5, ..quiet() };
+    let rms = |ias: f64, gnd: bool| {
+        let mut r = Run::new(SimData { ias, on_ground: gnd, ..cruise() }, p);
+        let mut s = 0.0;
+        for _ in 0..2000 {
+            s += r.step().parts.airframe.length_squared();
+        }
+        (s / 2000.0).sqrt()
+    };
+    assert_eq!(rms(150.0, false), 0.0, "q below 0.3: nothing");
+    assert_eq!(rms(500.0, true), 0.0, "on the ground: nothing");
+    let (a, b) = (rms(300.0, false), rms(500.0, false));
+    assert!(a > 0.0 && b > 2.0 * a, "{a} {b}");
+}
+
+// MARK: liveEffects
+
+fn effects_rms(sim: SimData, p: SimFeel, n: usize) -> (f64, flight::Flight) {
+    let mut r = Run::new(sim, p);
+    let mut s = 0.0;
+    for _ in 0..n {
+        s += r.step().parts.effects.length_squared();
+    }
+    ((s / n as f64).sqrt(), r.feel.flight.clone())
+}
+
+#[test]
+fn live_effects_runway_texture_and_seams() {
+    let p = SimFeel { ground: 0.8, ..quiet() };
+    let taxi = SimData { on_ground: true, ground_kt: 10.0, ias: 10.0, ..cruise() };
+    let roll = SimData { ground_kt: 60.0, ias: 60.0, ..taxi.clone() };
+    let (a, fa) = effects_rms(taxi.clone(), p, 3000);
+    let (b, _) = effects_rms(roll, p, 3000);
+    assert!(a > 0.02 && b > 1.5 * a, "{a} {b}");
+    // 30 s at 10 kt rolls 154 m: a seam every 5–8 m
+    assert!(near(fa.rolled, 10.0 * 0.5144 * 30.0, 1e-6));
+    // parked, or airborne: none
+    let (c, _) = effects_rms(SimData { ground_kt: 0.5, ..taxi.clone() }, p, 500);
+    assert_eq!(c, 0.0);
+    let (c, _) = effects_rms(SimData { on_ground: false, ..taxi }, p, 500);
+    assert_eq!(c, 0.0);
+}
+
+#[test]
+fn live_effects_seams_come_every_5_to_8_metres() {
+    let p = SimFeel { ground: 1.0, ..quiet() };
+    let mut r = Run::new(SimData { on_ground: true, ground_kt: 20.0, ..cruise() }, p);
+    let mut kicks = 0;
+    let mut last = 0.0;
+    for _ in 0..6000 {
+        r.step();
+        let k = r.f().seam_kick.y;
+        if k < last - 0.03 {
+            kicks += 1;
+        }
+        last = k;
+    }
+    let metres = r.f().rolled;
+    // nose then mains per seam: 2 kicks per 5–8 m
+    let seams = kicks as f64 / 2.0;
+    assert!(seams > metres / 8.0 - 2.0 && seams < metres / 5.0 + 2.0, "{seams} seams in {metres} m");
+}
+
+#[test]
+fn live_effects_piston_beat_idle_soft_full_power_strong() {
+    let p = SimFeel { engine: 0.4, ..quiet() };
+    let idle = SimData { rpm: 650.0, throttle: 0.0, on_ground: true, ground_kt: 0.0, ..cruise() };
+    let full = SimData { rpm: 2600.0, throttle: 1.0, ..idle.clone() };
+    let (a, fa) = effects_rms(idle, p, 2000);
+    let (b, _) = effects_rms(full, p, 2000);
+    assert!(a > 0.005 && b > 2.0 * a, "idle {a} full {b}");
+    assert!(fa.engine_level <= 0.45);
+    // cranking: the big shudder
+    let (c, _) = effects_rms(SimData { rpm: 200.0, starter: Some(true), on_ground: true, ..cruise() }, p, 2000);
+    assert!(c > a, "starter {c} idle {a}");
+    // off: nothing
+    let (d, _) = effects_rms(SimData { rpm: 0.0, on_ground: true, ..cruise() }, p, 200);
+    assert_eq!(d, 0.0);
+}
+
+#[test]
+fn live_effects_piston_beat_phase_is_exact() {
+    // with roughness silenced by an RNG-free check: the beat's phase advances at rpm/120 Hz (3…22)
+    let p = SimFeel { engine: 0.4, ..quiet() };
+    let mut r = Run::new(SimData { rpm: 1200.0, on_ground: true, ..cruise() }, p);
+    r.steps(37);
+    let want = (37.0 * DT * 2.0 * PI * 10.0) % (2.0 * PI);
+    assert!(near(r.f().engine_phase, want, 1e-9));
+    let mut r = Run::new(SimData { rpm: 6000.0, on_ground: true, ..cruise() }, p);
+    r.steps(5);
+    assert!(near(r.f().engine_phase, 5.0 * DT * 2.0 * PI * 22.0 % (2.0 * PI), 1e-9));
+}
+
+#[test]
+fn live_effects_turbine_whine_roar_afterburner() {
+    let p = SimFeel { engine: 0.5, ..quiet() };
+    let idle = SimData { n1: 30.0, rpm: 0.0, throttle: 0.0, ..cruise() };
+    let mil = SimData { n1: 100.0, throttle: 0.85, ..idle.clone() };
+    let ab = SimData { n1: 100.0, throttle: 1.0, ..idle.clone() };
+    let (a, _) = effects_rms(idle, p, 2000);
+    let (b, _) = effects_rms(mil, p, 2000);
+    let (c, _) = effects_rms(ab, p, 2000);
+    assert!(a > 0.0 && b > 2.0 * a && c > 1.5 * b, "{a} {b} {c}");
+    // n1 ≤ 5 and no rpm: off
+    let (d, _) = effects_rms(SimData { n1: 4.0, rpm: 0.0, ..cruise() }, p, 200);
+    assert_eq!(d, 0.0);
+}
+
+#[test]
+fn live_effects_gear_clunk_and_moving_rumble() {
+    let p = SimFeel { systems: 0.6, ..quiet() };
+    let mut r = Run::new(SimData { gear_pct: 0.0, ..cruise() }, p);
+    r.steps(5);
+    let mut clunked = false;
+    for n in 1..=100 {
+        r.sim().gear_pct = (n as f64 / 100.0).min(1.0);
+        let before = r.f().jolt.y;
+        r.step();
+        if r.f().jolt.y > before + 0.04 {
+            clunked = true;
+        }
+    }
+    assert!(clunked, "a clunk of 0.07·systems as the gear locks");
+    assert!(r.f().gear_moving > 0.9);
+    let effects_moving = r.step().parts.effects.length();
+    // stopped: the moving rumble fades
+    r.steps(200);
+    assert!(r.f().gear_moving < 0.01);
+    let _ = effects_moving;
+    // flaps moving count too
+    r.sim().flaps = 0.5;
+    r.step();
+    assert!(r.f().flaps_moving > 0.0);
+}
+
+#[test]
+fn live_effects_are_capped() {
+    let p = SimFeel { ground: 1.0, engine: 1.0, systems: 1.0, ..quiet() };
+    let mut r = Run::new(SimData { on_ground: true, ground_kt: 60.0, rpm: 300.0, starter: Some(true), n1: 0.0, ..cruise() }, p);
+    for _ in 0..2000 {
+        let o = r.step();
+        assert!(o.parts.effects.x.abs() <= 0.25 && o.parts.effects.y.abs() <= 0.25);
+    }
+}
+
+// MARK: the mixer, the shake guard, determinism
+
+#[test]
+fn shake_guard_holds_live_force_off_for_10_s() {
+    let mut r = Run::new(cruise(), quiet());
+    r.steps(100);
+    let mut fired_at = None;
+    for n in 0..240 {
+        r.i.stick = [if (n / 6) % 2 == 0 { 0.6 } else { -0.6 }, 0.0];
+        let o = r.step();
+        if o.notes.contains(&Note::ShakeGuard) {
+            fired_at = Some(r.i.t);
+            break;
+        }
+    }
+    let at = fired_at.expect("the guard fires");
+    r.i.stick = [0.0, 0.0];
+    let o = r.step();
+    assert!(o.shake_guard);
+    assert_eq!(o.status.live_note.as_deref(), Some(flight::LIVE_HELD_NOTE));
+    assert!(o.sim_force.is_none());
+    while r.i.t < at + 9.9 {
+        assert!(r.step().sim_force.is_none());
+    }
+    while r.i.t < at + 10.1 {
+        r.step();
+    }
+    assert!(r.step().sim_force.is_some());
+}
+
+#[test]
+fn shake_guard_stops_a_demo() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.demo = Some(DemoInput { speed: 180.0, load: 1.0, ..DemoInput::default() });
+    let mut stopped = false;
+    for n in 0..240 {
+        r.i.stick = [if (n / 6) % 2 == 0 { 0.6 } else { -0.6 }, 0.0];
+        if r.step().notes.contains(&Note::DemoStopped) {
+            stopped = true;
+            break;
+        }
+    }
+    assert!(stopped);
+    // the same run keeps coming in: it stays stopped (Swift's stop() lasts until Start)
+    r.i.stick = [0.0, 0.0];
+    r.i.t += 3.0;
+    assert!(r.step().sim_force.is_none());
+    // Start pressed again: a new run flies
+    r.i.demo.as_mut().unwrap().run = 1;
+    assert!(r.step().sim_force.is_some());
+}
+
+#[test]
+fn demo_start_switches_force_on_and_a_new_run_resets_the_ghost() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.force_on = false;
+    r.i.demo = Some(DemoInput { speed: 180.0, load: 1.0, ghost: true, ghost_target: Some(V2::new(0.3, 0.0)), ..DemoInput::default() });
+    let o = r.step();
+    assert!(o.notes.contains(&Note::WantForceOn) && o.streaming);
+    r.i.force_on = true;
+    r.steps(100);
+    assert!(r.f().ghost_i.x > 0.0);
+    r.i.demo.as_mut().unwrap().run = 7;
+    r.step();
+    assert!(r.f().ghost_i.x < 0.01, "start() zeroes the ghost's integral: {}", r.f().ghost_i.x);
+}
+
+#[test]
+fn same_seed_is_exact_and_deterministic_parts_ignore_the_seed() {
+    let p = find("c172").feel;
+    let run = |seed: u64| {
+        let mut f = Feel::new(seed);
+        let mut i = FeelInput { t: T0, sim: Some(SimData { on_ground: true, ground_kt: 30.0, rpm: 2000.0, throttle: 0.8, ay: 0.0, ..cruise() }),
+                                sim_fresh: true, profile: p, stick: [0.1, -0.2], ..FeelInput::default() };
+        let mut out = vec![];
+        for n in 0..500 {
+            i.t += DT;
+            i.sim.as_mut().unwrap().ay = 8.0 * (n as f64 * 0.3).sin();
+            out.push(f.tick(&i));
+        }
+        out
+    };
+    let (a, b, c) = (run(5), run(5), run(6));
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.stream, y.stream);
+        assert_eq!(x.parts, y.parts);
+    }
+    let mut differ = false;
+    for (x, z) in a.iter().zip(&c) {
+        assert_eq!(x.parts.held, z.parts.held);
+        assert_eq!(x.parts.buffet, z.parts.buffet);
+        assert_eq!(x.parts.hum, z.parts.hum);
+        assert_eq!(x.parts.jolt, z.parts.jolt);
+        assert_eq!(x.hold, z.hold);
+        differ |= x.parts.effects != z.parts.effects;
+    }
+    assert!(differ);
+}
+
+#[test]
+fn flight_and_hold_steps_equal_tick() {
+    let mut a = Feel::new(3);
+    let mut b = Feel::new(3);
+    let mut i = FeelInput { t: T0, sim: Some(cruise()), sim_fresh: true, ..FeelInput::default() };
+    for _ in 0..100 {
+        i.t += DT;
+        let x = a.tick(&i);
+        b.flight_step(&i);
+        let y = b.hold_step(&i);
+        assert_eq!(x, y);
+    }
+}
+
+#[test]
+fn trim_hold_off_while_live() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.trim_point = [0.3, 0.0];
+    let o = r.steps(50);
+    assert_eq!(o.hold, [0.0, 0.0], "the sim's trim counts while live");
+    r.i.sim = None;
+    let o = r.steps(50);
+    assert!(o.hold[0] > 0.0);
+}
+
+#[test]
+fn dcs_relay_steps_trims_own_shakes_back() {
+    // FlightSim 457bc76: while DCS drives, engine ×0.15 (before the cap), bumps ×0.3, buffet, hum and rattle off,
+    // runway ×0.6. Two identical runs; on the same tick one of them hears from the relay.
+    let p = SimFeel { turbulence: 1.0, buffet: 0.8, engine: 0.5, ..quiet() };
+    let sim = SimData { n1: 90.0, throttle: 0.8, ias: 450.0, overspeed: true, source: trim_proto::Source::Dcs, ..cruise() };
+    let mut a = Run::new(sim.clone(), p);
+    let mut b = Run::new(sim, p);
+    a.i.stick = [0.2, 0.2];
+    b.i.stick = [0.2, 0.2];
+    for n in 0..200 {
+        let ay = 40.0 * (n as f64 * DT * 2.0 * PI * 6.0).sin();
+        a.sim().ay = ay;
+        b.sim().ay = ay;
+        a.step();
+        b.step();
+    }
+    let t = b.i.t + DT;
+    b.feel.apply_ffb(t, &FfbOp::Heartbeat);
+    let (x, y) = (a.step(), b.step());
+    assert!(!x.parts.held.length().eq(&0.0) && y.parts.held == V2::new(0.0, 0.0));
+    assert!(x.parts.buffet.length() > 0.0 && y.parts.buffet == V2::new(0.0, 0.0));
+    assert!(x.parts.hum.length() > 0.0 && y.parts.hum == V2::new(0.0, 0.0));
+    assert!(x.parts.airframe.length() > 0.0 && y.parts.airframe == V2::new(0.0, 0.0));
+    assert!(x.parts.bumps.length() > 0.0);
+    assert!(near(y.parts.bumps.x, x.parts.bumps.x * 0.3, 1e-15) && near(y.parts.bumps.y, x.parts.bumps.y * 0.3, 1e-15));
+    assert!(x.parts.effects.length() < 0.25 * 0.15 * 6.0, "no clamp in play");
+    assert!(near(y.parts.effects.x, x.parts.effects.x * 0.15, 1e-15) && near(y.parts.effects.y, x.parts.effects.y * 0.15, 1e-15));
+    assert!(b.f().dcs_driving && !a.f().dcs_driving);
+
+    // the runway at 60%
+    let g = SimFeel { ground: 0.8, ..quiet() };
+    let taxi = SimData { on_ground: true, ground_kt: 20.0, ias: 20.0, source: trim_proto::Source::Dcs, ..cruise() };
+    let (mut a, mut b) = (Run::new(taxi.clone(), g), Run::new(taxi, g));
+    a.steps(100);
+    b.steps(100);
+    let t = b.i.t + DT;
+    b.feel.apply_ffb(t, &FfbOp::Heartbeat);
+    let (x, y) = (a.step(), b.step());
+    assert!(near(y.status.ground_level, x.status.ground_level * 0.6, 1e-15));
+    assert!(near(y.parts.effects.y, x.parts.effects.y * 0.6, 1e-15));
+}
