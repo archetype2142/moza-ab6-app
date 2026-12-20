@@ -148,6 +148,8 @@ final class AppModel {
     /// The POV mini stick also works the hat the PC sees (DCS's hat trims, MSFS's hat view). trim-core thumbhat.rs.
     var thumbAsHat = true { didSet { flag(.thumbAsHat, thumbAsHat, oldValue) } }
     var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
+    /// The spring's centre moves with the sim's trim; the stick goes to the PC measured from it (trim-core trimfollow.rs).
+    var followSimTrim = true { didSet { flag(.followSimTrim, followSimTrim, oldValue) } }
     var leversToSim = true { didSet { flag(.leversToSim, leversToSim, oldValue) } }
     var reverseSlider = false { didSet { flag(.reverseSlider, reverseSlider, oldValue) } }
     var reverseDial = true { didSet { flag(.reverseDial, reverseDial, oldValue) } }

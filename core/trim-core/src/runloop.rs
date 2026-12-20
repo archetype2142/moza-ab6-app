@@ -22,6 +22,8 @@ struct Loop {
     feel: Feel,
     /// "Mini stick acts as a hat": its held direction between frames.
     thumb: crate::thumbhat::ThumbHat,
+    /// "Stick follows sim trim": the centre the stick is sent from, glided.
+    trim_follow: crate::trimfollow::TrimFollow,
     /// Each Start of a demo is a new run for trim-feel (the demo goes from none to some).
     demo_run: u32,
     demo_was: bool,
@@ -43,6 +45,7 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         bound: (0, String::new()),
         feel: Feel::new(0x5452_494d),
         thumb: Default::default(),
+        trim_follow: Default::default(),
         demo_run: 0,
         demo_was: false,
         prev_raw: StickState::default(),
@@ -375,7 +378,14 @@ impl Loop {
             }
             want_force &= !s.force_on && !s.halted() && s.connected;
             // only while sending, as the Swift: the mini stick's held hat direction lives with the sender
-            (s.connected && s.settings.send_stick).then(|| frame_of(&s.stick, s.ap_flying, &mut self.thumb, s.settings.thumb_as_hat))
+            self.trim_follow.step(if s.settings.follow_sim_trim { trim_centre(&out) } else { [0.0; 2] }, now);
+            (s.connected && s.settings.send_stick).then(|| {
+                let mut f = frame_of(&s.stick, s.ap_flying, &mut self.thumb, s.settings.thumb_as_hat);
+                if !s.ap_flying {
+                    self.trim_follow.apply(&mut f.axes);
+                }
+                f
+            })
         };
         if want_force {
             crate::log("force: on (live sim)");
@@ -463,6 +473,11 @@ fn frame_of(s: &StickState, centre_xy: bool, thumb: &mut crate::thumbhat::ThumbH
         buttons: [b as u32, (b >> 32) as u32, (b >> 64) as u32, (b >> 96) as u32],
         hat: thumb.frame_hat(s.hat, s.axes[3], s.axes[4], thumb_as_hat),
     }
+}
+
+/// Where trim-feel put the spring's centre for the sim's trim ([roll, pitch], stick units), 0 when it didn't.
+fn trim_centre(_out: &trim_feel::FeelOutput) -> [f64; 2] {
+    [0.0; 2] // core-feel's field goes here
 }
 
 /// One tick to the flight recording (and the settings line when they changed); stops it past 15 minutes.

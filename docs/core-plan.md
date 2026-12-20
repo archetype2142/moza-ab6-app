@@ -146,6 +146,11 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   - "Mini stick acts as a hat" (`thumbhat.rs`, from swift-only 8ec898c, 4-way: the PC's vJoy hat is; `Flag::ThumbAsHat`, `trim.thumbAsHat`, on by
     default): while the base's hat is centred, the stick frame's `h` comes from the mini stick (axes 3/4). Only the
     Remote link sends frames, so it matters on the Mac; on Windows DCS reads the MHG itself and the page has no toggle.
+  - "Stick follows sim trim" (`trimfollow.rs`, `Flag::FollowSimTrim`, `trim.followSimTrim`, on by default): the stick
+    frame's roll and pitch are sent measured from trim-feel's moved spring centre ([roll, pitch] in stick units, pitch
+    + back), glided at most 1.0/s and clamped; centre 0 sends today's bytes. Not while the AP centres the axes.
+    `runloop::trim_centre` reads the centre from trim-feel's output (core-feel's field). On Windows the sims read
+    the MHG directly, so nothing is sent and the trim can't be subtracted there.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
     lib.rs on every platform; `msfs::EVENTS` still works).
   - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.

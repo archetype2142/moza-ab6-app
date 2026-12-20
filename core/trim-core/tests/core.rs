@@ -40,6 +40,7 @@ const MAC: &str = r#"{
   "trim.feelSim": 1,
   "trim.reverseDial": 0,
   "trim.thumbAsHat": false,
+  "trim.followSimTrim": false,
   "trim.simAPButton": 3,
   "trim.travel": "{\"left\":0.8,\"right\":0.9,\"forward\":0.73,\"back\":1}",
   "trim.baseOriginal": {"overall": 70, "spring": 50},
@@ -319,6 +320,9 @@ fn records_a_flight_that_trim_replay_reads_and_replays() {
 fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     let a = settings::import_mac(&serde_json::from_str(MAC).unwrap());
     assert!(!a.thumb_as_hat, "trim.thumbAsHat imported");
+    assert!(!a.follow_sim_trim, "trim.followSimTrim imported");
+    assert!(settings::import_mac(&serde_json::json!({})).follow_sim_trim, "on by default");
+    assert_eq!(settings::export_mac(&a)["trim.followSimTrim"], serde_json::json!(false));
     assert!(settings::import_mac(&serde_json::json!({})).thumb_as_hat, "on by default, as the Swift app");
     assert_eq!(settings::export_mac(&a)["trim.thumbAsHat"], serde_json::json!(false));
     let out = settings::export_mac(&a);
