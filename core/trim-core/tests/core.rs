@@ -455,3 +455,170 @@ fn trim_follow_sends_a_stick_resting_at_the_trimmed_centre_as_neutral() {
     assert!(cfgs.iter().any(|c| c["trimFollowRatio"] == 0.2));
     assert!(cfgs.iter().any(|c| c["trimFollow"] == false));
 }
+
+// ---- the live force path's safety (review of main 2129e94) -------------------------------------------------------
+
+/// The Hands-off demo pushing toward a target: something for the force channel to stream.
+fn demo_push(core: &Core) {
+    let demo = DemoState {
+        speed: 170.0, load: 3.0, aoa: 6.0, stall: 0.0, turb: 0.0, gust_x: 0.0, gust_y: 0.0, jolt_x: 0.0, jolt_y: 0.0,
+        afterburner: false, guns_firing: false, ghost: true, ghost_target: Some(GhostTarget { x: 0.6, y: 0.0 }),
+    };
+    core.command(Command::DemoForce { demo: Some(demo) });
+}
+
+fn for_ms(ms: u64, core: &Core, demo: bool) {
+    for _ in 0..ms / 10 {
+        if demo {
+            demo_push(core);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn frozen_input_ramps_force_out_then_counts_as_no_base() {
+    let dir = temp("frozen");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    for_ms(400, &core, true);
+    assert!(dev.streaming(), "the demo streams force");
+    // the HID read stalls with the base still there: no stream after the ramp-out (0.25 s past the 150 ms)
+    dev.set_input_frozen(true);
+    for_ms(600, &core, true);
+    assert!(!dev.streaming(), "force ended against a frozen stick");
+    assert!(core.snapshot().connected, "not gone yet");
+    // past 1 s: the base counts as gone, force off
+    for_ms(700, &core, true);
+    let s = core.snapshot();
+    assert!(!s.connected && !s.force_on);
+    // reports resume: the base is back, force stays off until asked
+    dev.set_input_frozen(false);
+    for_ms(300, &core, true);
+    let s = core.snapshot();
+    assert!(s.connected && !s.force_on);
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn taking_the_base_back_from_dcs_with_force_on_brings_force_back() {
+    let dir = temp("takeback");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    for_ms(300, &core, true);
+    assert!(dev.streaming());
+    core.command(Command::HandOver { to_game: true });
+    for_ms(300, &core, true);
+    assert!(!dev.force_enabled() && !dev.streaming(), "DCS has the base");
+    let enables = || dev.writes().iter().filter(|w| *w == "force on").count();
+    let before = enables();
+    core.command(Command::HandOver { to_game: false });
+    for_ms(1200, &core, true);
+    assert_eq!(enables(), before + 1, "enabled again, as on a fresh start (Device Reset re-armed by take_back)");
+    assert!(core.snapshot().force_on && dev.force_enabled());
+    assert!(dev.streaming(), "and the force ramps back in");
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn stop_force_survives_the_settings_port_reopening() {
+    use trim_core::device::Device;
+    let dir = temp("halt");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    wait();
+    core.command(Command::HaltForce);
+    wait();
+    assert!(core.snapshot().force_halted);
+    // the base power-cycles: it comes back with its gate open, and the settings port opens again
+    dev.set_connected(false);
+    wait();
+    dev.set(BaseParam::ForceGate, 0);
+    dev.set_connected(true);
+    std::thread::sleep(Duration::from_millis(600));
+    let s = core.snapshot();
+    assert!(s.connected && s.serial_ready && s.force_halted, "still stopped");
+    assert_eq!(dev.get(BaseParam::ForceGate), Some(1), "the gate closed again");
+    // nothing switches force on: not the toggle, not the travel finder
+    core.command(Command::SetForce { on: true });
+    core.command(Command::FindTravel);
+    wait();
+    assert!(!core.snapshot().force_on);
+    // only the pilot's Resume clears it
+    core.command(Command::ResumeForce);
+    wait();
+    core.command(Command::SetForce { on: true });
+    wait();
+    let s = core.snapshot();
+    assert!(!s.force_halted && s.force_on);
+    core.shutdown();
+}
+
+#[test]
+fn stop_force_wins_over_a_concurrent_switch_on() {
+    let dir = temp("halt-race");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    // a slow enable: Stop force lands while a switch-on (the DCS relay, live MSFS) is still enabling the base
+    dev.set_enable_delay(Duration::from_millis(30));
+    for _ in 0..5 {
+        let c = core.clone();
+        let t = std::thread::spawn(move || c.command(Command::SetForce { on: true }));
+        std::thread::sleep(Duration::from_millis(10));
+        core.command(Command::HaltForce);
+        t.join().unwrap();
+        let s = core.snapshot();
+        assert!(s.force_halted && !s.force_on, "a switch-on racing Stop force never leaves force on");
+        core.command(Command::ResumeForce);
+    }
+    core.shutdown();
+}
+
+#[test]
+fn no_force_while_the_motors_calibrate() {
+    let dir = temp("calibrate");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(core.snapshot().serial_ready);
+    core.command(Command::CalibrateMotor);
+    wait();
+    assert!(core.snapshot().calibration_progress.is_some());
+    core.command(Command::SetForce { on: true });
+    core.command(Command::FindTravel);
+    for_ms(300, &core, true);
+    let s = core.snapshot();
+    assert!(!s.force_on && !dev.streaming(), "the toggle, the travel finder and the demo all wait");
+    // the fake calibrates in 3 s
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(core.snapshot().calibration_progress.is_none());
+    core.command(Command::SetForce { on: true });
+    wait();
+    assert!(core.snapshot().force_on, "force works again afterwards");
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn a_calibration_under_dcs_sends_no_stop_all() {
+    let dir = temp("calibrate-dcs");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    std::thread::sleep(Duration::from_millis(400));
+    core.command(Command::HandOver { to_game: true });
+    let stops = || dev.writes().iter().filter(|w| *w == "stop all").count();
+    let before = stops();
+    core.command(Command::CalibrateMotor);
+    wait();
+    assert_eq!(stops(), before, "DCS's force isn't cut");
+    core.shutdown();
+}

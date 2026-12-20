@@ -67,7 +67,7 @@ impl Inner {
             Command::SetForce { on } => self.set_force(on),
             Command::StopForce => self.stop_force(),
             Command::HaltForce => self.halt_force(),
-            Command::ResumeForce => self.set_base(BaseParam::ForceGate, 0),
+            Command::ResumeForce => self.resume_force(),
             Command::SetFeel { feel } => {
                 let (on, strength) = {
                     let mut s = self.lock();
@@ -161,6 +161,8 @@ impl Inner {
             Command::SetBase { param, value } => {
                 if param == BaseParam::ForceGate && value == 1 {
                     self.halt_force();
+                } else if param == BaseParam::ForceGate {
+                    self.resume_force();
                 } else {
                     self.set_base(param, value);
                 }
@@ -310,6 +312,9 @@ impl Inner {
                 if was != to_game {
                     self.device.hand_over(to_game);
                     crate::log(if to_game { "force: handed to the game (DCS)" } else { "force: the game closed; Trim drives force again" });
+                    if !to_game {
+                        self.take_back_force();
+                    }
                 }
             }
             Command::SetRecording { on } => {
@@ -336,22 +341,51 @@ impl Inner {
     // ---- force ----------------------------------------------------------------------------------------------
 
     pub fn set_force(&self, on: bool) {
+        if !on {
+            self.stop_effects();
+            let mut s = self.lock();
+            s.force_on = false;
+            s.force_error = self.device.ffb_status().error;
+            return;
+        }
         let strength = {
             let s = self.lock();
-            // never reset the base under a game that drives it
-            if on && (!s.connected || s.handed_over) {
+            // never reset the base under a game that drives it, after Stop force, or while it calibrates
+            if !s.force_allowed() {
                 return;
             }
             s.settings.feel.strength
         };
-        if on {
-            self.device.enable_force(strength);
-        } else {
+        self.device.enable_force(strength);
+        let mut s = self.lock();
+        // Stop force (or a calibration, or a hand-over) may have come in while the base was enabling: it wins
+        if !s.force_allowed() {
+            drop(s);
+            self.stop_effects();
+            return;
+        }
+        s.force_on = true;
+        s.force_error = self.device.ffb_status().error;
+    }
+
+    /// DCS closed while Trim's force was on: trim-base's hand-over disabled the channel, so enable it again as on a
+    /// fresh start (Device Reset, re-armed by take_back); trim-feel's envelope ramps the force back in.
+    fn take_back_force(&self) {
+        let strength = {
+            let s = self.lock();
+            if !s.force_on || !s.force_allowed() {
+                return;
+            }
+            s.settings.feel.strength
+        };
+        self.device.enable_force(strength);
+        crate::log("force: re-enabled after the game (ramps back in)");
+        let mut s = self.lock();
+        if !s.force_allowed() {
+            s.force_on = false;
+            drop(s);
             self.stop_effects();
         }
-        let mut s = self.lock();
-        s.force_on = on;
-        s.force_error = self.device.ffb_status().error;
     }
 
     pub fn stop_force(&self) {
@@ -368,17 +402,30 @@ impl Inner {
         }
     }
 
-    /// The emergency stop: Trim's effects off and the gate closed at once (no debounce).
+    /// The emergency stop: Trim's effects off and the gate closed at once (no debounce). The halt flag goes up
+    /// first and force_on down in the same breath, so nothing that switches force on in between (the DCS relay,
+    /// live MSFS) can leave it on.
     pub fn halt_force(&self) {
+        {
+            let mut s = self.lock();
+            s.halt = true;
+            s.force_on = false;
+        }
         // the one stop that also cuts a game's force: the pilot asked for everything off
         self.device.stop_all();
-        self.lock().force_on = false;
         self.writer.cancel("base:forceGate");
         self.lock().base.insert(BaseParam::ForceGate, 1);
         crate::log("force: stopped (Stop force)");
         if !self.device.set(BaseParam::ForceGate, 1) {
             self.lock().base_error = Some("The base didn't confirm the stop. Switch it off if it keeps pushing.".into());
         }
+    }
+
+    /// The pilot's Resume after Stop force: the only thing that clears the halt.
+    pub fn resume_force(self: &Arc<Self>) {
+        self.lock().halt = false;
+        crate::log("force: resumed (it ramps back in)");
+        self.set_base(BaseParam::ForceGate, 0);
     }
 
     // ---- the base's own settings ------------------------------------------------------------------------------
@@ -449,6 +496,11 @@ impl Inner {
             .into_iter()
             .filter(|p| values.get(p).copied().unwrap_or(100) != 100)
             .collect();
+        // Stop force survives the port (re)opening: a base that came back with its gate open is closed again
+        let reclose = self.lock().halt && values.get(&BaseParam::ForceGate) != Some(&1);
+        if reclose && self.device.set(BaseParam::ForceGate, 1) {
+            values.insert(BaseParam::ForceGate, 1);
+        }
         {
             let mut s = self.lock();
             s.travel_settings = travel;

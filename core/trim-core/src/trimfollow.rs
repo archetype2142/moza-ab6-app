@@ -26,11 +26,17 @@ impl TrimFollow {
     /// Moves the sender's centre toward `target` (trim-feel's `stick_centre`), at most `RATE` a second, and
     /// returns it.
     pub fn step(&mut self, target: [f64; 2], now: f64) -> [f64; 2] {
-        let dt = self.last.map_or(0.0, |t| (now - t).clamp(0.0, 0.1));
+        let dt = self.last.map_or(0.0, |t| now - t);
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.last = Some(now);
         let max = RATE * dt;
         for (c, t) in self.centre.iter_mut().zip(target) {
-            *c += (t.clamp(-0.9, 0.9) - *c).clamp(-max, max);
+            // a centre that isn't a number counts as none (never as full travel)
+            let t = if t.is_finite() { t.clamp(-0.9, 0.9) } else { 0.0 };
+            if !c.is_finite() {
+                *c = 0.0;
+            }
+            *c += (t - *c).clamp(-max, max);
         }
         self.centre
     }
@@ -39,7 +45,7 @@ impl TrimFollow {
     /// where the centre is 0, so with nothing trimmed the bytes are exactly the stick's.
     pub fn apply(&self, axes: &mut [u32; 8]) {
         for (a, &c) in axes.iter_mut().zip(&self.centre) {
-            if c != 0.0 {
+            if c != 0.0 && c.is_finite() && c.abs() < 1.0 {
                 let v = (*a as f64 - HALF) / HALF;
                 let rel = if v >= c { (v - c) / (1.0 - c) } else { (v - c) / (1.0 + c) };
                 *a = (HALF + rel.clamp(-1.0, 1.0) * HALF).round() as u32;
@@ -87,6 +93,20 @@ mod tests {
         let mut a = [raw(-0.2), 32768, 0, 0, 0, 0, 0, 0];
         f.apply(&mut a);
         assert_eq!(a[0], 32768);
+    }
+
+    #[test]
+    fn a_centre_that_isnt_a_number_is_no_centre() {
+        let mut f = TrimFollow::default();
+        for (i, bad) in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY].into_iter().enumerate() {
+            f.step([bad, bad], i as f64 * 0.01);
+            assert_eq!(f.centre, [0.0, 0.0]);
+        }
+        // and one that got in anyway changes nothing
+        let f = TrimFollow { centre: [f64::NAN, f64::INFINITY], last: None };
+        let mut a = [12345, 54321, 0, 0, 0, 0, 0, 0];
+        f.apply(&mut a);
+        assert_eq!(a[..2], [12345, 54321]);
     }
 
     #[test]

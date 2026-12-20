@@ -199,6 +199,18 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     Windows the sims read the MHG directly, so nothing is sent and the trim can't be subtracted there.
   - The aircraft table is trim-feel's (`profile::PROFILES`, `CLASSES`, `OTHER`); `types::SimFeel` carries its 7 MSFS
     knobs (trimPitch, trimRoll, droop, shaker, brakes, shimmy, rateDamping; missing = 0 = off).
+  - Force path safety (review of main 2129e94):
+    - Input watchdog: `Device::input_age`. No report for 150 ms → trim-feel sees no base (envelope ramps out, stream
+      ends); 1 s → the base counts as gone (force off). The HID thread runs under catch_unwind: a panic stops Trim's
+      effects (not under DCS), drops the base and starts over.
+    - `State.halt` is Stop force's own flag (set first by `halt_force`, cleared only by Resume); the base's gate value
+      no longer stands for it, and a base that reopens with its gate open is closed again.
+    - `State::force_allowed()` (connected, not handed over, not halted, not calibrating) gates every switch-on: the
+      toggle, live MSFS, the DCS relay (trim-feel's `halted` input), the travel finder; `set_force` re-checks after
+      enabling, so a Stop force in between wins.
+    - Taking the base back from DCS with force on enables it again (Device Reset re-armed by take_back); trim-feel
+      ramps it in.
+    - Trim follow: a centre that isn't a number is no centre.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
     lib.rs on every platform; `msfs::EVENTS` still works).
   - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.
