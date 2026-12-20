@@ -124,7 +124,10 @@ impl Learner {
             self.since = now;
             return None;
         }
-        if gear == 0 || now - self.since < 0.25 || speed > 0.4 || !pos.iter().all(|v| v.is_finite()) {
+        // the AB6 reports no lever position in shifter mode (X/Y sit at centre): only a lever that's really off
+        // centre is worth learning
+        let off_centre = (pos[0] * pos[0] + pos[1] * pos[1]).sqrt() > 0.25;
+        if gear == 0 || !off_centre || now - self.since < 0.25 || speed > 0.4 || !pos.iter().all(|v| v.is_finite()) {
             return None;
         }
         Some((gear, pos))
@@ -201,6 +204,9 @@ mod tests {
         assert!(l.step(2, [0.1, 0.7], 0.0).is_none());
         assert!(l.step(2, [0.1, 0.7], 0.1).is_none(), "not yet a quarter second");
         assert_eq!(l.step(2, [0.1, 0.7], 0.3), Some((2, [0.1, 0.7])));
+        let mut c = Learner::default();
+        c.step(3, [0.0, 0.0], 0.0);
+        assert!(c.step(3, [0.0, 0.0], 0.5).is_none(), "a lever reported at centre teaches nothing");
         assert!(l.step(2, [0.5, 0.7], 0.31).is_none(), "moving");
         let mut m = Learned::new();
         assert!(learn(&mut m, 1, 2, [0.1, 0.7]));

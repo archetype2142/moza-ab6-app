@@ -442,7 +442,8 @@ fn shifter_view(s: &state::State, layout: i32) -> ShifterView {
     let learned = s.settings.shifter_gates.get(name);
     let slots = nominal
         .iter()
-        .map(|n| match learned.and_then(|m| m.get(&n.gear.to_string())) {
+        // a slot "learned" at the centre came from a base that reports no lever position: not a slot
+        .map(|n| match learned.and_then(|m| m.get(&n.gear.to_string())).filter(|p| (p[0] * p[0] + p[1] * p[1]).sqrt() > 0.25) {
             Some(p) => GateSlot { gear: n.gear as i32, x: p[0], y: p[1], learned: true },
             None => GateSlot { gear: n.gear as i32, x: n.x, y: n.y, learned: false },
         })

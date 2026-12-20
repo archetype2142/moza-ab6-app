@@ -154,6 +154,8 @@ pub struct Drive {
     stick_vel: V2,
     // runs
     run_from: Option<(f64, f64)>,
+    /// The last tick's shake by source: engine, road, gearbox.
+    parts: [V2; 3],
     quarter_done: bool,
     status: DriveStatus,
 }
@@ -193,6 +195,7 @@ impl Default for Drive {
             prev_stick: V2::default(),
             stick_vel: V2::default(),
             run_from: None,
+            parts: [V2::default(); 3],
             quarter_done: false,
             status: DriveStatus { idle_rpm: IDLE, redline_rpm: REDLINE, max_rpm: 8000.0, gears: 5, ..DriveStatus::default() },
         }
@@ -200,6 +203,12 @@ impl Default for Drive {
 }
 
 impl Drive {
+    /// The last tick's shake by source: engine (with the starter, limiter and clutch judder), road, gearbox
+    /// (grinding, a gear's clunk, a stall).
+    pub fn parts(&self) -> [V2; 3] {
+        self.parts
+    }
+
     pub fn status(&self) -> &DriveStatus {
         &self.status
     }
@@ -453,8 +462,10 @@ impl Drive {
             None => {}
         }
 
-        // the lever's shake
+        // the lever's shake, by source: engine (with the starter, limiter and clutch judder), road, gearbox
         let mut out = V2::default();
+        let mut road_part = V2::default();
+        let mut box_part = V2::default();
         let spin = clamp01(rpm / IDLE);
         if self.engine_on || self.w_e > 1.0 {
             let rn = clamp01((rpm - IDLE) / (REDLINE - IDLE));
@@ -480,13 +491,13 @@ impl Drive {
             self.grind_phase = (self.grind_phase + 2.0 * PI * (46.0 + 6.0 * rng.uniform()) * dt) % (2.0 * PI);
             let fade = if self.grind_for > 2.0 { 0.5 } else { 1.0 };
             let s = self.grind_phase.sin();
-            out += V2::new(0.15 * s, 0.10 * (self.grind_phase * 1.5).sin()) * fade + rng.randn2() * 0.02;
+            box_part += V2::new(0.15 * s, 0.10 * (self.grind_phase * 1.5).sin()) * fade + rng.randn2() * 0.02;
         }
         let speed = self.v.abs();
         if speed > 0.3 {
             let level = 0.010 + 0.03 * clamp01(speed / 40.0);
             self.road = self.road * 0.85 + rng.randn2() * (level * 0.15 * 2.4);
-            out += self.road;
+            road_part += self.road;
             if self.status.distance_m >= self.next_joint {
                 self.next_joint = self.status.distance_m + 22.0 + 8.0 * rng.uniform();
                 self.joint = 0.03;
@@ -494,7 +505,7 @@ impl Drive {
         }
         if self.joint > 0.0 {
             let p = 1.0 - self.joint / 0.03;
-            out += V2::new(0.0, 0.07 * (p * PI).sin() * clamp01(speed / 15.0));
+            road_part += V2::new(0.0, 0.07 * (p * PI).sin() * clamp01(speed / 15.0));
             self.joint -= dt;
         }
         if self.e > 0.2 && self.e < 0.9 && self.gear != 0 && i.throttle > 0.2 && self.v.abs() < 8.0 {
@@ -503,19 +514,23 @@ impl Drive {
         if self.clunk > 0.0 {
             let total = if self.clunk_size > 0.2 { 0.12 } else { 0.06 };
             let p = clamp01(1.0 - self.clunk / total);
-            out += self.clunk_dir * (self.clunk_size * (p * PI).sin());
+            box_part += self.clunk_dir * (self.clunk_size * (p * PI).sin());
             self.clunk -= dt;
         }
         if self.stall_shudder > 0.0 {
             let p = 1.0 - self.stall_shudder / 0.7;
-            out += V2::new(0.0, 0.16 * (1.0 - p) * (p * 2.0 * PI * 4.0).sin());
+            box_part += V2::new(0.0, 0.16 * (1.0 - p) * (p * 2.0 * PI * 4.0).sin());
             self.stall_shudder -= dt;
         }
-        let len = out.length();
-        if len > 0.32 {
-            out *= 0.32 / len;
+        let mut parts = [out, road_part, box_part];
+        let total = out + road_part + box_part;
+        let len = total.length();
+        let k = if len > 0.32 { 0.32 / len } else { 1.0 };
+        for p in parts.iter_mut() {
+            *p = (*p * k).finite();
         }
-        let out = out.finite();
+        self.parts = parts;
+        let out = parts[0] + parts[1] + parts[2];
 
         let st = &mut self.status;
         st.rpm = rpm;

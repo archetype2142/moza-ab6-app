@@ -224,6 +224,140 @@ pub fn dcs_spring_constant() -> Recording {
     s.rec
 }
 
+// MARK: one recording per Trim's own effect (not in the Swift), so a later change can't quietly alter one
+
+/// Runs `secs` seconds of `profile` from `base`, `vary(t, &mut packet, &mut line)` each tick; the stick rests at
+/// a light hand-hold.
+fn effect(name: &str, note: &str, profile: &str, secs: f64, base: SimData, vary: impl Fn(f64, &mut SimData, &mut Line)) -> Recording {
+    let mut s = Script::new(name, note);
+    for n in 0..n_ticks(secs) {
+        let t = n as f64 / RATE;
+        let mut l = if n == 0 { first_line(profile) } else { Line::new(Kind::Tick, 0.0) };
+        let mut d = base.clone();
+        l.stick = Some([0.03 * (t * 1.1).sin(), 0.05 + 0.04 * (t * 0.7).sin()]);
+        vary(t, &mut d, &mut l);
+        s.tick(t, l, Some(d));
+    }
+    s.rec
+}
+
+fn sf50() -> SimData {
+    SimData { title: "Cirrus SF50 Vision Jet".into(), flying: Some(true), vs1: 70.0, vc: 250.0, vne: 300.0, n1: 70.0,
+              throttle: 0.6, alt_ft: 9000.0, agl_ft: 8000.0, ias: 200.0, aoa: 3.0, g: 1.0, ay: 0.4, ..SimData::default() }
+}
+
+fn c172_ground() -> SimData {
+    SimData { title: "Cessna Skyhawk G1000 172".into(), flying: Some(true), vs1: 48.0, vc: 124.0, vne: 163.0, on_ground: true,
+              gear_pct: 1.0, gear_down: true, rpm: 1000.0, throttle: 0.2, az: 0.3, ..SimData::default() }
+}
+
+/// SF50: slowing into the stall warning: the stick shaker at its own 26 Hz from 2 to 4 s.
+pub fn shaker() -> Recording {
+    effect("effect-shaker", "SF50 slowing: the stick shaker from 2 to 4 s.", "sf50", 5.0, sf50(), |t, d, _| {
+        d.ias = 200.0 - 110.0 * smooth(t, 0.0, 3.0);
+        d.aoa = 3.0 + 12.0 * smooth(t, 0.0, 3.0);
+        d.stall_warning = (2.0..4.0).contains(&t);
+    })
+}
+
+/// C172 rollout from 55 kt: the brakes from 1 s (the left harder), the shudder and the decel push.
+pub fn brakes() -> Recording {
+    effect("effect-brakes", "C172 rollout from 55 kt: braking from 1 s, the left pedal harder.", "c172", 6.0, c172_ground(), |t, d, _| {
+        d.ground_kt = 55.0 - 50.0 * smooth(t, 1.0, 6.0);
+        d.ias = d.ground_kt;
+        let b = smooth(t, 1.0, 1.5);
+        (d.brake_left, d.brake_right) = (Some(0.9 * b), Some(0.6 * b));
+        d.az = -4.0 * b * (1.0 - smooth(t, 5.0, 6.0));
+    })
+}
+
+/// C172 taxiing up to 85 kt: the nosewheel shimmy's bell from 5 kt, full 12–50, gone by 80.
+pub fn shimmy() -> Recording {
+    effect("effect-shimmy", "C172 accelerating 0 to 85 kt on the ground: nosewheel shimmy.", "c172", 8.0, c172_ground(), |t, d, _| {
+        d.ground_kt = 85.0 * smooth(t, 0.0, 8.0);
+        d.ias = d.ground_kt;
+        d.rpm = 2300.0;
+        d.throttle = 1.0;
+    })
+}
+
+/// C172 run-up, parked: the prop's thrust (PROP THRUST) washes the tail and lifts the elevator's droop.
+pub fn prop_wash() -> Recording {
+    let base = SimData { ground_kt: 0.0, ias: 0.0, ..c172_ground() };
+    effect("effect-prop-wash", "C172 parked run-up: prop thrust 60 to 600 lbf and back lifts the droop.", "c172", 6.0, base, |t, d, _| {
+        let p = smooth(t, 1.0, 2.5) * (1.0 - smooth(t, 4.0, 5.0));
+        d.rpm = 800.0 + 1600.0 * p;
+        d.throttle = 0.1 + 0.9 * p;
+        d.prop_thrust = Some(60.0 + 540.0 * p);
+        d.density = Some(1.2);
+    })
+}
+
+/// F-16 accelerating through Mach 0.75–1.15: the transonic buffet from Mach 0.85, gone by 1.1.
+pub fn transonic() -> Recording {
+    let base = SimData { title: "F-16C Viper".into(), flying: Some(true), ias: 450.0, aoa: 2.0, g: 1.0, n1: 100.0, throttle: 1.0,
+                         alt_ft: 20000.0, agl_ft: 19000.0, ay: 0.4, ..SimData::default() };
+    effect("effect-transonic", "F-16 in MSFS from Mach 0.75 to 1.15: transonic buffet.", "f16", 8.0, base, |t, d, _| {
+        d.mach = Some(0.75 + 0.4 * smooth(t, 0.0, 8.0));
+    })
+}
+
+/// A jet at 250 kt: the spoilers out 1–3 s, the speedbrake 3.5–5 s, then slowing to 60 kt with the canopy cracked.
+pub fn spoilers() -> Recording {
+    let base = SimData { title: "Generic jet".into(), flying: Some(true), vs1: 110.0, vc: 290.0, ias: 250.0, aoa: 3.0, g: 1.0,
+                         n1: 70.0, throttle: 0.5, alt_ft: 8000.0, agl_ft: 7000.0, ay: 0.3, ..SimData::default() };
+    effect("effect-spoilers", "Jet at 250 kt: spoilers, speedbrake, then the canopy open slow.", "jet", 8.0, base, |t, d, _| {
+        d.spoiler_handle = Some(smooth(t, 1.0, 1.5) * (1.0 - smooth(t, 2.5, 3.0)));
+        d.speedbrake = Some(smooth(t, 3.5, 4.0) * (1.0 - smooth(t, 4.5, 5.0)));
+        d.ias = 250.0 - 190.0 * smooth(t, 5.0, 6.5);
+        d.canopy = Some(smooth(t, 6.5, 7.0));
+    })
+}
+
+/// C172 landing on grass: each leg's compression (left main, right main, nose) as it touches, then the surface's
+/// texture from their bumps on the rollout.
+pub fn touchdown_grass() -> Recording {
+    let base = SimData { on_ground: false, ias: 55.0, ground_kt: 55.0, vs: -350.0, rpm: 900.0, throttle: 0.0, ..c172_ground() };
+    effect("effect-touchdown-grass", "C172 lands on grass: left main, right main, nose; then the bumpy rollout.", "c172", 7.0, base, |t, d, _| {
+        let touch = [2.6, 2.0, 2.15]; // nose, left main, right main
+        let bump = |hz: f64, p: f64| 0.015 * ((t * 2.0 * PI * hz + p).sin() * 0.7 + (t * 2.0 * PI * hz * 1.9 + p).sin() * 0.3);
+        let leg = |i: usize, rest: f64, hz: f64, p: f64| Some(if t < touch[i] { 0.0 } else { rest * smooth(t, touch[i], touch[i] + 0.15) + bump(hz, p) });
+        d.contact_compress_0 = leg(0, 0.3, 5.3, 0.0);
+        d.contact_compress_1 = leg(1, 0.45, 7.1, 1.0);
+        d.contact_compress_2 = leg(2, 0.45, 9.7, 2.0);
+        d.on_ground = t >= 2.0;
+        if t >= 2.0 {
+            d.vs = 0.0;
+            d.ground_kt = 55.0 - 35.0 * smooth(t, 2.0, 7.0);
+            d.ias = d.ground_kt;
+        }
+    })
+}
+
+/// A helicopter: away from the hover through translational lift, a fast descent (blade slap), then slowing into a
+/// steep descent (vortex ring), the rotor at 324 rpm.
+pub fn rotor() -> Recording {
+    let base = SimData { title: "Bell 407".into(), flying: Some(true), ias: 0.0, g: 1.0, alt_ft: 1500.0, agl_ft: 1400.0, ay: 0.3,
+                         rotor_rpm: Some(324.0), ..SimData::default() };
+    effect("effect-rotor", "Helicopter: translational lift, blade slap, vortex ring state.", "helo", 12.0, base, |t, d, _| {
+        d.ias = if t < 6.0 { 70.0 * smooth(t, 0.0, 5.0) } else { 70.0 * (1.0 - smooth(t, 7.5, 9.5)) };
+        d.vs = if t < 5.0 { 0.0 } else if t < 7.5 { -800.0 * smooth(t, 5.0, 5.5) } else { -1300.0 * smooth(t, 9.0, 10.0) };
+    })
+}
+
+/// DCS Su-25T with no FFB relayed: a store released, a salvo of four, chaff, flares and a gun burst.
+pub fn weapons() -> Recording {
+    let base = SimData { title: "Su-25T".into(), source: Source::Dcs, flying: Some(true), ias: 350.0, aoa: 4.0, g: 1.0, ay: 0.4,
+                         n1: 85.0, throttle: 0.8, alt_ft: 3000.0, agl_ft: 2500.0, gun_rounds: Some(200), stores: Some(8),
+                         chaff: Some(64), flares: Some(64), ..SimData::default() };
+    effect("effect-weapons", "DCS Su-25T: a store, a salvo of four, chaff, flares, a 1 s gun burst.", "su25", 6.0, base, |t, d, _| {
+        d.stores = Some(if t < 1.0 { 8 } else if t < 2.0 { 7 } else { 3 });
+        d.chaff = Some(if t < 3.0 { 64 } else { 63 });
+        d.flares = Some(if t < 3.5 { 64 } else { 62 });
+        d.gun_rounds = Some(200 - (((t - 4.0).clamp(0.0, 1.0)) * 60.0) as i64);
+    })
+}
+
 /// Every synthetic recording, by file name.
 pub fn all() -> Vec<(&'static str, Recording)> {
     vec![
@@ -231,6 +365,15 @@ pub fn all() -> Vec<(&'static str, Recording)> {
         ("c172-ap-turn.jsonl", ap_turn()),
         ("fa18-high-g-pull.jsonl", fa18_high_g_pull()),
         ("dcs-f16-spring-constant.jsonl", dcs_spring_constant()),
+        ("effect-shaker.jsonl", shaker()),
+        ("effect-brakes.jsonl", brakes()),
+        ("effect-shimmy.jsonl", shimmy()),
+        ("effect-prop-wash.jsonl", prop_wash()),
+        ("effect-transonic.jsonl", transonic()),
+        ("effect-spoilers.jsonl", spoilers()),
+        ("effect-touchdown-grass.jsonl", touchdown_grass()),
+        ("effect-rotor.jsonl", rotor()),
+        ("effect-weapons.jsonl", weapons()),
     ]
 }
 

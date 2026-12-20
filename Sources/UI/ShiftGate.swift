@@ -9,14 +9,46 @@ struct ShiftGate: View {
     var model: AppModel
     var shifter: TrimCore.ShifterView
     var compact = false
+    /// Where the knob is drawn, gliding between slots (the AB6 reports no lever position in shifter mode, only
+    /// the gear, so the knob goes to the gear's slot).
+    @State private var knob = Glide()
+
+    final class Glide {
+        var p = SIMD2<Double>(0, 0)
+        var t = 0.0
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
-            Canvas { c, size in draw(&c, size, lever: model.rawXY) }
+        TimelineView(.animation(minimumInterval: 1 / 60)) { tl in
+            Canvas { c, size in draw(&c, size, lever: knobAt(tl.date.timeIntervalSinceReferenceDate)) }
         }
         .accessibilityElement()
         .accessibilityLabel("Shift gate, \(shifter.layoutName)")
         .accessibilityValue(shifter.gear == 0 ? "Neutral" : shifter.gear < 0 ? "Reverse" : "Gear \(shifter.gear)")
+    }
+
+    /// The gear's slot (neutral: the middle of the rail), or the lever itself where the base reports it.
+    private func knobAt(_ now: Double) -> SIMD2<Double> {
+        let raw = model.rawXY
+        var goal: SIMD2<Double>
+        if (raw.x * raw.x + raw.y * raw.y).squareRoot() > 0.05 {
+            goal = raw
+        } else if shifter.sequential {
+            goal = .init(0, 0)
+        } else if let s = shifter.slots.first(where: { Int($0.gear) == Int(shifter.gear) }), shifter.gear != 0 {
+            goal = .init(s.x, s.y)
+        } else {
+            goal = .init(0, railY)
+        }
+        let dt = knob.t == 0 ? 1 : min(0.1, now - knob.t)
+        knob.t = now
+        knob.p += (goal - knob.p) * min(1, dt * 16)
+        return knob.p
+    }
+
+    private var railY: Double {
+        let tops = shifter.slots.filter { $0.y < 0 }.map(\.y), bottoms = shifter.slots.filter { $0.y >= 0 }.map(\.y)
+        return ((tops.max() ?? -0.7) + (bottoms.min() ?? 0.7)) / 2
     }
 
     private func draw(_ c: inout GraphicsContext, _ size: CGSize, lever: SIMD2<Double>) {
@@ -62,19 +94,17 @@ struct ShiftGate: View {
                     c.fill(circle, with: .color(Theme.live))
                 } else {
                     c.fill(circle, with: .color(Theme.plate))
-                    c.stroke(circle, with: .color(s.learned ? Theme.ink3 : Theme.ink4),
-                             style: StrokeStyle(lineWidth: 1.2, dash: s.learned ? [] : [3, 3]))
+                    c.stroke(circle, with: .color(Theme.ink4), lineWidth: 1.2)
                 }
                 label(&c, gearLabel(Int(s.gear)), at: CGPoint(x: r.midX, y: r.midY), size: compact ? 11 : 15,
-                      color: on ? Theme.stripInk : (s.learned ? Theme.ink : Theme.ink3), weight: .semibold)
+                      color: on ? Theme.stripInk : Theme.ink2, weight: .semibold)
             }
         }
 
-        // the lever
+        // the lever's knob, gliding between slots
         let p = pt(max(-1, min(1, lever.x)), max(-1, min(1, lever.y)))
-        let d: CGFloat = compact ? 9 : 13
-        c.fill(Path(ellipseIn: CGRect(x: p.x - d, y: p.y - d, width: d * 2, height: d * 2)), with: .color(Theme.live.opacity(0.18)))
-        c.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)), with: .color(Theme.live))
+        let d: CGFloat = compact ? 6 : 8
+        c.fill(Path(ellipseIn: CGRect(x: p.x - d, y: p.y - d, width: d * 2, height: d * 2)), with: .color(Theme.ink))
     }
 
     private func label(_ c: inout GraphicsContext, _ s: String, at p: CGPoint, size: CGFloat, color: Color,
@@ -111,7 +141,7 @@ struct ShifterPanel: View {
                 .font(.system(size: 11.5)).foregroundStyle(Theme.ink3)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                if learned > 0 && !shifter.sequential {
+                if learned > 0 && learned < shifter.slots.count && !shifter.sequential {
                     Button("Forget this gate") { model.forgetGate(Int(shifter.layout)) }
                         .buttonStyle(.link).font(.system(size: 12))
                         .help("Draw the gate from the layout's name again, and re-learn it as you shift")
@@ -135,13 +165,9 @@ struct ShifterPanel: View {
         if shifter.sequential {
             return "Push forward to shift down, pull back to shift up. The base sends each as a button press."
         }
-        let total = shifter.slots.count
-        if learned == total {
-            return "Drawn from where your own shifting found every gear. Pick another layout to see its gate."
-        }
         let pattern = shifter.patternVouched
-            ? "MOZA's drawing for this layout"
-            : "The usual pattern for a layout with this name"
-        return "\(pattern), dashed until you shift into each gear and the gate draws itself from where the lever really sits: \(learned) of \(total) found."
+            ? "MOZA's drawing for this layout and firmware."
+            : "The usual pattern for this layout's name; MOZA hasn't published its drawing."
+        return "The gear lights up as the base reports it. \(pattern)"
     }
 }

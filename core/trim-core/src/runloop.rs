@@ -412,6 +412,7 @@ impl Loop {
                 Note::WantForceOn => want_force = true,
                 Note::Live(on) => crate::log(if *on { "feel: live sim force on" } else { "feel: live sim force off" }),
                 Note::AircraftTitle(_) => {} // the link's telemetry already picked the profile
+                Note::ApFollowOff(why) => crate::log(&format!("AP follow off: {why}")),
                 Note::TookControl => notes.push("You have control. Fly it out from here.".to_string()),
                 Note::ShakeGuard => crate::log("feel: shake guard cut the force"),
                 Note::NonFinite(what) => crate::log(&format!("feel: non-finite numbers zeroed ({what})")),

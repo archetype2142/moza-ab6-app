@@ -77,6 +77,65 @@ pub struct Parts {
 }
 
 /// Things the flight side tells the app (Swift calls into the model or sets a caption here).
+/// Where the force comes from, per source (Trim's own, for a live force graph). Fixed-size, no allocation.
+///
+/// The sources add up to what the mixer sends before the envelope and Strength: `stream + hold == total() ×
+/// envelope` (the sender then scales every source but `hold` by Strength). Each clamp on the way (the effects'
+/// ±0.25, the sim force's ±0.9) scales the sources under it per axis, so they still add up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sources {
+    /// Trim's flight spring (centring, airspeed and G, breakout, travel walls), the autopilot's push, and the
+    /// control loads (elevator droop and prop wash, the braking push, rate damping).
+    pub spring: V2,
+    /// The trim hold toward the trim point or the followed sim trim, in the base's own units.
+    pub hold: V2,
+    /// DCS's own force feedback, relayed.
+    pub dcs: V2,
+    /// Stall and overspeed buffet, and the stick shaker.
+    pub stall: V2,
+    /// The ground: tyre rumble, paving seams, the surface's texture, brake shudder, nosewheel shimmy, touchdowns.
+    pub ground: V2,
+    /// The engine: piston beat and roughness, turbine whine and roar, the afterburner's rattle.
+    pub engine: V2,
+    /// Air loads: transonic, spoiler/speedbrake and canopy buffet, gear and flaps moving or out, the gear's clunk.
+    pub aero: V2,
+    /// Guns firing, and the kicks of stores, chaff and flares.
+    pub weapons: V2,
+    /// A helicopter's rotor.
+    pub rotor: V2,
+    /// Turbulence and the airframe: gusts and chop, the airframe's rattle and hum, a demo's jolts.
+    pub turbulence: V2,
+    /// What the parts above don't account for: a replay's recorded sim force (≈0 in a live tick).
+    pub other: V2,
+}
+
+impl Sources {
+    /// Every source added up.
+    pub fn total(&self) -> V2 {
+        self.spring + self.hold + self.dcs + self.stall + self.ground + self.engine + self.aero + self.weapons
+            + self.rotor + self.turbulence + self.other
+    }
+    /// The sim-side sources (all but `hold`) scaled per axis.
+    pub fn scale_sim(&mut self, k: V2) {
+        for v in [&mut self.spring, &mut self.dcs, &mut self.stall, &mut self.ground, &mut self.engine, &mut self.aero,
+                  &mut self.weapons, &mut self.rotor, &mut self.turbulence, &mut self.other] {
+            *v = V2::new(v.x * k.x, v.y * k.y);
+        }
+    }
+    /// The sources as (name, value) pairs, in field order.
+    pub fn named(&self) -> [(&'static str, V2); 11] {
+        [("spring", self.spring), ("hold", self.hold), ("dcs", self.dcs), ("stall", self.stall), ("ground", self.ground),
+         ("engine", self.engine), ("aero", self.aero), ("weapons", self.weapons), ("rotor", self.rotor),
+         ("turbulence", self.turbulence), ("other", self.other)]
+    }
+}
+
+/// Per axis, how much a clamp kept: `kept / raw` (1 where raw is 0 or not finite).
+pub fn clamp_ratio(raw: V2, kept: V2) -> V2 {
+    let r = |a: f64, b: f64| if a != 0.0 && a.is_finite() && b.is_finite() { b / a } else { 1.0 };
+    V2::new(r(raw.x, kept.x), r(raw.y, kept.y))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Note {
     /// Live began (true) or ended (false).
@@ -85,6 +144,9 @@ pub enum Note {
     WantForceOn,
     /// The sim's aircraft title changed (`model.aircraftTitleChanged`): pick its profile.
     AircraftTitle(String),
+    /// Trim's own: the autopilot is on but this aircraft's AP doesn't move the stick (`SimData::ap_moves_stick`
+    /// false: the sidestick Airbus add-ons), so Trim leaves the stick to the pilot. The reason, once per aircraft.
+    ApFollowOff(String),
     /// The pilot took the stick from the autopilot or the Hands-off demo: "You have control. Fly it out from here."
     TookControl,
     /// The shake guard fired: force is cut for 2 s (and live force held off for 10 s).
@@ -198,6 +260,10 @@ pub struct Flight {
     pub(crate) acc_power: f64,
     pub(crate) acc_primed: bool,
     pub(crate) last_title: String,
+    /// The autopilot is on (the sim says so), whether or not Trim moves the stick for it.
+    pub ap_on: bool,
+    /// The aircraft whose "AP follow off" reason was last noted.
+    ap_off_noted: String,
     pub(crate) frozen_since: Option<f64>,
     pub(crate) acc_fast: V2,
     pub(crate) acc_hp_trend: V2,
@@ -254,6 +320,17 @@ pub struct Flight {
     pub(crate) blade_phase: f64,
     /// Contact-point compression last seen per leg (0 nose/tail, 1, 2 the mains).
     pub(crate) legs: [f64; 3],
+    /// The jolt's share from the ground (touchdowns), the gear's clunk and the weapons' kicks, decaying with it.
+    jolt_ground: V2,
+    jolt_aero: V2,
+    jolt_weapons: V2,
+    /// The live effects before their ±0.25 clamp: ground, engine, gear and flaps.
+    fx_parts: [V2; 3],
+    /// The surface's texture from per-leg compression: each leg's low-passed compression, and the roughness.
+    comp_lp: [Option<f64>; 3],
+    pub(crate) rough: f64,
+    /// This tick's force, by source (the flight side; `Feel` adds the hold, DCS and the clamps).
+    pub sources: Sources,
     /// Weapon counters last seen: gun rounds, stores, chaff, flares; and the gun firing until.
     pub(crate) counters: [Option<i64>; 4],
     pub(crate) guns_until: f64,
@@ -265,6 +342,7 @@ impl Default for Flight {
             speed: 170.0, load: 1.0, aoa: 2.0, stall: 0.0, turb: 0.0, gust: ZERO, jolt: ZERO, afterburner: false,
             running: false, demo_ghost: false, demo_run: None, stopped_run: None, live: None, live_fresh: false, live_now: false, live_data: None,
             acc_trend: ZERO, acc_power: 0.0, acc_primed: false, last_title: String::new(), frozen_since: None,
+            ap_on: false, ap_off_noted: String::new(),
             acc_fast: ZERO, acc_hp_trend: ZERO, chop_noise: ZERO, parts: Parts::default(), was_on_ground: true,
             air_vs: 0.0, last_gear_pct: 0.0, last_flaps: 0.0, gear_moving: 0.0, flaps_moving: 0.0, rumble: ZERO,
             engine_rough: ZERO, tyre_buzz: ZERO, jet_roar: ZERO, airframe: ZERO, dcs_driving: false, seam_kick: ZERO, rolled: 0.0,
@@ -273,6 +351,8 @@ impl Default for Flight {
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
             trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0, blade_phase: 0.0, legs: [0.0; 3], counters: [None; 4], guns_until: f64::NEG_INFINITY,
+            jolt_ground: ZERO, jolt_aero: ZERO, jolt_weapons: ZERO, fx_parts: [ZERO; 3], comp_lp: [None; 3], rough: 0.0,
+            sources: Sources::default(),
         }
     }
 }
@@ -362,6 +442,7 @@ impl Flight {
             self.turb = d.turb;
             self.gust = d.gust;
             self.jolt = d.jolt;
+            (self.jolt_ground, self.jolt_aero, self.jolt_weapons) = (ZERO, ZERO, ZERO);
             self.afterburner = d.afterburner;
             if self.ghost_on {
                 self.ghost_target = d.ghost_target;
@@ -493,7 +574,9 @@ impl Flight {
         // Trim's own: with the sim's contact-point compression, each leg thumps as it touches (below)
         let per_leg = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2].iter().any(Option::is_some);
         if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 && !per_leg {
-            self.jolt += V2::new(0.0, -(0.2f64.min(-self.air_vs / 2500.0))) * (f.ground * 1.5).min(1.0);
+            let j = V2::new(0.0, -(0.2f64.min(-self.air_vs / 2500.0))) * (f.ground * 1.5).min(1.0);
+            self.jolt += j;
+            self.jolt_ground += j;
         }
         self.was_on_ground = d.on_ground;
         if per_leg {
@@ -501,10 +584,14 @@ impl Flight {
         }
         self.weapon_kicks(d, f, i.t);
 
-        self.follow_autopilot(d, dt, i);
+        self.follow_autopilot(d, dt, i, notes);
         self.follow_msfs(d, dt, k, i);
 
-        self.jolt *= (-dt / 0.12).exp();
+        let decay = (-dt / 0.12).exp();
+        self.jolt *= decay;
+        self.jolt_ground *= decay;
+        self.jolt_aero *= decay;
+        self.jolt_weapons *= decay;
     }
 
     /// Trim's own MSFS additions (not in the Swift): the trim-follow centre, elevator droop and the shaker's level.
@@ -550,7 +637,16 @@ impl Flight {
     /// With the sim's autopilot on, the stick flies itself to where the autopilot has the elevator and ailerons
     /// (`followAutopilot`). Grab it and it's yours until the autopilot is cycled. Signs: elevator + (trailing edge
     /// up) is stick back, aileron + is stick right.
-    fn follow_autopilot(&mut self, d: &SimData, dt: f64, i: &FlightIn) {
+    fn follow_autopilot(&mut self, d: &SimData, dt: f64, i: &FlightIn, notes: &mut Vec<Note>) {
+        self.ap_on = d.autopilot;
+        // the aircraft's say (Trim's own): a sidestick Airbus's AP never moves the stick, so neither does Trim. The
+        // AP state and the takeover reset still follow the sim; the stick stays the pilot's and the hold acts as with
+        // the AP off (a Fenix light test reading "engaged" for a moment moves nothing).
+        let aircraft_moves = d.ap_moves_stick.unwrap_or(true);
+        if i.ap_moves_stick && !aircraft_moves && d.autopilot && self.ap_off_noted != d.title {
+            self.ap_off_noted = d.title.clone();
+            notes.push(Note::ApFollowOff("sidestick aircraft".into()));
+        }
         if !d.autopilot {
             self.ap_taken_over = false;
         }
@@ -561,7 +657,7 @@ impl Flight {
             self.ghost_target = None;
         }
         // on the ground too; the ±0.5 clamp keeps a ground AP's full deflection gentle
-        let want = i.ap_moves_stick && d.autopilot && !self.ap_taken_over;
+        let want = i.ap_moves_stick && aircraft_moves && d.autopilot && !self.ap_taken_over;
         if want {
             // "position" should be −1…1; if the sim sends ±16384 instead, scale it
             let unit = |v: f64| if v.abs() > 1.5 { v / 16384.0 } else { v };
@@ -598,23 +694,33 @@ impl Flight {
         self.rumble += (-self.rumble / 0.025) * dt + rng.randn2() * dt.sqrt() * 9.0; // about unit size (gear and flaps)
         self.tyre_buzz += (-self.tyre_buzz / 0.008) * dt + rng.randn2() * dt.sqrt() * 16.0;
         self.seam_kick *= (-dt / 0.045).exp();
+        // Trim's own: the surface's texture from the sim's per-leg compression, when it sends it (else as the Swift)
+        let texture = self.surface_texture(d, dt);
         let mut ground = ZERO;
         if d.on_ground && d.ground_kt > 1.0 {
             let s = (d.ground_kt / 60.0).min(1.0);
-            ground += V2::new(self.tyre_buzz.x * 0.5, self.tyre_buzz.y) * (0.04 + 0.11 * s) * f.ground;
+            // rough ground: the rumble up to 3×, the paving joints fading out (grass has none), each leg's bumps
+            let (rough, seams) = match texture {
+                Some((m, _)) => (m, clamp01(2.0 - m)),
+                None => (1.0, 1.0),
+            };
+            ground += V2::new(self.tyre_buzz.x * 0.5, self.tyre_buzz.y) * (0.04 + 0.11 * s) * f.ground * rough;
             self.rolled += d.ground_kt * 0.5144 * dt;
             if self.rolled >= self.next_seam {
                 let x = rng.randn() * 0.3;
-                self.seam_kick += V2::new(x, -1.0) * (0.07 + 0.09 * s) * f.ground;
+                self.seam_kick += V2::new(x, -1.0) * (0.07 + 0.09 * s) * f.ground * seams;
                 self.mains_at = self.rolled + 1.7;
                 self.next_seam = self.rolled + 5.0 + rng.range(0.0, 3.0);
             }
             if self.mains_at > 0.0 && self.rolled >= self.mains_at {
                 let x = rng.randn() * 0.3;
-                self.seam_kick += V2::new(x, -0.7) * (0.06 + 0.08 * s) * f.ground;
+                self.seam_kick += V2::new(x, -0.7) * (0.06 + 0.08 * s) * f.ground * seams;
                 self.mains_at = 0.0;
             }
             ground += self.seam_kick;
+            if let Some((_, bumps)) = texture {
+                ground += (bumps * TEXTURE_GAIN * f.ground).clamp(-0.15, 0.15);
+            }
         } else {
             self.seam_kick = ZERO;
             self.mains_at = 0.0;
@@ -660,11 +766,14 @@ impl Flight {
         }
         self.engine_level = eng_len.min(0.45);
         out += eng;
+        self.fx_parts[0] = ground;
+        self.fx_parts[1] = eng;
         // gear and flaps: a rumble while they move, a clunk as the gear locks, and buffet from gear hanging in the wind
         let gear_rate = (d.gear_pct - self.last_gear_pct).abs() / dt.max(0.001);
         self.gear_moving += ((if gear_rate > 0.02 { 1.0 } else { 0.0 }) - self.gear_moving) * (dt * 6.0).min(1.0);
         if (self.last_gear_pct < 0.98 && d.gear_pct >= 0.98) || (self.last_gear_pct > 0.02 && d.gear_pct <= 0.02) {
             self.jolt += V2::new(0.0, 0.07 * f.systems);
+            self.jolt_aero += V2::new(0.0, 0.07 * f.systems);
         }
         self.last_gear_pct = d.gear_pct;
         let flap_rate = (d.flaps - self.last_flaps).abs() / dt.max(0.001);
@@ -672,8 +781,43 @@ impl Flight {
         self.last_flaps = d.flaps;
         let windy = if d.on_ground { 0.0 } else { (self.live.map(|l| l.speed).unwrap_or(0.0) / 160.0).min(1.0) };
         let shake = self.gear_moving * 0.035 + self.flaps_moving * 0.02 + if d.gear_pct > 0.5 { 0.012 * windy } else { 0.0 };
-        out += V2::new(self.rumble.x * 0.5, self.rumble.y) * shake * f.systems;
+        let systems = V2::new(self.rumble.x * 0.5, self.rumble.y) * shake * f.systems;
+        out += systems;
+        self.fx_parts[2] = systems;
         out
+    }
+
+    /// The surface's texture (Trim's own) from CONTACT POINT COMPRESSION: each leg's compression high-passed
+    /// (~0.12 s) is that wheel riding over a bump; their RMS, smoothed over ~0.3 s, is the roughness. Returns the
+    /// rumble's multiplier (1 smooth … 3 rough) and the legs' bumps (unscaled), or None without per-leg data. A leg
+    /// in the air, or just touching down, restarts its filter (the touchdown thump is `leg_touchdowns`').
+    fn surface_texture(&mut self, d: &SimData, dt: f64) -> Option<(f64, V2)> {
+        let comps = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2];
+        if comps.iter().all(Option::is_none) {
+            self.comp_lp = [None; 3];
+            self.rough = 0.0;
+            return None;
+        }
+        let k = (dt / 0.12).min(1.0);
+        let (mut bumps, mut sq, mut n) = (ZERO, 0.0, 0.0);
+        for (leg, c) in comps.iter().enumerate() {
+            let Some(c) = c.filter(|c| c.is_finite()) else {
+                self.comp_lp[leg] = None;
+                continue;
+            };
+            let lp = match self.comp_lp[leg] {
+                Some(lp) if lp >= 0.01 && c >= 0.01 => lp,
+                _ => c,
+            };
+            let hp = c - lp;
+            self.comp_lp[leg] = Some(lp + hp * k);
+            bumps += LEG_DIR[leg] * hp;
+            sq += hp * hp;
+            n += 1.0;
+        }
+        let rms = if n > 0.0 { (sq / n).sqrt() } else { 0.0 };
+        self.rough += (rms - self.rough) * (dt / 0.3).min(1.0);
+        Some((1.0 + clamp(self.rough / ROUGH_REF, 0.0, 2.0), bumps))
     }
 
     /// Extra spring stiffness per axis (0…1+), from G and airspeed (`springs()`).
@@ -704,6 +848,7 @@ impl Flight {
     /// `forces(dt, model)`: the flight force. x: + pushes right, y: + pushes back.
     fn forces(&mut self, dt: f64, i: &FlightIn, rng: &mut Rng, notes: &mut Vec<Note>) -> V2 {
         self.dcs_driving = self.live_now && i.dcs_active;
+        self.fx_parts = [ZERO; 3];
         let f = i.profile;
         let t = i.t;
         let stick = i.stick;
@@ -802,6 +947,7 @@ impl Flight {
             let a = (t * 2.0 * PI * 31.0).sin() * 0.5 + (t * 2.0 * PI * 17.5).sin() * 0.5;
             rattle += V2::new(a * 0.015, a * 0.03);
         }
+        let afterburner = rattle;
         if self.running && demo_guns(i) {
             let r = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
             rattle += V2::new(rng.randn() * 0.03, r * 0.1 + 0.04) * f.guns * 1.4;
@@ -871,6 +1017,22 @@ impl Flight {
 
         out += self.jolt;
         self.force = out;
+        // by source: the live effects' clamp scales its three parts per axis
+        let [g, e, s] = self.fx_parts;
+        let k = clamp_ratio(g + e + s, fx);
+        let per = |v: V2| V2::new(v.x * k.x, v.y * k.y);
+        let other_jolt = self.jolt - self.jolt_ground - self.jolt_aero - self.jolt_weapons;
+        self.sources = Sources {
+            spring: held + controls,
+            stall: buffet + shaker,
+            ground: per(g) + wheels + self.jolt_ground,
+            engine: per(e) + afterburner,
+            aero: aero + per(s) + self.jolt_aero,
+            weapons: rattle - afterburner + self.jolt_weapons,
+            rotor,
+            turbulence: bumps + hum_v + airframe + other_jolt,
+            ..Sources::default()
+        };
         self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt, controls,
                              shaker, wheels, rotor, aero, log_total: mid_total, total: out };
         out
@@ -1001,11 +1163,9 @@ impl Flight {
         for (leg, c) in now.iter().enumerate() {
             let Some(c) = *c else { continue };
             if self.legs[leg] < 0.01 && c >= 0.01 && self.air_vs < -60.0 {
-                self.jolt += match leg {
-                    0 => V2::new(0.0, -size * 0.6),
-                    1 => V2::new(-size * 0.3, -size * 0.5),
-                    _ => V2::new(size * 0.3, -size * 0.5),
-                };
+                let j = LEG_DIR[leg] * size;
+                self.jolt += j;
+                self.jolt_ground += j;
             }
             self.legs[leg] = c;
         }
@@ -1025,13 +1185,30 @@ impl Flight {
             let many = ((was - n) as f64).sqrt().min(2.0);
             match k {
                 0 => self.guns_until = t + 0.15,
-                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons * many),
-                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons * many,
+                1 => {
+                    let j = V2::new(0.0, 0.10 * f.weapons * many);
+                    self.jolt += j;
+                    self.jolt_weapons += j;
+                }
+                _ => {
+                    let j = V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons * many;
+                    self.jolt += j;
+                    self.jolt_weapons += j;
+                }
             }
         }
         self.counters = now;
     }
 }
+
+/// Which way each leg's thump or bump pushes the stick: the nose (or tail) wheel in pitch, the mains split between
+/// pitch and a twist in roll (1 left, 2 right: a left main rolls the stick left). + y pushes back.
+const LEG_DIR: [V2; 3] = [V2 { x: 0.0, y: -0.6 }, V2 { x: -0.3, y: -0.5 }, V2 { x: 0.3, y: -0.5 }];
+
+/// The surface's texture: a leg's compression high-pass (0…1 of its stroke) of this RMS counts as rough (grass,
+/// a rough strip), and pushes the stick by `TEXTURE_GAIN` per unit. Guesses until real per-leg recordings arrive.
+pub const ROUGH_REF: f64 = 0.01;
+pub const TEXTURE_GAIN: f64 = 2.0;
 
 /// A two-bladed rotor's two-per-rev, Hz (324 rpm).
 pub const ROTOR_2REV_HZ: f64 = 324.0 / 60.0 * 2.0;

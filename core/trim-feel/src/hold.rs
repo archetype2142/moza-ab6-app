@@ -64,6 +64,9 @@ pub struct HoldOut {
     pub shake_guard_fired: bool,
     /// DCS's relay is live while force is off: switch force on (`setForce(true)`).
     pub want_force_on: bool,
+    /// Before the envelope: the sim force with DCS's added, unclamped, and the hold (for `Sources`).
+    pub sim_raw: V2,
+    pub hold_raw: V2,
     /// What DCS asked for this sample (None while the relay is quiet or force is off).
     pub dcs: Option<V2>,
 }
@@ -158,6 +161,8 @@ impl HoldState {
         } else {
             h.integral *= 0.9;
         }
+        out.sim_raw = sim.unwrap_or(ZERO);
+        out.hold_raw = hf;
         let mut f = sim.unwrap_or(ZERO).clamp(-0.9, 0.9);
         f *= h.envelope;
         hf *= h.envelope;
