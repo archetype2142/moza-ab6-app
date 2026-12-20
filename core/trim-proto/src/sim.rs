@@ -21,6 +21,45 @@ pub enum Source {
     Dcs,
 }
 
+/// `state` on the wire. Precedence when several hold: crashed, menu, paused, cinematic, flying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SimState {
+    /// In a flight, running.
+    Flying,
+    /// Pause_EX1 reports any pause (full, active or sim pause).
+    Paused,
+    /// No flight running: the Sim system event / state says stopped (SimStop), or IS AIRCRAFT is false. MSFS 2024's
+    /// career and mission screens can still report a running sim, so the agent keeps its stillness check in `menu`.
+    Menu,
+    /// IS IN RTC: one of the sim's real-time cinematics (intro or outro camera); the aircraft isn't flown.
+    Cinematic,
+    /// The Crashed system event, until the next SimStart or FlightLoaded.
+    Crashed,
+}
+
+impl SimState {
+    pub fn name(self) -> &'static str {
+        match self {
+            SimState::Flying => "flying",
+            SimState::Paused => "paused",
+            SimState::Menu => "menu",
+            SimState::Cinematic => "cinematic",
+            SimState::Crashed => "crashed",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<SimState> {
+        Some(match s {
+            "flying" => SimState::Flying,
+            "paused" => SimState::Paused,
+            "menu" => SimState::Menu,
+            "cinematic" => SimState::Cinematic,
+            "crashed" => SimState::Crashed,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimData {
     pub ias: f64,
@@ -171,7 +210,8 @@ pub struct SimData {
     pub plan: Option<SimPlan>,
     /// The electric fuel pump as the 2024 C172 reports it.
     pub fs_pump1: Option<bool>,
-    /// MSFS's menus, or paused: `menu` > 0.5, or `flying` false, or all three accelerations exactly 0 with |g| < 0.3.
+    /// MSFS's menus, or paused: `menu` > 0.5, or `flying` false, or all three accelerations exactly 0 with |g| < 0.3,
+    /// or (Trim-core only) a `state` other than flying.
     pub menu: bool,
     // the cockpit's switches (None until the PC sends them)
     /// `bat`
@@ -204,15 +244,76 @@ pub struct SimData {
     pub brake_left: Option<f64>,
     /// `brake_r`: BRAKE RIGHT POSITION, 0–1 (percent over 100).
     pub brake_right: Option<f64>,
-    /// `rot_x`: ROTATION VELOCITY BODY X (pitch rate), degrees per second, MSFS's sign.
+    /// `rot_x`: pitch rate, degrees per second, signed like the wire's `pitch`: + = nose going down.
+    /// MSFS: ROTATION VELOCITY BODY X (the agent flips it if MSFS's raw sign differs). DCS: d(pitch)/dt.
     pub rot_x: Option<f64>,
-    /// `rot_y`: ROTATION VELOCITY BODY Y (yaw rate), degrees per second, MSFS's sign.
+    /// `rot_y`: yaw rate, degrees per second, signed like `hdg`: + = yawing right.
+    /// MSFS: ROTATION VELOCITY BODY Y. DCS: d(hdg)/dt.
     pub rot_y: Option<f64>,
-    /// `rot_z`: ROTATION VELOCITY BODY Z (roll rate), degrees per second, MSFS's sign.
+    /// `rot_z`: roll rate, degrees per second, signed like `bank`: + = rolling left wing down.
+    /// MSFS: ROTATION VELOCITY BODY Z. DCS: d(bank)/dt.
+    /// MSFS's are body-axis rates and DCS's are rates of the Euler angles: the same wings level, apart in a banked turn.
     pub rot_z: Option<f64>,
     /// `nose_gnd`: GEAR IS ON GROUND:0, the centre gear. On a tricycle that's the nosewheel; on a taildragger
     /// it should be the tailwheel (not yet checked live).
     pub nose_on_ground: Option<bool>,
+    // Added for the MOZA comparison (2026-12-20), same rules: raw MSFS values, None when not sent.
+    /// `q`: DYNAMIC PRESSURE, pounds per square foot.
+    pub dyn_pressure: Option<f64>,
+    /// `rho`: AMBIENT DENSITY, kilograms per cubic metre.
+    pub density: Option<f64>,
+    /// `mach`: AIRSPEED MACH.
+    pub mach: Option<f64>,
+    /// `mmo`: MACH MAX OPERATE, Mach.
+    pub mmo: Option<f64>,
+    /// `rw_x`: RELATIVE WIND VELOCITY BODY X, feet per second.
+    pub rel_wind_x: Option<f64>,
+    /// `rw_y`: RELATIVE WIND VELOCITY BODY Y, feet per second.
+    pub rel_wind_y: Option<f64>,
+    /// `rw_z`: RELATIVE WIND VELOCITY BODY Z, feet per second.
+    pub rel_wind_z: Option<f64>,
+    /// `elev_deg`: ELEVATOR DEFLECTION, degrees.
+    pub elevator_deg: Option<f64>,
+    /// `ail_l_deg`: AILERON LEFT DEFLECTION, degrees.
+    pub aileron_left_deg: Option<f64>,
+    /// `ail_r_deg`: AILERON RIGHT DEFLECTION, degrees.
+    pub aileron_right_deg: Option<f64>,
+    /// `spoil_h`: SPOILERS HANDLE POSITION, 0–1.
+    pub spoiler_handle: Option<f64>,
+    /// `spoil_l`: SPOILERS LEFT POSITION, 0–1.
+    pub spoiler_left: Option<f64>,
+    /// `spoil_r`: SPOILERS RIGHT POSITION, 0–1.
+    pub spoiler_right: Option<f64>,
+    /// `prop_thr`: PROP THRUST:1, pounds.
+    pub prop_thrust: Option<f64>,
+    /// `prop_rpm`: PROP RPM:1, rpm.
+    pub prop_rpm: Option<f64>,
+    /// `comp0`: CONTACT POINT COMPRESSION:0, 0–1 (the aircraft's contact point 0, usually the nose or tail wheel).
+    pub contact_compress_0: Option<f64>,
+    /// `comp1`: CONTACT POINT COMPRESSION:1, 0–1.
+    pub contact_compress_1: Option<f64>,
+    /// `comp2`: CONTACT POINT COMPRESSION:2, 0–1.
+    pub contact_compress_2: Option<f64>,
+    /// `state`: what the sim itself says it's doing (its system events, IS IN RTC, IS AIRCRAFT), as opposed to
+    /// the stillness guess behind `menu`. None from a PC that doesn't send it (DCS, older agents).
+    pub state: Option<SimState>,
+    // Added for DCS (remote-desk 71cc741), same rules; `mach`, `rot_*` and `eng` are shared with MSFS above.
+    /// `beta`: sideslip, degrees (DCS LoGetAngleOfSideSlip; sign not yet checked live).
+    pub beta: Option<f64>,
+    /// `spdbrk`: speedbrake, 0–1 (DCS LoGetMechInfo).
+    pub speedbrake: Option<f64>,
+    /// `canopy`: canopy, 0–1, 0 = closed (DCS LoGetMechInfo; MSFS CANOPY OPEN).
+    pub canopy: Option<f64>,
+    /// `gun_rounds`: cannon rounds left (DCS LoGetPayloadInfo); a drop is a shot.
+    pub gun_rounds: Option<i64>,
+    /// `stores`: stores left on all stations (DCS LoGetPayloadInfo); a drop is a release.
+    pub stores: Option<i64>,
+    /// `chaff`: chaff left (DCS LoGetSnares).
+    pub chaff: Option<i64>,
+    /// `flares`: flares left (DCS LoGetSnares).
+    pub flares: Option<i64>,
+    /// `rotor_rpm`: main rotor rpm (MSFS ROTOR RPM:1; DCS has no generic source).
+    pub rotor_rpm: Option<f64>,
     /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
     /// of those that are. Ignored by `==`.
     pub extra: crate::Extra,
@@ -334,6 +435,33 @@ impl Default for SimData {
             rot_y: None,
             rot_z: None,
             nose_on_ground: None,
+            dyn_pressure: None,
+            density: None,
+            mach: None,
+            mmo: None,
+            rel_wind_x: None,
+            rel_wind_y: None,
+            rel_wind_z: None,
+            elevator_deg: None,
+            aileron_left_deg: None,
+            aileron_right_deg: None,
+            spoiler_handle: None,
+            spoiler_left: None,
+            spoiler_right: None,
+            prop_thrust: None,
+            prop_rpm: None,
+            contact_compress_0: None,
+            contact_compress_1: None,
+            contact_compress_2: None,
+            state: None,
+            beta: None,
+            speedbrake: None,
+            canopy: None,
+            gun_rounds: None,
+            stores: None,
+            chaff: None,
+            flares: None,
+            rotor_rpm: None,
             extra: crate::Extra::default(),
         }
     }

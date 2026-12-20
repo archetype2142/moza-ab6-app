@@ -187,6 +187,9 @@ const SIM_KEYS: &[&str] = &[
     "atc_id", "eng", "n_eng", "route", "route_v", "plan", "fs_pump1", "bat", "alt_sw", "avionics", "fuel_pump",
     "mag_l", "mag_r", "starter", "mixture", "pitot", "running", "gear_retract", "eng_type", "volts", "menu", "joy",
     "flying", "src", "brake_l", "brake_r", "rot_x", "rot_y", "rot_z", "nose_gnd",
+    "q", "rho", "mach", "mmo", "rw_x", "rw_y", "rw_z", "elev_deg", "ail_l_deg", "ail_r_deg", "spoil_h", "spoil_l", "spoil_r", "prop_thr", "prop_rpm", "comp0", "comp1", "comp2",
+    "state", "beta", "spdbrk", "canopy", "gun_rounds", "stores", "chaff", "flares",
+    "rotor_rpm",
 ];
 
 /// The keys each FFB op reads besides `t` and `op` (and `id` on per-effect ops).
@@ -575,7 +578,8 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
     s.bus_volts = r.o("volts");
     s.menu = r.b("menu")
         || d.get("flying").and_then(as_strict_bool) == Some(false)
-        || (s.ax == 0.0 && s.ay == 0.0 && s.az == 0.0 && s.g.abs() < 0.3 && r.has("ax"));
+        || (s.ax == 0.0 && s.ay == 0.0 && s.az == 0.0 && s.g.abs() < 0.3 && r.has("ax"))
+        || r.s("state").and_then(SimState::from_name).is_some_and(|st| st != SimState::Flying);
     s.joy = r.string("joy");
     s.flying = r.o("flying").map(|x| x != 0.0);
     s.brake_left = r.o("brake_l");
@@ -584,6 +588,33 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
     s.rot_y = r.o("rot_y");
     s.rot_z = r.o("rot_z");
     s.nose_on_ground = r.ob("nose_gnd");
+    s.dyn_pressure = r.o("q");
+    s.density = r.o("rho");
+    s.mach = r.o("mach");
+    s.mmo = r.o("mmo");
+    s.rel_wind_x = r.o("rw_x");
+    s.rel_wind_y = r.o("rw_y");
+    s.rel_wind_z = r.o("rw_z");
+    s.elevator_deg = r.o("elev_deg");
+    s.aileron_left_deg = r.o("ail_l_deg");
+    s.aileron_right_deg = r.o("ail_r_deg");
+    s.spoiler_handle = r.o("spoil_h");
+    s.spoiler_left = r.o("spoil_l");
+    s.spoiler_right = r.o("spoil_r");
+    s.prop_thrust = r.o("prop_thr");
+    s.prop_rpm = r.o("prop_rpm");
+    s.contact_compress_0 = r.o("comp0");
+    s.contact_compress_1 = r.o("comp1");
+    s.contact_compress_2 = r.o("comp2");
+    s.state = r.s("state").and_then(SimState::from_name);
+    s.rotor_rpm = r.o("rotor_rpm");
+    s.beta = r.o("beta");
+    s.speedbrake = r.o("spdbrk");
+    s.canopy = r.o("canopy");
+    s.gun_rounds = r.oi("gun_rounds");
+    s.stores = r.oi("stores");
+    s.chaff = r.oi("chaff");
+    s.flares = r.oi("flares");
     s.source = match src.or_else(|| r.s("src")) {
         Some("dcs") => Source::Dcs,
         _ => Source::Msfs,
@@ -752,6 +783,35 @@ fn sim_typed(s: &SimData) -> Map<String, Value> {
     w.o("rot_y", s.rot_y);
     w.o("rot_z", s.rot_z);
     w.ob("nose_gnd", s.nose_on_ground);
+    w.o("q", s.dyn_pressure);
+    w.o("rho", s.density);
+    w.o("mach", s.mach);
+    w.o("mmo", s.mmo);
+    w.o("rw_x", s.rel_wind_x);
+    w.o("rw_y", s.rel_wind_y);
+    w.o("rw_z", s.rel_wind_z);
+    w.o("elev_deg", s.elevator_deg);
+    w.o("ail_l_deg", s.aileron_left_deg);
+    w.o("ail_r_deg", s.aileron_right_deg);
+    w.o("spoil_h", s.spoiler_handle);
+    w.o("spoil_l", s.spoiler_left);
+    w.o("spoil_r", s.spoiler_right);
+    w.o("prop_thr", s.prop_thrust);
+    w.o("prop_rpm", s.prop_rpm);
+    w.o("comp0", s.contact_compress_0);
+    w.o("comp1", s.contact_compress_1);
+    w.o("comp2", s.contact_compress_2);
+    w.o("beta", s.beta);
+    w.o("spdbrk", s.speedbrake);
+    w.o("canopy", s.canopy);
+    w.oi("gun_rounds", s.gun_rounds);
+    w.oi("stores", s.stores);
+    w.oi("chaff", s.chaff);
+    w.oi("flares", s.flares);
+    w.o("rotor_rpm", s.rotor_rpm);
+    if let Some(st) = s.state {
+        w.put("state", Value::from(st.name()));
+    }
     w.0
 }
 
