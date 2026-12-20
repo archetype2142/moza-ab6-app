@@ -96,6 +96,13 @@ pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* Fo
 - Randomness (runway, engine roughness) comes from a seeded RNG, so replays are exact.
 - DCS FFB synthesis keeps its own small state machine (`DcsFfb`) fed `FfbOp`s, queried by `tick`.
 - `TravelLimits::shape` and the `TravelProbe` finder (a pure state machine trim-core drives) live here too.
+- Trim's own MSFS effects, beyond the Swift (core-feel, 2026-12-20, after comparing MOZA Cockpit's MSFS feel; live
+  MSFS only, never DCS). `SimFeel` knobs `trimPitch`, `trimRoll`, `droop`, `shaker`, `brakes`, `shimmy`, `rateDamping`
+  (missing = 0 = off; the built-in profiles and `profile::CLASSES` set them). `FeelInput::trim_follow` ("Stick follows
+  sim trim") moves the live spring's and the hold's centre with the sim's trim; `FeelOutput::stick_centre` is that
+  centre, and the stick sender must send `stick − stick_centre`, or the sim counts the trim twice. Parts `controls`
+  (droop, rate damping), `shaker`, `wheels` (brake shudder, shimmy). Signs of trim and body rates are assumed
+  (`flight::TRIM_SIGN`, `RATE_SIGN`) until checked in MSFS.
 
 ### trim-base (all writes to the base go through here)
 ```rust

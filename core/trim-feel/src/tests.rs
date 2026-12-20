@@ -1082,6 +1082,30 @@ fn brake_shudder_grows_with_brakes_and_groundspeed() {
     assert!((27..=31).contains(&n10) && (37..=41).contains(&n30), "{n10} {n30}");
     assert_eq!(peak_at(30.0, false).1, 0.0, "no brakes, no shudder");
     assert_eq!(peak_at(0.5, true).1, 0.0, "standing still");
+    // the toe brakes: half brakes, half the shudder; one side harder twists the roll
+    let toe = |l: f64, r_: f64| {
+        let mut r = Run::new(SimData { on_ground: true, ias: 30.0, ground_kt: 30.0, brake_left: Some(l), brake_right: Some(r_),
+                                       ..cruise() }, feel);
+        r.i.dt = 0.001;
+        r.steps(50);
+        (crossings(&mut r, 1000, |p| p.wheels.y).1, crossings(&mut r, 1000, |p| p.wheels.x).1)
+    };
+    let (full, _) = toe(1.0, 1.0);
+    let (half, _) = toe(0.5, 0.5);
+    assert!(near(full, p30, 1e-9) && near(half, full / 2.0, 1e-3), "{full} {half} {p30}");
+    let (_, even_roll) = toe(0.6, 0.6);
+    let (_, right_roll) = toe(0.0, 0.6);
+    assert!(right_roll > 0.0 && even_roll > 0.0, "{even_roll} {right_roll}");
+}
+
+#[test]
+fn shimmy_stops_when_the_nose_wheel_lifts() {
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.0);
+    let roll = SimData { on_ground: true, ias: 20.0, ground_kt: 20.0, ..cruise() };
+    let mut r = Run::new(SimData { nose_on_ground: Some(true), ..roll.clone() }, feel);
+    assert!((0..100).map(|_| r.step().parts.wheels.x.abs()).fold(0.0, f64::max) > 0.0);
+    let mut r = Run::new(SimData { nose_on_ground: Some(false), ..roll }, feel);
+    assert_eq!(r.steps(100).parts.wheels, V2::default());
 }
 
 #[test]
@@ -1100,7 +1124,15 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     // reference speed from VS1 when there's no VC
     let ga = flight::damping_push(V2::new(0.0, 30.0), &SimData { vc: 0.0, vs1: 50.0, ias: 120.0, ..d.clone() }, 1.0);
     assert!(near(ga.y, -0.15, 1e-12));
-    // until SimData carries the body rates, the engine adds none
-    let mut r = Run::new(d, c172_msfs());
+    // through the engine: MSFS's rot_x + is nose down and rot_z + left wing down (RATE_SIGN), so pitching up at
+    // 15°/s is rot_x = −15 and rolling right at 45°/s is rot_z = −45
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6);
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    let o = r.steps(100);
+    assert!(near(o.parts.controls.x, -0.045, 1e-9) && near(o.parts.controls.y, -0.045, 1e-9), "{:?}", o.parts.controls);
+    // without the rates in the packet, or with the knob off: none
+    let mut r = Run::new(d.clone(), feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d }, quiet());
     assert_eq!(r.steps(100).parts.controls, V2::default());
 }

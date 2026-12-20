@@ -816,20 +816,24 @@ impl Flight {
     }
 }
 
-/// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1). Not in SimData yet (asked of trim-proto/trim-sims): 0 until then.
-fn brake_pedals(_d: &SimData) -> (f64, f64) {
-    (0.0, 0.0)
+/// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1); 0 when the packet doesn't say.
+fn brake_pedals(d: &SimData) -> (f64, f64) {
+    (clamp01(d.brake_left.unwrap_or(0.0)), clamp01(d.brake_right.unwrap_or(0.0)))
 }
 
-/// The nose wheel on the ground (GEAR IS ON GROUND:0). Not in SimData yet: unknown until then.
-fn nose_on_ground(_d: &SimData) -> Option<bool> {
-    None
+/// The nose wheel on the ground (GEAR IS ON GROUND:0); None when the packet doesn't say.
+fn nose_on_ground(d: &SimData) -> Option<bool> {
+    d.nose_on_ground
 }
 
-/// The aircraft's pitch and roll rates, deg/s, in the stick's sense (x + rolling right, y + pitching up), from
-/// ROTATION VELOCITY BODY Z and X. Not in SimData yet (asked of trim-proto/trim-sims): None until then.
-fn body_rates(_d: &SimData) -> Option<V2> {
-    None
+/// MSFS's body rates (ROTATION VELOCITY BODY X, Z) turned into the stick's sense: x + rolling right, y + pitching
+/// up. Assumed to share PLANE PITCH/BANK DEGREES' signs (+ nose down, + left wing down), so both flip; to be checked
+/// in MSFS (`RATE_SIGN`).
+pub const RATE_SIGN: V2 = V2 { x: -1.0, y: -1.0 };
+
+/// The aircraft's pitch and roll rates, deg/s, in the stick's sense; None when the packet lacks them.
+fn body_rates(d: &SimData) -> Option<V2> {
+    Some(V2::new(d.rot_z? * RATE_SIGN.x, d.rot_x? * RATE_SIGN.y))
 }
 
 /// Rate damping's push for `rates` (deg/s, x + rolling right, y + pitching up): against the rotation, full at
