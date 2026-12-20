@@ -91,6 +91,12 @@ impl Inner {
             Command::DemoForce { x, y, active } => {
                 self.lock().demo_force = active.then_some([x, y]);
             }
+            Command::Pulse { x, y, ms } => {
+                let ok = { let s = self.lock(); s.connected && !s.halted() };
+                if ok {
+                    self.device.pulse(x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0), ms.min(1000));
+                }
+            }
             Command::SetSimFeel { feel } => {
                 let mut s = self.lock();
                 aircraft::tune(&mut s.settings, feel);
@@ -492,19 +498,11 @@ impl Inner {
             let d = &me.device;
             let mut keys = [None; 8];
             for n in 1..=8u8 {
-                let (strip, leds) = base_key_leds(n);
-                keys[n as usize - 1] = d.base_led(strip, leds[0]);
+                keys[n as usize - 1] = d.key_color(n);
             }
-            let effects = [1u8, 2].map(|s| d.base_row(105, s).and_then(RowEffect::from_raw));
-            let brightness = [1u8, 2].map(|s| d.base_row(103, s));
-            let grip = [0u8, 1].map(|part| {
-                let c = Rgb::from_bytes(&d.grip_light(99, part)?)?;
-                let mut l = GripLight { color: c, ..Default::default() };
-                if let Some(v) = d.grip_light(98, part).and_then(|v| v.first().copied()) { l.brightness = v; }
-                if let Some(v) = d.grip_light(100, part).and_then(|v| v.first().copied()) { l.effect = v; }
-                if let Some(v) = d.grip_light(101, part).and_then(|v| v.first().copied()) { l.source = v; }
-                Some(l)
-            });
+            let effects = [1u8, 2].map(|s| d.row(105, s).and_then(RowEffect::from_raw));
+            let brightness = [1u8, 2].map(|s| d.row(103, s));
+            let grip = [0u8, 1].map(|part| d.grip_light(part));
             let mut s = me.lock();
             s.lights.ready = keys.iter().any(|k| k.is_some()) || grip.iter().any(|g| g.is_some());
             s.lights.key_colors = keys;
@@ -532,10 +530,7 @@ impl Inner {
             s.lights.key_colors[n as usize - 1] = Some(c);
             s.lights.toggled.remove(&n);
         }
-        self.debounce_light(&format!("key{n}"), 80, move |d| {
-            let (strip, leds) = base_key_leds(n);
-            leds.iter().all(|l| d.set_base_led(strip, *l, c))
-        });
+        self.debounce_light(&format!("key{n}"), 80, move |d| d.set_key_color(n, c));
     }
 
     pub fn set_all_keys(self: &Arc<Self>, c: Rgb) {
@@ -544,11 +539,7 @@ impl Inner {
             s.lights.key_colors = [Some(c); 8];
             s.lights.toggled.clear();
         }
-        self.debounce_light("keys", 80, move |d| {
-            d.set_base_led(1, 0, c);
-            d.set_base_led(2, 0, c);
-            d.base_led(1, 1) == Some(c) && d.base_led(2, 1) == Some(c)
-        });
+        self.debounce_light("keys", 80, move |d| d.set_all_keys(c) && d.key_color(1) == Some(c) && d.key_color(5) == Some(c));
     }
 
     pub fn set_row_effect(self: &Arc<Self>, row: u8, e: RowEffect) {
@@ -561,7 +552,7 @@ impl Inner {
         self.lock().lights.row_effects[row as usize] = Some(e);
         // flowing needs the flowing style; everything else changes brightness
         self.debounce_light(&format!("rowfx{row}"), 80, move |d| {
-            d.set_base_row(104, row + 1, if e == RowEffect::Flowing { 0 } else { 1 }) && d.set_base_row(105, row + 1, e.raw())
+            d.set_row(104, row + 1, if e == RowEffect::Flowing { 0 } else { 1 }) && d.set_row(105, row + 1, e.raw())
         });
     }
 
@@ -569,7 +560,7 @@ impl Inner {
     fn set_both_rows(self: &Arc<Self>, e: RowEffect) {
         self.lock().lights.row_effects = [Some(e); 2];
         self.debounce_light("rowfx", 80, move |d| {
-            d.set_base_rows(104, if e == RowEffect::Flowing { 0 } else { 1 }) && d.set_base_rows(105, e.raw())
+            d.set_row(104, 0, if e == RowEffect::Flowing { 0 } else { 1 }) && d.set_row(105, 0, e.raw())
         });
     }
 
@@ -597,10 +588,10 @@ impl Inner {
         let v = v.clamp(0, 15);
         if self.lock().settings.rows_linked {
             self.lock().lights.row_brightness = [Some(v); 2];
-            return self.debounce_light("rowbr", 80, move |d| d.set_base_rows(103, v));
+            return self.debounce_light("rowbr", 80, move |d| d.set_row(103, 0, v));
         }
         self.lock().lights.row_brightness[row as usize] = Some(v);
-        self.debounce_light(&format!("rowbr{row}"), 80, move |d| d.set_base_row(103, row + 1, v));
+        self.debounce_light(&format!("rowbr{row}"), 80, move |d| d.set_row(103, row + 1, v));
     }
 
     /// A HID button went down: its base button's press light, if it has one.
@@ -644,10 +635,7 @@ impl Inner {
     /// One write per LED, no read-back; fast changes to the same button merge.
     fn write_key(self: &Arc<Self>, n: u8, c: Rgb) {
         self.debounce_light(&format!("press{n}"), 5, move |d| {
-            let (strip, leds) = base_key_leds(n);
-            for l in leds {
-                d.send_base_led(strip, l, c);
-            }
+            d.send_key_color(n, c);
             true
         });
     }
@@ -692,13 +680,6 @@ impl Inner {
             s.lights.grip[part as usize] = Some(l.clone());
             old
         };
-        self.debounce_light(&format!("grip{part}"), 80, move |d| {
-            let mut ok = true;
-            if l.color != old.color { ok = d.set_grip_light(99, part, &l.color.bytes()) && ok; }
-            if l.brightness != old.brightness { ok = d.set_grip_light(98, part, &[l.brightness]) && ok; }
-            if l.effect != old.effect { ok = d.set_grip_light(100, part, &[l.effect]) && ok; }
-            if l.source != old.source { ok = d.set_grip_light(101, part, &[l.source]) && ok; }
-            ok
-        });
+        self.debounce_light(&format!("grip{part}"), 80, move |d| d.set_grip_light(part, &l, &old));
     }
 }

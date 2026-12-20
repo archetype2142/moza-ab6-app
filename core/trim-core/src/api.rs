@@ -174,6 +174,8 @@ pub enum Command {
     /// The Practice demo's push (the demo's flight model stays in the UI app), -1…1 + right and + back; None when no
     /// demo is flying. Goes through the same envelope, caps and gate as everything else.
     DemoForce { x: f64, y: f64, active: bool },
+    /// A short push to feel the direction (the Force page's bump test), -1…1.
+    Pulse { x: f64, y: f64, ms: u16 },
     // ---- aircraft ----
     SetSimFeel { feel: SimFeel },
     PickAircraft { id: String },

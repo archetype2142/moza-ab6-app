@@ -10,6 +10,7 @@ pub use trim_proto as proto;
 
 pub mod aircraft;
 pub mod api;
+mod base_adapter;
 pub mod bindings;
 pub mod device;
 pub mod forcelog;
@@ -167,23 +168,13 @@ fn open_link(kind: LinkKind) -> Option<Box<dyn trim_link::Link>> {
     }
 }
 
-/// The real base when trim-base is ready; `fake_base` (TRIM_FAKE_BASE=1) never touches hardware.
+/// The real base (trim-base); `fake_base` (TRIM_FAKE_BASE=1, tests) never touches hardware.
 fn open_device(fake: bool) -> Arc<dyn Device> {
-    if !fake {
-        if let Some(d) = base_device() {
-            return d;
-        }
-        log("base: trim-base can't open the base yet; using no base");
-        let f = FakeDevice::new();
-        f.set_connected(false);
-        return Arc::new(f);
+    if fake {
+        Arc::new(FakeDevice::new())
+    } else {
+        base_adapter::BaseDevice::start()
     }
-    Arc::new(FakeDevice::new())
-}
-
-/// trim-base's Base behind the Device trait (filled in when core-base lands).
-fn base_device() -> Option<Arc<dyn Device>> {
-    None
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export)]

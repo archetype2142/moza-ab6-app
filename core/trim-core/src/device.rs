@@ -35,6 +35,10 @@ pub trait Device: Send + Sync {
     fn stream(&self, push: [f64; 2], hold: [f64; 2]);
     fn end_stream(&self);
     fn stop_all(&self);
+    /// A short push (the Force page's bump test).
+    fn pulse(&self, x: f64, y: f64, ms: u16);
+    /// A game drives the base itself (DCS on the same PC): Trim sends nothing until handed back.
+    fn hand_over(&self, to_game: bool);
     fn ffb_status(&self) -> FfbStatus;
 
     // ---- serial settings ----
@@ -50,16 +54,22 @@ pub trait Device: Send + Sync {
     fn motor_calibration_progress(&self) -> Option<i32>;
 
     // ---- lights ----
-    fn base_led(&self, strip: u8, led: u8) -> Option<Rgb>;
-    /// led 0 = every LED on the strip. Read back.
-    fn set_base_led(&self, strip: u8, led: u8, c: Rgb) -> bool;
-    /// No read-back (press lights: fast).
-    fn send_base_led(&self, strip: u8, led: u8, c: Rgb);
-    fn base_row(&self, cmd: u8, strip: u8) -> Option<i32>;
-    fn set_base_row(&self, cmd: u8, strip: u8, v: i32) -> bool;
-    fn set_base_rows(&self, cmd: u8, v: i32) -> bool;
-    fn grip_light(&self, cmd: u8, part: u8) -> Option<Vec<u8>>;
-    fn set_grip_light(&self, cmd: u8, part: u8, bytes: &[u8]) -> bool;
+    /// Base button 1–8's colour (its first LED).
+    fn key_color(&self, button: u8) -> Option<Rgb>;
+    /// Both LEDs of a base button, read back.
+    fn set_key_color(&self, button: u8, c: Rgb) -> bool;
+    /// Both LEDs, no read-back (press lights, the autopilot light: fast).
+    fn send_key_color(&self, button: u8, c: Rgb);
+    /// Every LED on both strips.
+    fn set_all_keys(&self, c: Rgb) -> bool;
+    /// A row's setting (103 brightness, 104 effect style, 105 effect); strip 1 = buttons 1–4, 2 = 5–8.
+    fn row(&self, cmd: u8, strip: u8) -> Option<i32>;
+    /// strip 0 = both rows in one command (their effects start together). Read back.
+    fn set_row(&self, cmd: u8, strip: u8, v: i32) -> bool;
+    /// part 0 the status light, 1 the TGL button.
+    fn grip_light(&self, part: u8) -> Option<GripLight>;
+    /// Writes what differs from `old`, read back.
+    fn set_grip_light(&self, part: u8, l: &GripLight, old: &GripLight) -> bool;
 
     // ---- the grip ----
     fn grip_axis_raw(&self, axis: u8) -> Option<i32>;
@@ -195,6 +205,12 @@ impl Device for FakeDevice {
         f.last = ([0.0; 2], [0.0; 2]);
         f.writes.push("stop all".into());
     }
+    fn pulse(&self, x: f64, y: f64, ms: u16) {
+        self.lock().writes.push(format!("pulse {x:.2} {y:.2} {ms}"));
+    }
+    fn hand_over(&self, to_game: bool) {
+        self.lock().writes.push(format!("hand over {to_game}"));
+    }
     fn ffb_status(&self) -> FfbStatus {
         let f = self.lock();
         FfbStatus {
@@ -241,47 +257,66 @@ impl Device for FakeDevice {
         f.calibration.map(|t| ((t.elapsed().as_secs_f64() / 3.0) * 100.0).min(100.0) as i32)
     }
 
-    fn base_led(&self, strip: u8, led: u8) -> Option<Rgb> {
-        self.lock().leds.get(&(strip, led)).copied()
+    fn key_color(&self, button: u8) -> Option<Rgb> {
+        let (strip, leds) = base_key_leds(button);
+        self.lock().leds.get(&(strip, leds[0])).copied()
     }
-    fn set_base_led(&self, strip: u8, led: u8, c: Rgb) -> bool {
+    fn set_key_color(&self, button: u8, c: Rgb) -> bool {
+        let (strip, leds) = base_key_leds(button);
         let mut f = self.lock();
-        if led == 0 {
+        for l in leds {
+            f.leds.insert((strip, l), c);
+            f.writes.push(format!("led {strip}/{l} {},{},{}", c.r, c.g, c.b));
+        }
+        true
+    }
+    fn send_key_color(&self, button: u8, c: Rgb) {
+        self.set_key_color(button, c);
+    }
+    fn set_all_keys(&self, c: Rgb) -> bool {
+        let mut f = self.lock();
+        for strip in [1, 2] {
             for l in 1..=8 {
                 f.leds.insert((strip, l), c);
             }
-        } else {
-            f.leds.insert((strip, led), c);
+            f.writes.push(format!("led {strip}/0 {},{},{}", c.r, c.g, c.b));
         }
-        f.writes.push(format!("led {strip}/{led} {},{},{}", c.r, c.g, c.b));
         true
     }
-    fn send_base_led(&self, strip: u8, led: u8, c: Rgb) {
-        self.set_base_led(strip, led, c);
-    }
-    fn base_row(&self, cmd: u8, strip: u8) -> Option<i32> {
+    fn row(&self, cmd: u8, strip: u8) -> Option<i32> {
         self.lock().rows.get(&(cmd, strip)).copied()
     }
-    fn set_base_row(&self, cmd: u8, strip: u8, v: i32) -> bool {
+    fn set_row(&self, cmd: u8, strip: u8, v: i32) -> bool {
         let mut f = self.lock();
-        f.rows.insert((cmd, strip), v);
+        for s in if strip == 0 { vec![1, 2] } else { vec![strip] } {
+            f.rows.insert((cmd, s), v);
+        }
         f.writes.push(format!("row {cmd} {strip} {v}"));
         true
     }
-    fn set_base_rows(&self, cmd: u8, v: i32) -> bool {
-        let mut f = self.lock();
-        f.rows.insert((cmd, 1), v);
-        f.rows.insert((cmd, 2), v);
-        f.writes.push(format!("rows {cmd} {v}"));
-        true
+    fn grip_light(&self, part: u8) -> Option<GripLight> {
+        let f = self.lock();
+        let g = |cmd| f.grip.get(&(cmd, part)).cloned();
+        Some(GripLight {
+            color: Rgb::from_bytes(&g(99)?)?,
+            brightness: g(98)?.first().copied()?,
+            effect: g(100)?.first().copied()?,
+            source: g(101)?.first().copied()?,
+        })
     }
-    fn grip_light(&self, cmd: u8, part: u8) -> Option<Vec<u8>> {
-        self.lock().grip.get(&(cmd, part)).cloned()
-    }
-    fn set_grip_light(&self, cmd: u8, part: u8, bytes: &[u8]) -> bool {
+    fn set_grip_light(&self, part: u8, l: &GripLight, old: &GripLight) -> bool {
         let mut f = self.lock();
-        f.grip.insert((cmd, part), bytes.to_vec());
-        f.writes.push(format!("grip {cmd} {part} {bytes:?}"));
+        for (cmd, new, was) in [
+            (99u8, l.color.bytes().to_vec(), old.color.bytes().to_vec()),
+            (98, vec![l.brightness], vec![old.brightness]),
+            (100, vec![l.effect], vec![old.effect]),
+            (101, vec![l.source], vec![old.source]),
+        ] {
+            if new != was {
+                f.writes.push(format!("grip {cmd} {part} {new:?}"));
+                f.grip.insert((cmd, part), new);
+            }
+        }
         true
     }
 
