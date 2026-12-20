@@ -1176,7 +1176,12 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     // through the engine: MSFS's rot_x + is nose down and rot_z + left wing down (RATE_SIGN), so pitching up at
     // 15°/s is rot_x = −15 and rolling right at 45°/s is rot_z = −45
     let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6);
+    // off until the rate checks confirm the signs
+    assert!(!FeelOptions::default().rate_damping);
     let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    r.i.options.rate_damping = true;
     let o = r.steps(100);
     assert!(near(o.parts.controls.x, -0.045, 1e-9) && near(o.parts.controls.y, -0.045, 1e-9), "{:?}", o.parts.controls);
     // without the rates in the packet, or with the knob off: none

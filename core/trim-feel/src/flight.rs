@@ -130,11 +130,15 @@ pub struct FeelOptions {
     /// The stick's travel shrinks with speed (a stiff wall closing in from ~Vref to 1.57 × Vref, pitch to 0.58 of
     /// travel, roll to 0.79). Off by default.
     pub travel_shrink: bool,
+    /// Rate damping from the sim's body rates. Off by default until the PC agents' "rate check" confirms the rot_*
+    /// signs in a real flight (MSFS) and mission (DCS): a flipped axis would turn damping into anti-damping and push
+    /// the stick along with the motion.
+    pub rate_damping: bool,
 }
 
 impl Default for FeelOptions {
     fn default() -> FeelOptions {
-        FeelOptions { dyn_pressure: true, travel_shrink: false }
+        FeelOptions { dyn_pressure: true, travel_shrink: false, rate_damping: false }
     }
 }
 
@@ -522,7 +526,7 @@ impl Flight {
         self.droop += (droop - self.droop) * k;
         // rate damping: the stick resists the aircraft's own pitch and roll rate, as air loads do (scaled by
         // dynamic pressure against the aircraft's reference speed)
-        let damping = match (msfs && f.rate_damping > 0.0, body_rates(d)) {
+        let damping = match (msfs && i.options.rate_damping && f.rate_damping > 0.0, body_rates(d)) {
             (true, Some(rates)) => damping_push(rates, d, f.rate_damping),
             _ => ZERO,
         };
