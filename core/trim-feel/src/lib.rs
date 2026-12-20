@@ -18,6 +18,7 @@
 
 pub mod dcs;
 pub mod drive;
+pub mod gate;
 pub mod flight;
 pub mod guard;
 pub mod hold;
@@ -362,7 +363,7 @@ impl Feel {
             // Drive: the engine, the road, and the gearbox (grinding, clunks, a stall) as `other`
             (true, false, Some(_)) if self.driving => {
                 let [engine, road, gearbox] = self.drive.parts();
-                Sources { engine, ground: road, other: gearbox, ..Sources::default() }
+                Sources { engine, ground: road, other: gearbox, spring: self.drive.gate_part(), ..Sources::default() }
             }
             (true, false, Some(sf)) => {
                 let mut s = self.flight.sources;

@@ -31,7 +31,10 @@ struct ShiftGate: View {
     private func knobAt(_ now: Double) -> SIMD2<Double> {
         let raw = model.rawXY
         var goal: SIMD2<Double>
-        if (raw.x * raw.x + raw.y * raw.y).squareRoot() > 0.05 {
+        if shifter.trimGate, let v = model.virtualGate {
+            // Trim's own gate: the lever exactly where the gate's force sees it
+            goal = .init(v.leverX, v.leverY)
+        } else if (raw.x * raw.x + raw.y * raw.y).squareRoot() > 0.05 {
             goal = raw
         } else if shifter.sequential {
             goal = .init(0, 0)
@@ -42,7 +45,7 @@ struct ShiftGate: View {
         }
         let dt = knob.t == 0 ? 1 : min(0.1, now - knob.t)
         knob.t = now
-        knob.p += (goal - knob.p) * min(1, dt * 16)
+        knob.p += (goal - knob.p) * min(1, dt * (shifter.trimGate ? 40 : 16))
         return knob.p
     }
 

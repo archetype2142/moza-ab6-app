@@ -9,7 +9,8 @@ struct DrivePage: View {
     @FocusState private var focused: Bool
     @State private var toast: (text: String, bad: Bool, at: Date)?
     @State private var seen = (shift: UInt32(0), event: UInt32(0))
-    @State private var confirmShifter = false
+    @State private var confirmStick = false
+    static let layoutNames = ["5+R, layout 1", "5+R, layout 2", "R+5", "R+6", "6+R, layout 1", "6+R, layout 2", "7+R, layout 1", "7+R, layout 2", "R+8"]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -144,7 +145,7 @@ struct DrivePage: View {
                     .tint(Theme.live)
                     .foregroundStyle(Theme.stripInk)
                     .controlSize(.large)
-                    .disabled(model.shifter == nil)
+                    .disabled(!model.connected)
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 14)
@@ -153,10 +154,12 @@ struct DrivePage: View {
 
     private var statusLine: String {
         if !model.connected { return "The base isn't connected. Plug it in to drive." }
-        if model.shifter == nil { return "The base is a flight stick right now. Make it a gear shifter to drive." }
+        if model.shifter != nil && !drv.running { return "The base's own gate won't let you feel the car. Use Trim's gate on the right, or press Start to drive without the shakes." }
         if model.forceHalted { return "Force is stopped, so you'll drive but not feel the car. Resume force in the toolbar." }
         guard drv.running, let d = model.drive else {
-            return "Press Start. Then shift into first and give it some throttle with W or ↑."
+            return model.virtualGate != nil
+                ? "Press Start. Then push the stick through the notch into first and give it throttle with W or ↑."
+                : "Press Start. Then shift into first and give it some throttle with W or ↑."
         }
         if d.cranking { return "Starting…" }
         if !d.engineOn { return "Engine off. Press E to start it, in neutral or with the clutch down." }
@@ -176,25 +179,34 @@ struct DrivePage: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     SectionLabel(text: "Your shifter")
-                    if let sh = model.shifter {
+                    if let sh = model.virtualGate {
                         ShiftGate(model: model, shifter: sh, compact: true)
                             .frame(height: 170)
-                        Text(sh.layoutName + (sh.sequential ? ": pull back to shift up, push forward to shift down." : ". Change the layout on the Force page."))
+                        Picker("Layout", selection: Binding(get: { Int(sh.layout) }, set: { model.setDriveGateLayout($0) })) {
+                            ForEach(0..<9, id: \.self) { i in Text(Self.layoutNames[i]).tag(i) }
+                        }
+                        .labelsHidden()
+                        Text("Trim makes this gate with force: push through the notch and the gear clicks in. Every shake reaches the lever, like the storm.")
                             .font(.system(size: 11.5)).foregroundStyle(Theme.ink3)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Drive needs the base as a gear shifter: its motors make the gates and each gear comes through as a button.")
-                            .font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                    } else if let sh = model.shifter {
+                        ShiftGate(model: model, shifter: sh, compact: true)
+                            .frame(height: 170)
+                        Text("\(sh.layoutName): the base's own gate. In this mode the base ignores Trim's force, so the car's shakes can't reach the lever.")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.ink3)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Make it a gear shifter") { confirmShifter = true }
+                        Button("Use Trim's gate instead") { confirmStick = true }
                             .controlSize(.large)
                             .disabled(!model.serialReady)
-                            .confirmationDialog("Turn the stick into a gear shifter?", isPresented: $confirmShifter) {
-                                Button("Switch to shifter") { model.setBase(.workMode, 1) }
+                            .confirmationDialog("Switch the base back to stick mode?", isPresented: $confirmStick) {
+                                Button("Use Trim's gate") { model.setBase(.workMode, 0) }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
-                                Text("The base will start pulling the stick into gear gates. Keep a light hand on it as it changes. Switch back on the Force page any time.")
+                                Text("The base lets go of its gear gates and Trim draws an H-pattern with force instead, so you feel the engine, road and every bad shift. Keep a light hand on the stick as it changes.")
                             }
+                    } else {
+                        Text("Connect the base to drive.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.ink2)
                     }
                 }
 
@@ -261,8 +273,10 @@ struct DrivePage: View {
 
     private var feelNote: String {
         let pct = Int((model.feel.strength * 100).rounded())
-        if !model.forceOn && !drv.running { return "The engine's shake, the road, the limiter and every gear going in come up through the lever, at Trim effects strength (\(pct)%)." }
-        return "Engine, road, limiter, a gear going in, a rough shift's lurch and lugging come up through the lever, scaled by this and by Trim effects (\(pct)%, on the Force page). It's all shake around the middle: the base's own gates stay in charge of where the lever goes."
+        if model.shifter != nil {
+            return "With the base as a gear shifter, none of this reaches the lever: the base ignores Trim's force in that mode. Use Trim's gate above to feel it."
+        }
+        return "Engine, road, limiter, a gear going in, a rough shift's lurch and lugging come up through the lever on top of Trim's gate, scaled by this and by Trim effects (\(pct)%, on the Force page)."
     }
 
     private func stat(_ name: String, _ v: Double?) -> some View {

@@ -29,6 +29,8 @@ final class AppModel {
     // MARK: the base as a gear shifter, and Drive
     /// The gate and the gear while the base is a gear shifter (None as a flight stick).
     var shifter: TrimCore.ShifterView?
+    /// Trim's own gate, while the base is in stick mode.
+    var virtualGate: TrimCore.ShifterView?
     /// The Drive car while it runs.
     var drive: TrimCore.DriveView?
     /// Practice shows Fly or Drive.
@@ -36,6 +38,10 @@ final class AppModel {
     /// Bumped to send the sidebar to Practice (from the Force page's "Try it in Drive").
     var openPractice = 0
     @ObservationIgnored lazy var driver = DriveController(model: self)
+
+    func setDriveGateLayout(_ layout: Int) {
+        bridge.send(.driveGateLayout(layout: Int32(layout)))
+    }
 
     func forgetGate(_ layout: Int) { bridge.send(.forgetGate(layout: Int32(layout))) }
 

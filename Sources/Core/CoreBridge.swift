@@ -192,6 +192,7 @@ final class CoreBridge {
         m.update(\.keyToggled, Set(s.keyToggled.map(Int.init)))
         m.update(\.lightNote, s.lightNote)
         m.update(\.shifter, s.shifter)
+        m.update(\.virtualGate, s.virtualGate)
         m.update(\.drive, s.drive)
         m.update(\.travelProgress, s.travelProgress)
         m.update(\.canFindTravel, s.canFindTravel)

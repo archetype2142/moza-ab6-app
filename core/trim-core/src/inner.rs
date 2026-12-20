@@ -98,6 +98,11 @@ impl Inner {
                 }
                 s.drive = controls;
             }
+            Command::DriveGateLayout { layout } => {
+                let mut s = self.lock();
+                s.settings.drive_gate_layout = layout.clamp(0, 8);
+                s.changed();
+            }
             Command::ForgetGate { layout } => {
                 let mut s = self.lock();
                 if let Some(name) = crate::shifter::LAYOUT_NAMES.get(layout.clamp(0, 9) as usize) {

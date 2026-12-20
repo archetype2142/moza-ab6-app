@@ -60,6 +60,8 @@ pub struct Settings {
     /// Drive's best runs (seconds).
     pub drive_best_0_100: Option<f64>,
     pub drive_best_quarter: Option<f64>,
+    /// The layout (0–8) of Trim's own gate, for Drive with the base in stick mode.
+    pub drive_gate_layout: i32,
 }
 
 impl Default for Settings {
@@ -97,6 +99,7 @@ impl Default for Settings {
             shifter_gates: Default::default(),
             drive_best_0_100: None,
             drive_best_quarter: None,
+            drive_gate_layout: 0,
         }
     }
 }

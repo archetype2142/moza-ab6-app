@@ -48,10 +48,36 @@ pub struct Slot {
     pub y: f64,
 }
 
+/// Columns of (forward, back) gears.
+pub type Col = (Option<i8>, Option<i8>);
+
+/// An H-pattern layout's columns, left to right (None for sequential).
+pub fn columns(layout: i32, firmware: &str) -> Option<Vec<Col>> {
+    let (slots, _) = nominal(layout, firmware);
+    if layout == SEQUENTIAL || !(0..=8).contains(&layout) {
+        return None;
+    }
+    let mut xs: Vec<f64> = slots.iter().map(|s| s.x).collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    Some(
+        xs.iter()
+            .map(|x| {
+                let at = |top: bool| slots.iter().find(|s| (s.x - x).abs() < 1e-6 && (s.y < 0.0) == top).map(|s| s.gear);
+                (at(true), at(false))
+            })
+            .collect(),
+    )
+}
+
+/// Trim's own gate for a layout, for Drive with the base in stick mode.
+pub fn virtual_gate(layout: i32, firmware: &str) -> trim_feel::gate::Gate {
+    let cols = columns(layout, firmware).unwrap_or_else(|| columns(0, firmware).unwrap_or_default());
+    trim_feel::gate::Gate::new(&cols)
+}
+
 /// The gate for a layout (PitHouse's, via AZOM), and whether a source vouches for it (all H-patterns do).
 pub fn nominal(layout: i32, firmware: &str) -> (Vec<Slot>, bool) {
-    // columns of (top, bottom): Some(gear)
-    type Col = (Option<i8>, Option<i8>);
     let r = Some(-1);
     let g = |n: i8| Some(n);
     let new_fw = firmware_at_least(firmware, [1, 1, 6, 2]);
@@ -184,6 +210,16 @@ mod tests {
             want.sort();
             assert_eq!(got, want, "layout {l}");
         }
+    }
+
+    #[test]
+    fn virtual_gate_has_the_layouts_columns() {
+        let g = virtual_gate(4, "1.1.10.2"); // 6+R layout 1: 1/2 3/4 5/6 -/R
+        assert_eq!(g.n, 4);
+        assert_eq!(g.cols[3], [trim_feel::gate::NONE, -1]);
+        assert_eq!(g.cols[0], [1, 2]);
+        let g = virtual_gate(1, "1.1.10.2"); // 5+R layout 2, new firmware: R 2 4 over 1 3 5
+        assert_eq!(g.cols[0], [-1, 1]);
     }
 
     #[test]

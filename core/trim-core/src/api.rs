@@ -174,6 +174,8 @@ record! {
         pub sim: SimView,
         /// The base as a gear shifter (work mode 1): the gear and the gate. None in flight-stick mode.
         pub shifter: Option<ShifterView>,
+        /// Trim's own gate, for Drive with the base in stick mode (None while the base is a shifter).
+        pub virtual_gate: Option<ShifterView>,
         /// The Drive car, while Drive runs.
         pub drive: Option<DriveView>,
     }
@@ -192,6 +194,10 @@ record! {
         pub slots: Vec<GateSlot>,
         /// A source vouches for the drawn pattern (only 5+R layout 2 on newer firmware does).
         pub pattern_vouched: bool,
+        /// Trim's own gate (the base in stick mode), with the lever where the gate's force sees it.
+        pub trim_gate: bool,
+        pub lever_x: f64,
+        pub lever_y: f64,
     }
 
     /// One gear's place in the gate (stick units, + right, + back).
@@ -338,6 +344,8 @@ pub enum Command {
     Drive { controls: Option<DriveControls> },
     /// Forget where the driver's shifting found each gear for a layout (0–9), so the gate redraws from its name.
     ForgetGate { layout: i32 },
+    /// The layout (0–8) of Trim's own gate for Drive in stick mode.
+    DriveGateLayout { layout: i32 },
     /// A short push to feel the direction (the Force page's bump test), -1…1.
     Pulse { x: f64, y: f64, ms: u16 },
     // ---- aircraft ----

@@ -330,11 +330,14 @@ impl Loop {
                 clutch: c.clutch,
                 auto_clutch: c.auto_clutch,
                 lever: if layout.is_some() { s.shifter.gear } else { 0 },
-                gears: shifter::gears(layout.unwrap_or(1)),
+                gears: shifter::gears(layout.unwrap_or(s.settings.drive_gate_layout)),
                 ignition: c.ignition,
                 reset: c.reset,
-                stick: s.raw_xy,
+                // the stick as the force sees it (travel-shaped), so Trim's gate sits where its walls push
+                stick: [s.stick.normalized(0), s.stick.normalized(1)],
                 shake: c.shake,
+                // the base in stick mode: Trim makes the gate
+                gate: layout.is_none().then(|| shifter::virtual_gate(s.settings.drive_gate_layout, &s.base_info.firmware)),
             });
             let demo = if drive.is_some() { None } else { demo };
             let profile = crate::aircraft::feel_for(&s.settings, &s.settings.aircraft);

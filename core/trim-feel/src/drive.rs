@@ -33,13 +33,15 @@ pub struct DriveInput {
     pub stick: [f64; 2],
     /// How hard the lever shakes, 0…2 (1 as made).
     pub shake: f64,
+    /// Trim's own gate, for the base in stick mode: the gear comes from where `stick` sits, and `lever` is ignored.
+    pub gate: Option<crate::gate::Gate>,
 }
 
 impl Default for DriveInput {
     fn default() -> DriveInput {
         DriveInput {
             throttle: 0.0, brake: 0.0, clutch: 0.0, auto_clutch: false, lever: 0, gears: 5, ignition: 0, reset: 0,
-            stick: [0.0; 2], shake: 1.0,
+            stick: [0.0; 2], shake: 1.0, gate: None,
         }
     }
 }
@@ -174,6 +176,9 @@ pub struct Drive {
     run_from: Option<(f64, f64)>,
     /// The last tick's shake by source: engine, road, gearbox.
     parts: [V2; 3],
+    /// Trim's gate: its state, and its last push.
+    gate_feel: crate::gate::GateFeel,
+    gate_part: V2,
     quarter_done: bool,
     status: DriveStatus,
 }
@@ -217,6 +222,8 @@ impl Default for Drive {
             stick_vel: V2::default(),
             run_from: None,
             parts: [V2::default(); 3],
+            gate_feel: Default::default(),
+            gate_part: V2::default(),
             quarter_done: false,
             status: DriveStatus { idle_rpm: IDLE, redline_rpm: REDLINE, max_rpm: 8000.0, gears: 5, ..DriveStatus::default() },
         }
@@ -228,6 +235,11 @@ impl Drive {
     /// (grinding, a gear's clunk, a stall).
     pub fn parts(&self) -> [V2; 3] {
         self.parts
+    }
+
+    /// The last tick's push from Trim's gate (walls, notches, neutral).
+    pub fn gate_part(&self) -> V2 {
+        self.gate_part
     }
 
     pub fn status(&self) -> &DriveStatus {
@@ -251,6 +263,22 @@ impl Drive {
     /// One tick: the car moves on, and the lever's shake comes back (stick units, before strength).
     pub fn step(&mut self, i: &DriveInput, dt: f64, rng: &mut Rng) -> V2 {
         let dt = clamp(dt, 0.0, 0.05);
+        // Trim's own gate: the gear from where the stick sits, and the gate's walls and notches
+        let mut gate_force = V2::default();
+        let mut owned;
+        let i = match &i.gate {
+            Some(g) => {
+                let (gear, f) = self.gate_feel.step(g, i.stick.into(), dt, self.grinding);
+                gate_force = f;
+                owned = *i;
+                owned.lever = gear;
+                &owned
+            }
+            None => {
+                self.gate_feel.reset();
+                i
+            }
+        };
         if !self.started {
             // the counters as they stand when Drive starts are the baseline
             // a reset asked before Drive started is old news; a key turned as it starts is the first start
@@ -265,7 +293,8 @@ impl Drive {
         if i.reset != self.reset {
             self.reset = i.reset;
             let keep = (self.status.best_0_100, self.status.best_quarter, self.status.shift_seq, self.status.event_seq);
-            *self = Drive { started: true, ignition: i.ignition, reset: i.reset, lever, prev_stick: i.stick.into(), ..Drive::default() };
+            let gate_feel = std::mem::take(&mut self.gate_feel);
+            *self = Drive { started: true, ignition: i.ignition, reset: i.reset, lever, prev_stick: i.stick.into(), gate_feel, ..Drive::default() };
             (self.status.best_0_100, self.status.best_quarter, self.status.shift_seq, self.status.event_seq) = keep;
         }
         let stick = if V2::from(i.stick).is_finite() { V2::from(i.stick) } else { self.prev_stick };
@@ -565,7 +594,8 @@ impl Drive {
             box_part += V2::new(0.0, 0.9 * (1.0 - p) * (p * 2.0 * PI * 4.0).sin());
             self.stall_shudder -= dt;
         }
-        let gain = clamp(i.shake, 0.0, 2.0);
+        // with Trim's gate the shakes share the force with the gate's walls: gentler, so the lever stays in its slot
+        let gain = clamp(i.shake, 0.0, 2.0) * if i.gate.is_some() { 0.45 } else { 1.0 };
         let mut parts = [out * gain, road_part * gain, box_part * gain];
         let total = parts[0] + parts[1] + parts[2];
         let len = total.length();
@@ -574,7 +604,8 @@ impl Drive {
             *p = (*p * k).finite();
         }
         self.parts = parts;
-        let out = parts[0] + parts[1] + parts[2];
+        self.gate_part = gate_force;
+        let out = parts[0] + parts[1] + parts[2] + gate_force;
 
         let st = &mut self.status;
         st.rpm = rpm;
@@ -661,6 +692,21 @@ mod tests {
         i.clutch = 0.0; // dumped at idle
         run(&mut d, &i, 1.5);
         assert!(!d.status().engine_on, "dumping the clutch at idle stalls");
+    }
+
+    #[test]
+    fn trims_gate_shifts_from_the_stick() {
+        let (mut d, mut i) = started();
+        i.gate = Some(crate::gate::Gate::new(&[(Some(1), Some(2)), (Some(3), Some(4)), (Some(5), Some(-1))]));
+        i.stick = [-0.6, -0.6]; // first: left, forward
+        i.throttle = 1.0;
+        run(&mut d, &i, 3.0);
+        assert_eq!(d.status().gear, 1);
+        assert!(d.status().speed_kmh > 20.0, "{}", d.status().speed_kmh);
+        assert!(d.gate_part().y < 0.0, "held into the slot");
+        i.stick = [-0.6, 0.0]; // back to neutral
+        run(&mut d, &i, 0.3);
+        assert_eq!(d.status().lever, 0);
     }
 
     #[test]

@@ -343,6 +343,7 @@ impl Core {
             travel_progress: travel::progress(&s),
             can_find_travel: travel::can_find(&s),
             shifter: s.shifter_layout().map(|layout| shifter_view(&s, layout)),
+            virtual_gate: s.shifter_layout().is_none().then(|| virtual_gate_view(&s)),
             drive: s.drive_status.as_ref().map(|d| DriveView {
                 rpm: d.rpm,
                 idle_rpm: d.idle_rpm,
@@ -434,6 +435,33 @@ mod wire {
     }
 }
 
+/// Trim's own gate, drawn where its walls are (stick units), with the gear Drive has in.
+fn virtual_gate_view(s: &state::State) -> ShifterView {
+    let layout = s.settings.drive_gate_layout.clamp(0, 8);
+    let g = shifter::virtual_gate(layout, &s.base_info.firmware);
+    let mut slots = vec![];
+    for c in 0..g.n as usize {
+        for (end, y) in [(0, -trim_feel::gate::THROW), (1, trim_feel::gate::THROW)] {
+            let gear = g.cols[c][end];
+            if gear != trim_feel::gate::NONE {
+                slots.push(GateSlot { gear: gear as i32, x: g.col_x(c), y, learned: true });
+            }
+        }
+    }
+    ShifterView {
+        layout,
+        layout_name: shifter::LAYOUT_NAMES[layout as usize].to_string(),
+        sequential: false,
+        gear: s.drive_status.as_ref().map(|d| d.lever as i32).unwrap_or(0),
+        gears: shifter::gears(layout) as i32,
+        slots,
+        pattern_vouched: true,
+        trim_gate: true,
+        lever_x: s.stick.normalized(0),
+        lever_y: s.stick.normalized(1),
+    }
+}
+
 /// The gate for the Force page and Drive: learned slots where the driver's shifting found them, the layout's usual
 /// pattern for the rest.
 fn shifter_view(s: &state::State, layout: i32) -> ShifterView {
@@ -456,5 +484,8 @@ fn shifter_view(s: &state::State, layout: i32) -> ShifterView {
         gears: shifter::gears(layout) as i32,
         slots,
         pattern_vouched: vouched,
+        trim_gate: false,
+        lever_x: 0.0,
+        lever_y: 0.0,
     }
 }
