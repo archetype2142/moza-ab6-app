@@ -16,12 +16,12 @@ final class StickLink {
 
     // The MHG's POV mini stick is an analog thumbstick (axes 3 and 4, Rx/Ry), not a hat: DCS's and MSFS's hat
     // bindings (trim, view) never fire from it. With "Mini stick acts as a hat" on, it also drives the hat the PC
-    // sees: 8 directions, "h" 0 = up then clockwise (joy_win.rs: vJoy's POV = h × 45°). Engages past 60% of its
-    // travel, lets go under 40%; a held direction stays until the stick is 30° from its centre (not 22.5°), so the
-    // edge between two directions doesn't flicker. Signs: up = HIGH Ry, from the PC's 20:20 labelled pass (only
-    // winmm's 6th axis moved: 65535 on up, 2 on down); right = high Rx is NOT measured yet. The PC session checks vJoy
-    // reads 0/9000/18000/27000 for up/right/down/left with the user; flip a constant here if one is wrong.
-    static let thumbUpIsLowY = false
+    // sees, in four directions: the PC's vJoy hat is 4-way and rounds a diagonal to the next direction clockwise,
+    // so an 8-way hat would trim the wrong way. "h": 0 up, 2 right, 4 down, 6 left (joy_win.rs: POV = h × 45°).
+    // Engages past 60% of its travel, lets go under 40%; a held direction stays until the stick is 55° off it (not
+    // 45°), so the edge between two doesn't flicker. Signs measured on the PC at 20:24 (PC time), each direction
+    // moving only its own axis: up = Thumb Y at its minimum, right = Thumb X at its maximum.
+    static let thumbUpIsLowY = true
     static let thumbRightIsHighX = true
 
     private func thumbHat(_ axes: [UInt32]) -> Int? {
@@ -34,9 +34,9 @@ final class StickLink {
         let deg = (atan2(x, y) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)   // 0 = up, clockwise
         if let d = thumbDir {
             let off = abs((deg - Double(d) * 45 + 540).truncatingRemainder(dividingBy: 360) - 180)
-            if off <= 30 { return d }
+            if off <= 55 { return d }
         }
-        let dir = Int((deg + 22.5) / 45) % 8
+        let dir = (Int((deg + 45) / 90) % 4) * 2
         thumbDir = dir
         return dir
     }
