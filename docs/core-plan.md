@@ -59,6 +59,29 @@ How it runs:
   `Option`, raw MSFS values and signs, None when the PC doesn't send them. trim-sims' msfs.rs requests them; the
   remote-desk PC agent (the Mac's source today) doesn't yet. Signs, and what index 0 is on a taildragger, still
   need a live check.
+- Added 2026-12-20 from the MOZA comparison, same rules (Option, raw, None when not sent): `dyn_pressure` (`q`,
+  psf), `density` (`rho`, kg/m³), `mach`, `mmo`, `rel_wind_x/y/z` (`rw_x/y/z`, ft/s), `elevator_deg`
+  (`elev_deg`), `aileron_left_deg`/`aileron_right_deg` (`ail_l_deg`/`ail_r_deg`), `spoiler_handle`/`_left`/`_right`
+  (`spoil_h/l/r`, 0–1), `prop_thrust` (`prop_thr`, lbf, engine 1), `prop_rpm`, `contact_compress_0..2`
+  (`comp0..2`, 0–1). `brake_l`/`brake_r` now come from BRAKE … POSITION EX1 where the sim has it.
+- `state: Option<SimState>` (`"state"`: flying | paused | menu | cinematic | crashed) is what the sim says: the
+  Pause_EX1 / Sim / SimStart / SimStop / Crashed / FlightLoaded system events plus IS IN RTC; precedence crashed >
+  menu > paused > cinematic > flying. IS AIRCRAFT is sent (`is_ac`) and logged but kept out of the precedence until
+  it has been seen reading 1 in a real flight. The agent does not fold `state` into its `menu`/`flying` keys (they
+  stay the stillness guess SimLink.swift reads); trim-proto's `menu` adds the state term, and trim-link's `Ingest`
+  guards it: menu/paused while clearly flying (IAS > 40 kt, off the ground, body accelerations not all zero) reads
+  as flying until it has lasted 1 s (`STATE_GUARD_S`), logged on hold, release and acceptance. The stillness check
+  stays because MSFS 2024's career and mission screens can report a running sim. Raw helpers on the wire, not modelled: `rtc`, `is_ac`, `pause` (Pause_EX1's flags).
+- `rot_x/y/z` contract (2026-12-20, from the DCS relay's proposal): deg/s signed like the wire's own angles:
+  `rot_x` + = nose going down (as `pitch`), `rot_y` + = yawing right (as `hdg`), `rot_z` + = rolling left wing
+  down (as `bank`). Whoever produces them flips to match (the agents, not trim-feel). MSFS sends body-axis rates;
+  DCS sends body-axis rates too (TrimExport.lua uses LoGetAngularVelocity); each sim's axis/sign mapping still awaits
+  its live "rate check".
+- Added for DCS (remote-desk 71cc741): `beta` (sideslip, degrees), `speedbrake` (`spdbrk`, 0–1), `canopy` (0–1),
+  and the counts `gun_rounds`, `stores`, `chaff`, `flares` (i64). DCS also sends `mach`, `rot_*` and `eng[].n1`.
+- One field per quantity across sims: MSFS also sends `canopy` (CANOPY OPEN) and `rotor_rpm` (ROTOR RPM:1; DCS has
+  no generic source). The speedbrake is `speedbrake` from DCS and `spoiler_handle` from MSFS (SPOILERS HANDLE
+  POSITION, the same lever in most aircraft): kept apart as raw values; trim-feel can take whichever is present.
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back
