@@ -144,6 +144,9 @@ pub enum Note {
     WantForceOn,
     /// The sim's aircraft title changed (`model.aircraftTitleChanged`): pick its profile.
     AircraftTitle(String),
+    /// Trim's own: the autopilot is on but this aircraft's AP doesn't move the stick (`SimData::ap_moves_stick`
+    /// false: the sidestick Airbus add-ons), so Trim leaves the stick to the pilot. The reason, once per aircraft.
+    ApFollowOff(String),
     /// The pilot took the stick from the autopilot or the Hands-off demo: "You have control. Fly it out from here."
     TookControl,
     /// The shake guard fired: force is cut for 2 s (and live force held off for 10 s).
@@ -257,6 +260,10 @@ pub struct Flight {
     pub(crate) acc_power: f64,
     pub(crate) acc_primed: bool,
     pub(crate) last_title: String,
+    /// The autopilot is on (the sim says so), whether or not Trim moves the stick for it.
+    pub ap_on: bool,
+    /// The aircraft whose "AP follow off" reason was last noted.
+    ap_off_noted: String,
     pub(crate) frozen_since: Option<f64>,
     pub(crate) acc_fast: V2,
     pub(crate) acc_hp_trend: V2,
@@ -335,6 +342,7 @@ impl Default for Flight {
             speed: 170.0, load: 1.0, aoa: 2.0, stall: 0.0, turb: 0.0, gust: ZERO, jolt: ZERO, afterburner: false,
             running: false, demo_ghost: false, demo_run: None, stopped_run: None, live: None, live_fresh: false, live_now: false, live_data: None,
             acc_trend: ZERO, acc_power: 0.0, acc_primed: false, last_title: String::new(), frozen_since: None,
+            ap_on: false, ap_off_noted: String::new(),
             acc_fast: ZERO, acc_hp_trend: ZERO, chop_noise: ZERO, parts: Parts::default(), was_on_ground: true,
             air_vs: 0.0, last_gear_pct: 0.0, last_flaps: 0.0, gear_moving: 0.0, flaps_moving: 0.0, rumble: ZERO,
             engine_rough: ZERO, tyre_buzz: ZERO, jet_roar: ZERO, airframe: ZERO, dcs_driving: false, seam_kick: ZERO, rolled: 0.0,
@@ -576,7 +584,7 @@ impl Flight {
         }
         self.weapon_kicks(d, f, i.t);
 
-        self.follow_autopilot(d, dt, i);
+        self.follow_autopilot(d, dt, i, notes);
         self.follow_msfs(d, dt, k, i);
 
         let decay = (-dt / 0.12).exp();
@@ -629,7 +637,16 @@ impl Flight {
     /// With the sim's autopilot on, the stick flies itself to where the autopilot has the elevator and ailerons
     /// (`followAutopilot`). Grab it and it's yours until the autopilot is cycled. Signs: elevator + (trailing edge
     /// up) is stick back, aileron + is stick right.
-    fn follow_autopilot(&mut self, d: &SimData, dt: f64, i: &FlightIn) {
+    fn follow_autopilot(&mut self, d: &SimData, dt: f64, i: &FlightIn, notes: &mut Vec<Note>) {
+        self.ap_on = d.autopilot;
+        // the aircraft's say (Trim's own): a sidestick Airbus's AP never moves the stick, so neither does Trim. The
+        // AP state and the takeover reset still follow the sim; the stick stays the pilot's and the hold acts as with
+        // the AP off (a Fenix light test reading "engaged" for a moment moves nothing).
+        let aircraft_moves = d.ap_moves_stick.unwrap_or(true);
+        if i.ap_moves_stick && !aircraft_moves && d.autopilot && self.ap_off_noted != d.title {
+            self.ap_off_noted = d.title.clone();
+            notes.push(Note::ApFollowOff("sidestick aircraft".into()));
+        }
         if !d.autopilot {
             self.ap_taken_over = false;
         }
@@ -640,7 +657,7 @@ impl Flight {
             self.ghost_target = None;
         }
         // on the ground too; the ±0.5 clamp keeps a ground AP's full deflection gentle
-        let want = i.ap_moves_stick && d.autopilot && !self.ap_taken_over;
+        let want = i.ap_moves_stick && aircraft_moves && d.autopilot && !self.ap_taken_over;
         if want {
             // "position" should be −1…1; if the sim sends ±16384 instead, scale it
             let unit = |v: f64| if v.abs() > 1.5 { v / 16384.0 } else { v };

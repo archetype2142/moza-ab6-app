@@ -104,6 +104,8 @@ pub struct Status {
     /// The sim's autopilot is moving the stick (the stick's pitch and roll go to the PC as centred then).
     pub ap_flying: bool,
     pub ap_taken_over: bool,
+    /// The sim's autopilot is on (live), even when Trim doesn't move the stick for it.
+    pub ap_on: bool,
     pub ap_goal: V2,
     pub ghost_on: bool,
     pub takeover: f64,
@@ -371,6 +373,7 @@ impl Feel {
             live_note: f.live_note.map(String::from),
             ap_flying: f.ap_flying,
             ap_taken_over: f.ap_taken_over,
+            ap_on: f.live_now && f.ap_on,
             ap_goal: f.ap_goal,
             ghost_on: f.ghost_on,
             takeover: f.takeover,

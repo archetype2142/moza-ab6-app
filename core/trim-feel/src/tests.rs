@@ -1861,3 +1861,56 @@ fn runway_texture_is_ground_only() {
         assert_eq!(r.step().sources.ground, V2::default());
     }
 }
+
+// MARK: the aircraft's say on AP follow
+
+#[test]
+fn a_sidestick_airbus_autopilot_never_moves_the_stick() {
+    // an FBW A32NX-style packet: the AP engaged, its surfaces moving, ap_moves_stick false
+    let fbw = SimData { title: "FlyByWire A320neo".into(), autopilot: true, ap_moves_stick: Some(false), aileron: 0.2,
+                        elevator: -0.15, ..cruise() };
+    let feel = find("fa18").feel; // any profile: the aircraft decides
+    let mut r = Run::new(fbw.clone(), feel);
+    r.i.stick = [0.12, -0.08]; // where the pilot holds it
+    let o = r.step();
+    assert!(o.status.ap_on && !o.status.ap_flying && !o.status.ghost_on, "{:?}", o.status);
+    assert_eq!(o.notes.iter().filter(|n| matches!(n, Note::ApFollowOff(_))).count(), 1);
+    assert!(o.notes.contains(&Note::ApFollowOff("sidestick aircraft".into())));
+    let mut quiet_notes = true;
+    let mut with_ap = vec![];
+    for _ in 0..300 {
+        let o = r.step();
+        quiet_notes &= !o.notes.iter().any(|n| matches!(n, Note::ApFollowOff(_)));
+        assert!(r.f().ghost_target.is_none() && !o.status.ghost_on);
+        with_ap.push((o.stream, o.hold));
+    }
+    assert!(quiet_notes, "once per aircraft");
+    // exactly as with the AP off: the same force and hold, tick for tick
+    let mut r = Run::new(SimData { autopilot: false, ..fbw.clone() }, feel);
+    r.i.stick = [0.12, -0.08];
+    r.step();
+    for (k, want) in with_ap.iter().enumerate() {
+        let o = r.step();
+        assert_eq!((o.stream, o.hold), *want, "tick {k}");
+    }
+    // the AP off and on again on the same aircraft: no second note; a new aircraft: noted again
+    let mut r = Run::new(fbw.clone(), feel);
+    r.step();
+    r.sim().autopilot = false;
+    r.step();
+    r.sim().autopilot = true;
+    assert!(!r.step().notes.iter().any(|n| matches!(n, Note::ApFollowOff(_))));
+    r.sim().title = "Fenix A320".into();
+    assert!(r.step().notes.contains(&Note::ApFollowOff("sidestick aircraft".into())));
+    // a PMDG 737 (true) or an aircraft that doesn't say (None): the stick follows as before
+    for says in [Some(true), None] {
+        let mut r = Run::new(SimData { ap_moves_stick: says, title: "PMDG 737-800".into(), ..fbw.clone() }, feel);
+        let o = r.step();
+        assert!(o.status.ap_flying && o.status.ghost_on && !o.notes.iter().any(|n| matches!(n, Note::ApFollowOff(_))));
+    }
+    // the user's setting off: no note either (nothing to explain)
+    let mut r = Run::new(fbw, feel);
+    r.i.ap_moves_stick = false;
+    let o = r.step();
+    assert!(o.status.ap_on && !o.status.ap_flying && !o.notes.iter().any(|n| matches!(n, Note::ApFollowOff(_))));
+}
