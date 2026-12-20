@@ -481,11 +481,14 @@ extension SimFeel {
         gWeight = f.gWeight; speedWeight = f.speedWeight; rollShare = f.rollShare; turbulence = f.turbulence
         buffet = f.buffet; guns = f.guns; ground = f.ground; engine = f.engine; systems = f.systems
         centring = f.centring; gRange = f.gRange; stallOnWarning = f.stallOnWarning
+        trimPitch = f.trimPitch; trimRoll = f.trimRoll; droop = f.droop; shaker = f.shaker; brakes = f.brakes
+        shimmy = f.shimmy; rateDamping = f.rateDamping
     }
     var core: TrimCore.SimFeel {
         TrimCore.SimFeel(gWeight: gWeight, speedWeight: speedWeight, rollShare: rollShare, turbulence: turbulence,
                          buffet: buffet, guns: guns, ground: ground, engine: engine, systems: systems, centring: centring,
-                         gRange: gRange, stallOnWarning: stallOnWarning)
+                         gRange: gRange, stallOnWarning: stallOnWarning, trimPitch: trimPitch, trimRoll: trimRoll,
+                         droop: droop, shaker: shaker, brakes: brakes, shimmy: shimmy, rateDamping: rateDamping)
     }
 }
 

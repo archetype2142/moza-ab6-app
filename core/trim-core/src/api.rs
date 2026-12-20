@@ -80,6 +80,12 @@ record! {
         /// The flight force before the mixer, -1…1 (the demo's stick-force readout).
         pub sim_force_x: f64,
         pub sim_force_y: f64,
+        /// "Stick follows sim trim": where the stick rests from the sim's trim (stick units, +right, +back).
+        pub trim_centre_x: f64,
+        pub trim_centre_y: f64,
+        /// Elevator droop's push and the stick shaker's level (MSFS).
+        pub droop: f64,
+        pub shaker: f64,
         /// Things to tell the pilot ("You have control…"), each once.
         pub notes: Vec<String>,
         /// Counts up with each tick that brought notes, so a screen shows each note once.

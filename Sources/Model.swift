@@ -89,7 +89,8 @@ final class AppModel {
     var dcsActive = false
     @ObservationIgnored var feelStatus = FeelStatus(liveNote: nil, ghostOn: false, speed: 0, load: 1, aoa: 0, stall: 0, turb: 0,
                                                    buffet: 0, pitchWeight: 1, rollWeight: 1, envelope: 0, simForceX: 0,
-                                                   simForceY: 0, notes: [], notesSeq: 0)
+                                                   simForceY: 0, trimCentreX: 0, trimCentreY: 0, droop: 0, shaker: 0,
+                                                   notes: [], notesSeq: 0)
 
     // MARK: stick layout
     /// Which HID button each physical input is ("data.up" → 12), learned by the teach pass.

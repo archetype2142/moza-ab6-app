@@ -359,6 +359,15 @@ record! {
         pub centring: f64,
         pub g_range: f64,
         pub stall_on_warning: bool,
+        /// trim-feel's MSFS effects (0 = off; a profile saved before them has them off): trim follow (pitch, roll),
+        /// elevator droop, stick shaker, brake shudder, nosewheel shimmy, rate damping.
+        pub trim_pitch: f64,
+        pub trim_roll: f64,
+        pub droop: f64,
+        pub shaker: f64,
+        pub brakes: f64,
+        pub shimmy: f64,
+        pub rate_damping: f64,
     }
 
     /// Usable travel: where the base's wall sits in each direction, a fraction of the sensor's half range
@@ -377,7 +386,8 @@ impl Default for SimFeel {
     fn default() -> Self {
         SimFeel {
             g_weight: 0.6, speed_weight: 0.4, roll_share: 0.45, turbulence: 0.7, buffet: 0.7, guns: 0.5, ground: 0.6,
-            engine: 0.4, systems: 0.6, centring: 0.5, g_range: 6.5, stall_on_warning: true,
+            engine: 0.4, systems: 0.6, centring: 0.5, g_range: 6.5, stall_on_warning: true, trim_pitch: 0.0,
+            trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0, rate_damping: 0.0,
         }
     }
 }
@@ -442,8 +452,17 @@ impl From<&SimFeel> for trim_feel::SimFeel {
         trim_feel::SimFeel { g_weight: f.g_weight, speed_weight: f.speed_weight, roll_share: f.roll_share,
             turbulence: f.turbulence, buffet: f.buffet, guns: f.guns, ground: f.ground, engine: f.engine,
             systems: f.systems, centring: f.centring, g_range: f.g_range, stall_on_warning: f.stall_on_warning,
-            // trim-feel's MSFS knobs (trim follow, droop, shaker, brakes, shimmy, rate damping): off until this
-            // table carries them (core-app)
-            ..trim_feel::SimFeel::default() }
+            trim_pitch: f.trim_pitch, trim_roll: f.trim_roll, droop: f.droop, shaker: f.shaker, brakes: f.brakes,
+            shimmy: f.shimmy, rate_damping: f.rate_damping }
+    }
+}
+
+impl From<&trim_feel::SimFeel> for SimFeel {
+    fn from(f: &trim_feel::SimFeel) -> Self {
+        SimFeel { g_weight: f.g_weight, speed_weight: f.speed_weight, roll_share: f.roll_share,
+            turbulence: f.turbulence, buffet: f.buffet, guns: f.guns, ground: f.ground, engine: f.engine,
+            systems: f.systems, centring: f.centring, g_range: f.g_range, stall_on_warning: f.stall_on_warning,
+            trim_pitch: f.trim_pitch, trim_roll: f.trim_roll, droop: f.droop, shaker: f.shaker, brakes: f.brakes,
+            shimmy: f.shimmy, rate_damping: f.rate_damping }
     }
 }

@@ -1,15 +1,17 @@
 //! "Stick follows sim trim", the sender's half. With it on, trim-feel moves the spring's centre with the sim's
-//! elevator and aileron trim, so the stick rests where the trim puts it. MSFS adds its own trim to the joystick it
-//! reads, so the stick sent to the PC must be measured from that moved centre: a stick resting aft at nose-up trim
-//! reads as neutral elevator, or the trim would count twice.
+//! elevator and aileron trim (`FeelOutput::stick_centre`), so the stick rests where the trim puts it. MSFS adds its
+//! own trim to the joystick it reads, so the stick sent to the PC must be measured from that moved centre: a stick
+//! resting aft at nose-up trim reads as neutral elevator, or the trim would count twice.
 //!
 //! The centre is in the stick's own units: (raw − 32767.5) / 32767.5 per axis, [roll, pitch], roll positive right,
-//! pitch positive back (high raw). The sender glides its copy at most `RATE` per second, so a trim change (or switching the
-//! setting) never jumps the sent axis; the result is clamped to the axis' range. With the centre at 0 the bytes are
-//! exactly today's.
+//! pitch positive back (high raw), as `FeelInput::stick`. Each side of the centre is stretched to the full range,
+//! (v − c) / (1 − c) above it and (v − c) / (1 + c) below, so full stick still reaches full deflection. trim-feel
+//! glides the centre (1.4 travel/s, back to 0 when live ends or the setting is off); the sender's copy is rate
+//! limited again at `RATE` as a guard, so the sent axis never jumps. With the centre at 0 the bytes are exactly the
+//! stick's.
 
-/// The most the sender's centre moves per second (full scale is 1).
-pub const RATE: f64 = 1.0;
+/// The most the sender's centre moves per second (full scale is 1). Above trim-feel's 1.4, so it tracks it exactly.
+pub const RATE: f64 = 2.0;
 
 const HALF: f64 = 32767.5;
 
@@ -21,24 +23,26 @@ pub struct TrimFollow {
 }
 
 impl TrimFollow {
-    /// Moves the sender's centre toward `target` (0 when the setting is off or nothing is live), at most `RATE` a
-    /// second, and returns it.
+    /// Moves the sender's centre toward `target` (trim-feel's `stick_centre`), at most `RATE` a second, and
+    /// returns it.
     pub fn step(&mut self, target: [f64; 2], now: f64) -> [f64; 2] {
         let dt = self.last.map_or(0.0, |t| (now - t).clamp(0.0, 0.1));
         self.last = Some(now);
         let max = RATE * dt;
         for (c, t) in self.centre.iter_mut().zip(target) {
-            *c += (t.clamp(-1.0, 1.0) - *c).clamp(-max, max);
+            *c += (t.clamp(-0.9, 0.9) - *c).clamp(-max, max);
         }
         self.centre
     }
 
-    /// Roll and pitch (axes 0 and 1) measured from the centre. Untouched where the centre is 0, so with nothing
-    /// trimmed the bytes are exactly the stick's.
+    /// Roll and pitch (axes 0 and 1) measured from the centre, each side stretched to the full range. Untouched
+    /// where the centre is 0, so with nothing trimmed the bytes are exactly the stick's.
     pub fn apply(&self, axes: &mut [u32; 8]) {
         for (a, &c) in axes.iter_mut().zip(&self.centre) {
             if c != 0.0 {
-                *a = (*a as f64 - c * HALF).round().clamp(0.0, 65535.0) as u32;
+                let v = (*a as f64 - HALF) / HALF;
+                let rel = if v >= c { (v - c) / (1.0 - c) } else { (v - c) / (1.0 + c) };
+                *a = (HALF + rel.clamp(-1.0, 1.0) * HALF).round() as u32;
             }
         }
     }
@@ -67,19 +71,22 @@ mod tests {
 
     #[test]
     fn a_stick_resting_at_the_trimmed_centre_reads_neutral() {
-        let mut f = TrimFollow { centre: [0.0, 0.3], last: None };
+        let f = TrimFollow { centre: [0.0, 0.3], last: None };
         let mut a = [32768, raw(0.3), 0, 0, 0, 0, 0, 0];
-        f.step([0.0, 0.3], 0.0);
         f.apply(&mut a);
         assert_eq!(a[1], 32768, "pitch centred");
         assert_eq!(a[0], 32768, "roll untouched");
-        // and full forward stays full forward; aft runs out sooner (MSFS's trim adds the rest)
-        let mut a = [32768, 0, 0, 0, 0, 0, 0, 0];
+        // full travel still reaches full deflection both ways, and halfway aft of the centre is half aft
+        for (stick, sent) in [(65535, 65535), (0, 0), (raw(0.65), raw(0.5))] {
+            let mut a = [32768, stick, 0, 0, 0, 0, 0, 0];
+            f.apply(&mut a);
+            assert_eq!(a[1], sent, "stick {stick}");
+        }
+        // roll the same way, left trim
+        let f = TrimFollow { centre: [-0.2, 0.0], last: None };
+        let mut a = [raw(-0.2), 32768, 0, 0, 0, 0, 0, 0];
         f.apply(&mut a);
-        assert_eq!(a[1], 0, "clamped");
-        let mut a = [32768, 65535, 0, 0, 0, 0, 0, 0];
-        f.apply(&mut a);
-        assert_eq!(a[1], raw(0.7));
+        assert_eq!(a[0], 32768);
     }
 
     #[test]
@@ -89,8 +96,8 @@ mod tests {
         let mut prev = stick;
         let mut t = 0.0;
         f.step([0.0, 0.0], t);
-        // the sim trims full nose-up at once: the centre moves at most RATE a second (100 Hz ticks)
-        for _ in 0..150 {
+        // the centre jumps (worse than trim-feel ever does): the sent axis moves at most RATE a second (100 Hz)
+        for _ in 0..50 {
             t += 0.01;
             f.step([0.0, 0.5], t);
             let mut a = [32768, stick, 0, 0, 0, 0, 0, 0];
@@ -100,8 +107,16 @@ mod tests {
             prev = a[1];
         }
         assert!((f.centre[1] - 0.5).abs() < 1e-9, "reached the trim in time");
+        // trim-feel's own 1.4/s glide is followed exactly
+        let mut c = 0.5;
+        for _ in 0..20 {
+            t += 0.01;
+            c -= 0.014;
+            assert!((f.step([0.0, c], t)[1] - c).abs() < 1e-9);
+        }
         // a long gap between ticks (a stall, sleep) is no licence to jump either
+        let before = f.centre[1];
         f.step([0.0, -0.5], t + 5.0);
-        assert!((f.centre[1] - 0.4).abs() < 1e-9);
+        assert!((f.centre[1] - (before - RATE * 0.1)).abs() < 1e-9);
     }
 }

@@ -285,7 +285,7 @@ impl Loop {
                 ap_moves_stick: s.settings.ap_moves_stick,
                 demo,
                 // trim-feel's "Stick follows sim trim": off until the stick sender sends stick − stick_centre (core-app)
-                trim_follow: false,
+                trim_follow: s.settings.follow_sim_trim,
             };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);
@@ -351,7 +351,8 @@ impl Loop {
             s.ap_flying = st.ap_flying;
             s.dcs_active = st.dcs_active;
             let p = &out.parts;
-            s.parts = [("hold/AP", p.held), ("bumps", p.bumps), ("effects", p.effects), ("jolt", p.jolt), ("total", p.total)]
+            s.parts = [("hold/AP", p.held), ("bumps", p.bumps), ("effects", p.effects), ("controls", p.controls), ("shaker", p.shaker),
+                       ("wheels", p.wheels), ("jolt", p.jolt), ("total", p.total)]
                 .into_iter()
                 .map(|(n, v)| ForcePart { name: n.into(), x: v.x, y: v.y })
                 .collect();
@@ -371,6 +372,10 @@ impl Loop {
                 envelope: st.envelope,
                 sim_force_x: sim[0],
                 sim_force_y: sim[1],
+                trim_centre_x: st.trim_centre.x,
+                trim_centre_y: st.trim_centre.y,
+                droop: st.droop,
+                shaker: st.shaker,
                 notes: if notes.is_empty() { std::mem::take(&mut s.feel.notes) } else { notes },
                 notes_seq: seq,
             };
@@ -380,7 +385,8 @@ impl Loop {
             }
             want_force &= !s.force_on && !s.halted() && s.connected;
             // only while sending, as the Swift: the mini stick's held hat direction lives with the sender
-            self.trim_follow.step(if s.settings.follow_sim_trim { trim_centre(&out) } else { [0.0; 2] }, now);
+            // trim-feel moves the centre with the sim's trim (and back to 0 with the setting off or nothing live)
+            self.trim_follow.step(out.stick_centre, now);
             (s.connected && s.settings.send_stick).then(|| {
                 let mut f = frame_of(&s.stick, s.ap_flying, &mut self.thumb, s.settings.thumb_as_hat);
                 if !s.ap_flying {
@@ -477,11 +483,6 @@ fn frame_of(s: &StickState, centre_xy: bool, thumb: &mut crate::thumbhat::ThumbH
     }
 }
 
-/// Where trim-feel put the spring's centre for the sim's trim ([roll, pitch], stick units), 0 when it didn't.
-fn trim_centre(_out: &trim_feel::FeelOutput) -> [f64; 2] {
-    [0.0; 2] // core-feel's field goes here
-}
-
 /// One tick to the flight recording (and the settings line when they changed); stops it past 15 minutes.
 fn record_tick(s: &mut crate::state::State, i: &FeelInput, o: &trim_feel::FeelOutput) {
     let t = crate::recorder::apple_now();
@@ -492,6 +493,7 @@ fn record_tick(s: &mut crate::state::State, i: &FeelInput, o: &trim_feel::FeelOu
         "feelSim": i.feel_sim,
         "apMovesStick": i.ap_moves_stick,
         "connected": i.connected,
+        "trimFollow": i.trim_follow,
     });
     let trimmed = s.trimmed();
     let Some(r) = s.recorder.as_mut() else { return };
