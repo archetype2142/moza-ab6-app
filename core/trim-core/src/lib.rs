@@ -22,6 +22,7 @@ mod state;
 pub mod teach;
 pub mod thumbhat;
 pub mod trimfollow;
+pub mod thermal;
 pub mod travel;
 pub mod twist;
 pub mod types;
@@ -136,6 +137,7 @@ impl Core {
             stop: AtomicBool::new(false),
             outbox: Mutex::new(vec![]),
             macros: Mutex::new(None),
+            info_period: Duration::from_secs(if config.fake_base { 1 } else { 5 }),
             twist_before: Mutex::new(None),
         });
         if fresh {
@@ -262,6 +264,7 @@ impl Core {
             follow_sim_trim_ratio: st.follow_sim_trim_ratio,
             dyn_pressure: st.dyn_pressure,
             travel_shrink: st.travel_shrink,
+            thermal: st.thermal,
             teach_order: teach::teach_order(),
             sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),
@@ -328,6 +331,7 @@ impl Core {
             base: base(&s.base),
             base_original: base(&original),
             base_info: s.base_info.clone(),
+            thermal: s.thermal.clone(),
             base_error: s.base_error.clone(),
             calibration_progress: s.calibration_progress,
             calibration_note: s.calibration_note.clone(),

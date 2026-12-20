@@ -181,6 +181,9 @@ final class CoreBridge {
         m.update(\.baseInfo, BaseInfo(firmware: s.baseInfo.firmware, mcuTemp: s.baseInfo.mcuTemp,
                                       calibration: s.baseInfo.calibration.map(Int.init)))
         m.update(\.baseError, s.baseError)
+        m.update(\.thermalNote, s.thermal.note)
+        m.update(\.thermalFactor, s.thermal.factor)
+        m.update(\.thermalStale, s.thermal.stale)
         m.update(\.calibrationProgress, s.calibrationProgress.map(Int.init))
         m.update(\.calibrationNote, s.calibrationNote)
         m.update(\.twistCal, TwistCal(s.twistCal))

@@ -37,6 +37,10 @@ struct Loop {
     connected: bool,
     /// The base's input is stale (`INPUT_STALE`): no force from the feel tick.
     input_stale: bool,
+    /// Motor temperature protection: the factor on Trim's force.
+    thermal: crate::thermal::Thermal,
+    /// The thermal stop ended the stream (once).
+    thermal_cut: bool,
     last_feel: f64,
     last_second: f64,
     last_save: f64,
@@ -59,6 +63,8 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         prev_raw: StickState::default(),
         connected: false,
         input_stale: false,
+        thermal: Default::default(),
+        thermal_cut: false,
         last_feel: 0.0,
         last_second: 0.0,
         last_save: 0.0,
@@ -272,6 +278,13 @@ impl Loop {
         let mut ap_change = None;
         let (input, send_stick, levers) = {
             let mut s = me.lock();
+            // motor temperature: scale Trim's own force (thermal.rs); the log and the page hear of band changes
+            let age = s.temp_at.map(|t| now - t);
+            let (temp, force_on) = (s.base_info.mcu_temp, s.force_on);
+            if let Some(line) = self.thermal.update(temp, age, force_on, dt, &s.settings.thermal) {
+                crate::log(&line);
+                s.thermal = thermal_status(&self.thermal, &s);
+            }
             let fresh = s.sim.fresh(now);
             let demo = s.demo.as_ref().map(|d| DemoInput {
                 run: 0,
@@ -349,8 +362,16 @@ impl Loop {
             d.run = self.demo_run;
         }
         let out = self.feel.tick(&input);
-        if out.streaming {
-            me.device.stream(out.stream, out.hold);
+        // Trim's force out, scaled for the motors' temperature (stopped when hot)
+        let k = self.thermal.scale();
+        if out.streaming && k > 0.0 {
+            me.device.stream(out.stream.map(|v| v * k), out.hold.map(|v| v * k));
+            self.thermal_cut = false;
+        } else if out.streaming {
+            if !self.thermal_cut {
+                self.thermal_cut = true;
+                me.device.end_stream();
+            }
         } else if out.end_stream {
             me.device.end_stream();
         }
@@ -372,7 +393,7 @@ impl Loop {
         let frame = {
             let mut s = me.lock();
             let st = &out.status;
-            s.force_now = out.force_now;
+            s.force_now = out.force_now.map(|v| v * k);
             s.shake_guard = out.shake_guard;
             s.live_now = st.live_now;
             s.ap_flying = st.ap_flying;
@@ -469,6 +490,7 @@ impl Loop {
             s.sim.counted_from = now;
             s.force_error = ffb.error.clone();
             s.ffb = ffb.clone();
+            s.thermal = thermal_status(&self.thermal, &s);
             match (&s.sim.latest, s.live_now) {
                 (Some(d), true) => Some(crate::forcelog::lines(&s, d, &ffb, self.dcs_lines, &crate::clock())),
                 _ => None,
@@ -478,9 +500,11 @@ impl Loop {
         if (now / 10.0).floor() != ((now - 1.0) / 10.0).floor() {
             let s = me.lock();
             crate::log(&format!(
-                "status: connected {} reports/s {} stick {:+.3},{:+.3} force on {} now {:+.3},{:+.3} live {} dcs {} serial {} ffb error {}",
+                "status: connected {} reports/s {} stick {:+.3},{:+.3} force on {} now {:+.3},{:+.3} live {} dcs {} serial {} ffb error {} temp {} force x{:.2}{}",
                 s.connected, s.reports_per_sec, s.raw_xy[0], s.raw_xy[1], s.force_on, s.force_now[0], s.force_now[1],
-                s.live_now, s.dcs_active, s.serial_ready, s.force_error.as_deref().unwrap_or("none")
+                s.live_now, s.dcs_active, s.serial_ready, s.force_error.as_deref().unwrap_or("none"),
+                s.thermal.temp.map_or("?".into(), |t| format!("{t:.0}C")), s.thermal.factor,
+                if s.thermal.stale { " (temp stale)" } else { "" }
             ));
         }
         if let Some(lines) = log {
@@ -488,6 +512,10 @@ impl Loop {
             let _ = std::fs::write(me.log_dir.join("msfs-force.txt"), lines.join("\n") + "\n");
         }
     }
+}
+
+fn thermal_status(t: &crate::thermal::Thermal, s: &crate::state::State) -> ThermalStatus {
+    ThermalStatus { temp: t.temp, factor: t.scale(), stale: t.stale, note: t.note(s.handed_over, &s.settings.thermal) }
 }
 
 /// The wire's "sim" object, for screens that read the sim as JSON.

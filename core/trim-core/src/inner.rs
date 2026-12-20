@@ -29,6 +29,8 @@ pub struct Inner {
     pub macros: Mutex<Option<Sender<Vec<MacroStep>>>>,
     /// The twist at rest before the current calibration.
     pub twist_before: Mutex<Option<crate::twist::TwistRest>>,
+    /// How often the base's info (temperature) is read: 5 s, 1 s on the fake base.
+    pub info_period: Duration,
 }
 
 const AP_GREEN: Rgb = Rgb { r: 40, g: 255, b: 70 };
@@ -111,6 +113,11 @@ impl Inner {
             Command::ResetAircraftFeel => {
                 let mut s = self.lock();
                 aircraft::reset(&mut s.settings);
+                s.changed();
+            }
+            Command::SetThermal { limits } => {
+                let mut s = self.lock();
+                s.settings.thermal = limits.checked();
                 s.changed();
             }
             Command::SetFollowSimTrimRatio { ratio } => {
@@ -505,6 +512,9 @@ impl Inner {
             let mut s = self.lock();
             s.travel_settings = travel;
             s.base = values.clone();
+            if info.mcu_temp.is_some() {
+                s.temp_at = Some(self.now());
+            }
             s.base_info = info;
             s.serial_ready = !empty;
             s.base_error = empty.then(|| "The base didn't answer.".to_string());
@@ -520,17 +530,22 @@ impl Inner {
         for p in rest {
             self.set_base(p, 100);
         }
-        // every 5 s: the base's info, and the travel log
+        // every 5 s: the base's info (its temperature, for the thermal protection), and the travel log
         let me = self.clone();
         let _ = std::thread::Builder::new().name("trim base info".into()).spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(5));
+            std::thread::sleep(me.info_period);
             if me.stop.load(Ordering::SeqCst) || !me.lock().serial_ready {
                 return;
             }
             me.write_travel_log();
             let i = me.device.info();
             if !i.firmware.is_empty() {
-                me.lock().base_info = i;
+                let now = me.now();
+                let mut s = me.lock();
+                if i.mcu_temp.is_some() {
+                    s.temp_at = Some(now);
+                }
+                s.base_info = i;
             }
         });
     }

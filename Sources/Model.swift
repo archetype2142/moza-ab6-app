@@ -119,6 +119,10 @@ final class AppModel {
     var baseInfo = BaseInfo()
     var serialReady = false
     var baseError: String?
+    /// Motor temperature protection: what the Force page says (nil: nothing), how much of Trim's force goes out.
+    var thermalNote: String?
+    var thermalFactor = 1.0
+    var thermalStale = false
     var calibrationProgress: Int?
     var calibrationNote: String?
     var twistCal: TwistCal = .idle {

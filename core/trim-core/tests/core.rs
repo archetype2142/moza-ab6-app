@@ -622,3 +622,60 @@ fn a_calibration_under_dcs_sends_no_stop_all() {
     assert_eq!(stops(), before, "DCS's force isn't cut");
     core.shutdown();
 }
+
+// ---- motor temperature protection ---------------------------------------------------------------------------------
+
+#[test]
+fn a_warm_base_gets_less_of_trims_force_and_a_hot_one_none() {
+    let dir = temp("thermal");
+    let dev = Arc::new(FakeDevice::new());
+    dev.set_state(StickState { axes: [32768; 8], hat: None, buttons: 0 });
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    // the page's status is refreshed once a second
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = core.snapshot();
+    assert_eq!(s.thermal.temp, Some(31.5));
+    assert_eq!((s.thermal.factor, s.thermal.note.clone()), (1.0, None), "idle: full force, nothing to say");
+    core.command(Command::SetForce { on: true });
+    for_ms(1500, &core, true);
+    let full = dev.last_stream().0;
+    assert!(full[0].abs() > 0.05, "the demo pushes: {full:?}");
+    // 52 °C: 65%, said on the page and in the log
+    dev.set_mcu_temp(Some(52.0));
+    for_ms(1500, &core, true);
+    let s = core.snapshot();
+    assert!((s.thermal.factor - 0.65).abs() < 1e-9, "{:?}", s.thermal);
+    assert_eq!(s.thermal.note.as_deref(), Some("Base warm (52 °C): Trim's force at 65%."));
+    let warm = dev.last_stream().0;
+    assert!((warm[0] / full[0] - 0.65).abs() < 0.05, "scaled: {warm:?} vs {full:?}");
+    // 61 °C: Trim's force stops (the base itself is never written for it)
+    let writes = dev.writes().len();
+    dev.set_mcu_temp(Some(61.0));
+    for_ms(1500, &core, true);
+    let s = core.snapshot();
+    assert_eq!(s.thermal.factor, 0.0);
+    assert!(s.thermal.note.as_deref().unwrap().starts_with("Base hot (61 °C): Trim's force stopped"));
+    assert!(!dev.streaming(), "no stream while hot");
+    assert!(dev.writes()[writes..].iter().all(|w| !w.starts_with("set ")), "no base setting written");
+    // (the log lines for each band change: thermal.rs's tests; the log file is one per process)
+    // cools to 40 °C: force comes back (gliding up)
+    dev.set_mcu_temp(Some(40.0));
+    for_ms(1500, &core, true);
+    assert!(dev.streaming(), "back on once cool");
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn under_dcs_a_warm_base_is_only_a_warning() {
+    let dir = temp("thermal-dcs");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    std::thread::sleep(Duration::from_millis(400));
+    core.command(Command::HandOver { to_game: true });
+    dev.set_mcu_temp(Some(56.0));
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = core.snapshot();
+    assert!(s.thermal.note.as_deref().unwrap().contains("DCS drives the force now; Trim can't ease it."), "{:?}", s.thermal);
+    core.shutdown();
+}

@@ -67,6 +67,11 @@ struct ForceView: View {
             Text(status)
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.ink3)
+            if let t = model.thermalNote {
+                Text(t)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(model.thermalFactor == 0 || model.thermalStale ? Theme.conflict : Theme.live)
+            }
         }
     }
 

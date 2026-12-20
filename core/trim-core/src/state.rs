@@ -74,6 +74,9 @@ pub struct State {
     /// base's gate value (`base[ForceGate]`) is re-read whenever the settings port opens and can't be trusted to
     /// keep it.
     pub halt: bool,
+    /// When the base's temperature was last read (Inner::now seconds).
+    pub temp_at: Option<f64>,
+    pub thermal: crate::types::ThermalStatus,
     pub ffb: crate::device::FfbStatus,
     /// "Record this flight" (recorder.rs): written by the loop under this lock.
     pub recorder: Option<crate::recorder::Recorder>,
@@ -125,6 +128,8 @@ impl State {
             shake_guard: false,
             handed_over: false,
             halt: false,
+            temp_at: None,
+            thermal: Default::default(),
             ffb: Default::default(),
             recorder: None,
             demo: None,

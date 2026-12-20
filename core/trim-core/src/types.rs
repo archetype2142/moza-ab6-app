@@ -325,6 +325,25 @@ record! {
         /// 0 never, 1 running, 2 done, 3 failed
         pub calibration: Option<i32>,
     }
+
+    /// Motor temperature protection (thermal.rs): Trim's force is full up to `full_below` °C, fades linearly to 50%
+    /// at `half_at`, and stops at `stop_at`. Trim only scales its own output; nothing is written to the base.
+    #[derive(Copy)]
+    #[serde(default, rename_all = "camelCase")]
+    pub struct ThermalLimits { pub full_below: f64, pub half_at: f64, pub stop_at: f64 }
+
+    /// Motor temperature protection now, for the Force page and the status line.
+    #[derive(Default)]
+    pub struct ThermalStatus {
+        /// The base's MCU temperature, °C (None: not read yet).
+        pub temp: Option<f64>,
+        /// How much of Trim's force goes out, 0…1.
+        pub factor: f64,
+        /// The reading is over 30 s old while force is on (force left as it was).
+        pub stale: bool,
+        /// What to say ("Base warm (52 °C): Trim's force at 65%."), None when nothing.
+        pub note: Option<String>,
+    }
 }
 
 // ---- feel --------------------------------------------------------------------------------------------------

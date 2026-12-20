@@ -156,6 +156,8 @@ record! {
         pub base: Vec<BaseValue>,
         pub base_original: Vec<BaseValue>,
         pub base_info: BaseInfo,
+        /// Motor temperature protection.
+        pub thermal: ThermalStatus,
         pub base_error: Option<String>,
         pub calibration_progress: Option<i32>,
         pub calibration_note: Option<String>,
@@ -209,6 +211,7 @@ record! {
         /// Speed feel from dynamic pressure (on by default) and travel that shrinks with speed (off by default).
         pub dyn_pressure: bool,
         pub travel_shrink: bool,
+        pub thermal: ThermalLimits,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -269,6 +272,8 @@ pub enum Command {
     SetFlag { flag: Flag, on: bool },
     /// "Stick follows sim trim": how much of the sim's trim, 0…1 (1 "Full", 0.2 MOZA's suggested "Custom").
     SetFollowSimTrimRatio { ratio: f64 },
+    /// Motor temperature protection's limits (°C); nonsense falls back to the defaults.
+    SetThermal { limits: ThermalLimits },
     SetSimApButton { button: Option<u8> },
     // ---- the base ----
     SetBase { param: BaseParam, value: i32 },

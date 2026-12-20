@@ -55,6 +55,8 @@ pub struct Settings {
     pub dyn_pressure: bool,
     /// The stick's travel shrinks with speed (`FeelOptions::travel_shrink`), `trim.travelShrink`. Off by default.
     pub travel_shrink: bool,
+    /// Motor temperature protection (thermal.rs).
+    pub thermal: crate::types::ThermalLimits,
 }
 
 impl Default for Settings {
@@ -89,6 +91,7 @@ impl Default for Settings {
             follow_sim_trim_ratio: 1.0,
             dyn_pressure: true,
             travel_shrink: false,
+            thermal: Default::default(),
         }
     }
 }

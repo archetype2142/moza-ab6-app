@@ -284,6 +284,7 @@ fn state_json(app: &App) -> Value {
                 "changed": changed,
                 "rest_moved": rest_moved,
                 "info": {"firmware": s.base_info.firmware, "mcu_temp": s.base_info.mcu_temp, "calibration": s.base_info.calibration},
+                "thermal": {"temp": s.thermal.temp, "factor": s.thermal.factor, "stale": s.thermal.stale, "note": s.thermal.note},
                 "error": s.base_error,
                 "lights": {
                     "ready": s.lights_ready,

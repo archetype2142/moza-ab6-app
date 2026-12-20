@@ -108,6 +108,8 @@ struct Fake {
     handed: bool,
     /// Tests: enabling the force channel takes this long (a real Device Reset and effect setup take a while).
     enable_delay: Duration,
+    /// Tests: the MCU temperature the base reports (Some(31.5) at start).
+    temp: Option<Option<f64>>,
 }
 
 impl FakeDevice {
@@ -159,6 +161,10 @@ impl FakeDevice {
     /// Tests: make enable_force slow, to open the window a concurrent Stop force could fall into.
     pub fn set_enable_delay(&self, d: Duration) {
         self.lock().enable_delay = d;
+    }
+    /// Tests: what the base says its MCU temperature is (None: it doesn't answer).
+    pub fn set_mcu_temp(&self, t: Option<f64>) {
+        self.lock().temp = Some(t);
     }
     pub fn streaming(&self) -> bool {
         self.lock().streaming
@@ -288,7 +294,7 @@ impl Device for FakeDevice {
         true
     }
     fn info(&self) -> BaseInfo {
-        BaseInfo { firmware: "fake 1.0".into(), mcu_temp: Some(31.5), calibration: Some(2) }
+        BaseInfo { firmware: "fake 1.0".into(), mcu_temp: self.lock().temp.unwrap_or(Some(31.5)), calibration: Some(2) }
     }
     fn travel_settings(&self) -> String {
         "fake base: no travel settings".into()

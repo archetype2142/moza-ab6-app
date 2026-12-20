@@ -342,7 +342,7 @@ dialog .row { justify-content:flex-end; }
       <section class="page" id="p-force">
         <div class="scroll" style="flex:1;min-width:460px">
           <div class="force-main">
-            <div><h2 class="h-page">Force feedback</h2><p class="sub" id="f-status"></p></div>
+            <div><h2 class="h-page">Force feedback</h2><p class="sub" id="f-status"></p><p class="sub" id="f-thermal" hidden></p></div>
             <div class="group">
               <div class="between"><span class="label">Stick feel</span><button class="link" id="restore" title="Put back the values the base had before Trim changed them">Restore previous</button></div>
               <div class="rows" id="g-feel"></div>
@@ -1053,6 +1053,10 @@ function renderForce() {
   $("f-status").textContent = !S.base.connected ? "Connect the stick to change how it feels."
     : !ready ? (sr.opening ? "Reading the base's settings…" : (sr.error || "Waiting for the base's settings port…"))
     : "Saved in the base, so it feels this way with or without Trim open" + (facts.length ? ". " + facts.join(" · ") : ".");
+  const th = sr.thermal || {};
+  $("f-thermal").hidden = !th.note;
+  $("f-thermal").textContent = th.note || "";
+  $("f-thermal").style.color = th.note && (th.factor === 0 || th.stale) ? "var(--conflict)" : "var(--live)";
   for (const g of ["g-feel", "g-limits", "g-cal"]) $(g).classList.toggle("off", !ready);
   $("gamerow").style.opacity = ready ? 1 : .5; $("gamerow").style.pointerEvents = ready ? "" : "none";
   for (const el of document.querySelectorAll("[data-base]")) {
