@@ -1,0 +1,210 @@
+//! Golden comparison: a recording's outputs (what Swift, or an earlier trim-feel, produced) against a replay.
+//!
+//! - Deterministic outputs (no random draw anywhere in their history) must match within `det` (1e-6):
+//!   `hold`, `dcs`, whether `sim_force` is null, and the parts `held`, `buffet`, `hum`, `jolt`.
+//! - Outputs with random noise in them are compared by RMS per window (1 s), within `rms` (5%) of the larger:
+//!   `stream`, `sim_force`, and the parts `bumps`, `effects`, `airframe`, `rattle`, `log_total`, `total`.
+
+use crate::format::{Out, Recording};
+use crate::runner::Step;
+use std::collections::BTreeMap;
+
+pub const DETERMINISTIC_PARTS: &[&str] = &["held", "buffet", "hum", "jolt"];
+pub const RANDOM_PARTS: &[&str] = &["bumps", "effects", "airframe", "rattle", "log_total", "total"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tolerance {
+    /// Absolute, per component, for the deterministic outputs.
+    pub det: f64,
+    /// Window length for the RMS comparison, seconds.
+    pub window: f64,
+    /// Relative RMS difference allowed per window (of the larger RMS).
+    pub rms: f64,
+    /// Below this RMS (in both) a window passes: there's nothing to compare.
+    pub rms_floor: f64,
+    /// Windows with fewer samples are skipped (the ragged end of a recording).
+    pub min_samples: usize,
+}
+
+impl Default for Tolerance {
+    /// The plan's numbers: 1e-6, and 5% RMS per 1 s window.
+    fn default() -> Tolerance {
+        Tolerance { det: 1e-6, window: 1.0, rms: 0.05, rms_floor: 1e-4, min_samples: 10 }
+    }
+}
+
+impl Tolerance {
+    /// For noise from two different random sources (Swift's `Double.random` against trim-feel's seeded RNG): the
+    /// noise processes here are short-correlated (8–30 ms), so two independent draws of the same process differ by
+    /// ~20% RMS in a 1 s window (up to 50% where the noise is faint) and ~8–15% over 5–10 s, measured over the
+    /// synthetic recordings with several seeds. 5 s windows within 20% pass every seed tried while still catching a
+    /// wrong scale (a 1.5× gain fails every window). The deterministic outputs keep 1e-6.
+    pub fn independent_noise() -> Tolerance {
+        Tolerance { det: 1e-6, window: 5.0, rms: 0.20, rms_floor: 1e-4, min_samples: 10 }
+    }
+
+    /// Same seed, same engine: everything must match (the synthetic goldens).
+    pub fn exact() -> Tolerance {
+        Tolerance { det: 1e-9, window: 1.0, rms: 1e-9, rms_floor: 0.0, min_samples: 1 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetFailure {
+    pub index: usize,
+    pub t: f64,
+    pub key: String,
+    pub recorded: Option<[f64; 2]>,
+    pub replayed: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowResult {
+    pub key: String,
+    pub start: f64,
+    pub samples: usize,
+    pub recorded: f64,
+    pub replayed: f64,
+    pub pass: bool,
+}
+
+impl WindowResult {
+    /// |a − b| / max(a, b), 0 when both are under the floor.
+    pub fn rel(&self) -> f64 {
+        let m = self.recorded.max(self.replayed);
+        if m == 0.0 { 0.0 } else { (self.recorded - self.replayed).abs() / m }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub compared_lines: usize,
+    /// Largest deterministic error seen per key.
+    pub det_max: BTreeMap<String, f64>,
+    pub det_failures: Vec<DetFailure>,
+    pub windows: Vec<WindowResult>,
+}
+
+impl Report {
+    pub fn passed(&self) -> bool {
+        self.det_failures.is_empty() && self.windows.iter().all(|w| w.pass)
+    }
+    pub fn failed_windows(&self) -> impl Iterator<Item = &WindowResult> {
+        self.windows.iter().filter(|w| !w.pass)
+    }
+    /// A short human summary.
+    pub fn summary(&self) -> String {
+        let mut s = format!("{} lines compared: {}\n", self.compared_lines, if self.passed() { "PASS" } else { "FAIL" });
+        for (k, e) in &self.det_max {
+            s += &format!("  {k:<10} max error {e:.3e}\n");
+        }
+        let mut by_key: BTreeMap<&str, (usize, usize, f64)> = BTreeMap::new();
+        for w in &self.windows {
+            let e = by_key.entry(&w.key).or_default();
+            e.0 += 1;
+            e.1 += (!w.pass) as usize;
+            e.2 = e.2.max(w.rel());
+        }
+        for (k, (n, bad, worst)) in by_key {
+            s += &format!("  {k:<10} {n} windows, {bad} over, worst {:.1}%\n", worst * 100.0);
+        }
+        for f in self.det_failures.iter().take(10) {
+            s += &format!("  line {} t {:.3} {}: recorded {:?} replayed {:?}\n", f.index + 1, f.t, f.key, f.recorded, f.replayed);
+        }
+        s
+    }
+}
+
+fn vec_err(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).abs().max((a[1] - b[1]).abs())
+}
+
+/// The (key, value) pairs a line recorded, split by class. `None` value = recorded as null.
+fn det_values(o: &Out) -> Vec<(String, Option<[f64; 2]>)> {
+    let mut v = vec![];
+    if let Some(h) = o.hold {
+        v.push(("hold".into(), Some(h)));
+    }
+    if let Some(d) = o.dcs {
+        v.push(("dcs".into(), d));
+    }
+    for k in DETERMINISTIC_PARTS {
+        if let Some(p) = o.parts.get(*k) {
+            v.push((format!("parts.{k}"), Some(*p)));
+        }
+    }
+    v
+}
+
+fn random_values(o: &Out) -> Vec<(String, [f64; 2])> {
+    let mut v = vec![];
+    if let Some(s) = o.stream {
+        v.push(("stream".into(), s));
+    }
+    if let Some(Some(s)) = o.sim_force {
+        v.push(("sim_force".into(), s));
+    }
+    for k in RANDOM_PARTS {
+        if let Some(p) = o.parts.get(*k) {
+            v.push((format!("parts.{k}"), *p));
+        }
+    }
+    v
+}
+
+/// Compares the recording's outputs with a replay of it (`runner::replay`).
+pub fn compare(rec: &Recording, steps: &[Step], tol: Tolerance) -> Report {
+    let mut r = Report::default();
+    // key → (recorded, replayed) samples per window
+    let mut sums: BTreeMap<(String, i64), (usize, f64, f64)> = BTreeMap::new();
+    let t0 = rec.lines.first().map(|l| l.t).unwrap_or(0.0);
+    for s in steps {
+        let Some(want) = rec.lines[s.index].out.as_ref() else { continue };
+        r.compared_lines += 1;
+        let got_det: BTreeMap<String, Option<[f64; 2]>> = det_values(&s.out).into_iter().collect();
+        for (k, w) in det_values(want) {
+            let Some(g) = got_det.get(&k).copied() else { continue };
+            let err = match (w, g) {
+                (Some(a), Some(b)) => vec_err(a, b),
+                (None, None) => 0.0,
+                _ => f64::INFINITY,
+            };
+            let m = r.det_max.entry(k.clone()).or_insert(0.0);
+            *m = m.max(err);
+            if err > tol.det {
+                r.det_failures.push(DetFailure { index: s.index, t: s.t, key: k, recorded: w, replayed: g });
+            }
+        }
+        // sim_force null-ness is deterministic
+        if let (Some(w), Some(g)) = (want.sim_force, s.out.sim_force) {
+            if w.is_some() != g.is_some() {
+                r.det_failures.push(DetFailure { index: s.index, t: s.t, key: "sim_force (null)".into(), recorded: w, replayed: g });
+            }
+        }
+        let got_rand: BTreeMap<String, [f64; 2]> = random_values(&s.out).into_iter().collect();
+        let win = ((s.t - t0) / tol.window).floor() as i64;
+        for (k, w) in random_values(want) {
+            let Some(g) = got_rand.get(&k) else { continue };
+            let e = sums.entry((k, win)).or_default();
+            e.0 += 1;
+            e.1 += w[0] * w[0] + w[1] * w[1];
+            e.2 += g[0] * g[0] + g[1] * g[1];
+        }
+    }
+    for ((key, win), (n, a, b)) in sums {
+        if n < tol.min_samples {
+            continue;
+        }
+        let (ra, rb) = ((a / n as f64).sqrt(), (b / n as f64).sqrt());
+        let m = ra.max(rb);
+        let pass = m < tol.rms_floor || (ra - rb).abs() <= tol.rms * m;
+        r.windows.push(WindowResult { key, start: t0 + win as f64 * tol.window, samples: n, recorded: ra, replayed: rb, pass });
+    }
+    r
+}
+
+/// Replays a recording with `seed` and compares (the whole golden test in one call).
+pub fn check(rec: &Recording, seed: u64, tol: Tolerance) -> Report {
+    let steps = crate::runner::replay(rec, seed);
+    compare(rec, &steps, tol)
+}

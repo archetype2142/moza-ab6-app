@@ -51,19 +51,30 @@ How it runs:
 
 ### trim-feel (the heart; pure functions, deterministic)
 ```rust
-pub struct FeelInput { pub t: f64, pub dt: f64, pub stick: [f64;2] /* -1..1, +right, +back */, pub stick_raw: [f64;2],
-    pub sim: Option<SimData>, pub sim_fresh: bool, pub dcs_ffb: Option<[f64;2]>, pub settings: FeelSettings,
-    pub profile: SimFeel, pub trim_point: [f64;2], pub force_on: bool, pub halted: bool }
+pub struct FeelInput { pub t: f64, pub dt: f64, pub stick: [f64;2] /* -1..1, +right, +back, travel-shaped */,
+    pub stick_raw: [f64;2], pub sim: Option<SimData>, pub sim_fresh: bool, pub settings: FeelSettings,
+    pub profile: SimFeel, pub trim_point: [f64;2], pub force_on: bool, pub halted: bool,
+    pub connected: bool, pub feel_sim: bool, pub ap_moves_stick: bool, pub demo: Option<DemoInput> }
 pub struct FeelOutput { pub stream: [f64;2] /* -1..1 before strength */, pub hold: [f64;2] /* base torque units */,
-    pub parts: Parts /* hold, bumps, effects, jolt, engine… for the log */, pub notes: Vec<Note>, pub shake_guard: bool }
-pub struct Feel { /* all filter and phase state */ }
-impl Feel { pub fn new(seed: u64) -> Self; pub fn tick(&mut self, i: &FeelInput) -> FeelOutput }
+    pub streaming: bool, pub end_stream: bool, pub force_now: [f64;2], pub sim_force: Option<[f64;2]>,
+    pub dcs: Option<[f64;2]>, pub parts: Parts, pub notes: Vec<Note>, pub shake_guard: bool, pub status: Status }
+pub struct Feel { /* all filter and phase state, the DcsFfb, the shake guard */ }
+impl Feel { pub fn new(seed: u64) -> Self; pub fn tick(&mut self, i: &FeelInput) -> FeelOutput;
+    pub fn apply_ffb(&mut self, now: f64, op: &FfbOp) /* each DCS line as it arrives, same clock as t */;
+    pub fn flight_step(&mut self, i: &FeelInput); pub fn hold_step(&mut self, i: &FeelInput) -> FeelOutput /* tick's halves */ }
+pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* ForceFeedback.stream()'s split */
 ```
+- (Changed by core-feel, 2026-12-20: `dcs_ffb` is gone: `Feel` owns the `DcsFfb`, because DCS's damper, inertia and
+  friction need the stick's speed and acceleration that only the mixer knows; feed it with `apply_ffb`. Added
+  `connected`, `feel_sim`, `ap_moves_stick` (the Swift reads them in the same tick) and `demo` (a Swift demo's state:
+  its force goes through the same `forces()`). Notes ask trim-core to act: `WantForceOn`, `AircraftTitle(title)` (pick
+  the profile), `TookControl`, `ShakeGuard`, `DemoStopped`, `Live(bool)`.)
 - Port **from Swift**, the newer source: `Fly/FlightSim.swift` (live branch, liveEffects, followAutopilot, forces),
   `Model+Hold.swift` (trim hold, shake guard), `Model+Travel.swift`, `Fly/DCSForce.swift`, `Fly/AircraftFeel.swift`
   (profiles). The demos' own flight model (`fly`, World3D) stays in Swift for now; only the live path moves.
 - Randomness (runway, engine roughness) comes from a seeded RNG, so replays are exact.
 - DCS FFB synthesis keeps its own small state machine (`DcsFfb`) fed `FfbOp`s, queried by `tick`.
+- `TravelLimits::shape` and the `TravelProbe` finder (a pure state machine trim-core drives) live here too.
 
 ### trim-base (all writes to the base go through here)
 ```rust
@@ -95,10 +106,13 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   `command(Command)`. UniFFI exports both for Swift.
 
 ### trim-replay
-- A recording format (JSONL, one line per tick: t, stick, sim, settings, profile, output) written by the Mac app
+- A recording format (JSONL, one line per tick: t, stick, sim, settings, profile, output; see
+  core/trim-replay/FORMAT.md, which also has `flight`/`hold` lines for the Mac app's two timers) written by the Mac app
   today (a small `Record` switch in Swift) and by trim-core later.
 - Golden tests: replay a recording through trim-feel and compare each tick's output to what Swift produced, within
-  1e-6 for the deterministic parts; for the random parts compare RMS per 1 s window within 5%.
+  1e-6 for the deterministic parts; for the random parts compare RMS per 1 s window within 5%. (core-feel,
+  2026-12-20: 1 s / 5% holds only for the same RNG. Two independent noise sources differ by ~20% per 1 s window, so
+  Swift against Rust uses 5 s windows within 20%: `Tolerance::independent_noise()`.)
 - Recordings to collect: C172 start, taxi, takeoff, AP turn, landing; F/A-18 high-G turns and high speed; a DCS
   flight with relayed FFB. Synthetic recordings are fine for unit tests but are labelled synthetic and never sent to
   Trim's live ports.

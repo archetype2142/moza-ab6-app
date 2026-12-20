@@ -23,6 +23,9 @@ pub struct LiveFeel {
 /// A Swift demo's state for this tick (what its `fly()` and `direct()` left in FlightSim).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DemoInput {
+    /// Which press of Start this is: a new number starts the demo afresh (FlightSim.start()); after
+    /// `Note::DemoStopped` the same run is ignored until the next Start, as in the Swift.
+    pub run: u32,
     /// m/s
     pub speed: f64,
     /// G
@@ -115,6 +118,9 @@ pub struct Flight {
     pub afterburner: bool,
     pub running: bool,
     pub(crate) demo_ghost: bool,
+    /// The demo run flying now, and the last one the shake guard stopped.
+    pub(crate) demo_run: Option<u32>,
+    pub(crate) stopped_run: Option<u32>,
     pub live: Option<LiveFeel>,
     pub live_fresh: bool,
     pub live_now: bool,
@@ -168,7 +174,7 @@ impl Default for Flight {
     fn default() -> Flight {
         Flight {
             speed: 170.0, load: 1.0, aoa: 2.0, stall: 0.0, turb: 0.0, gust: ZERO, jolt: ZERO, afterburner: false,
-            running: false, demo_ghost: false, live: None, live_fresh: false, live_now: false, live_data: None,
+            running: false, demo_ghost: false, demo_run: None, stopped_run: None, live: None, live_fresh: false, live_now: false, live_data: None,
             acc_trend: ZERO, acc_power: 0.0, acc_primed: false, last_title: String::new(), frozen_since: None,
             acc_fast: ZERO, acc_hp_trend: ZERO, chop_noise: ZERO, parts: Parts::default(), was_on_ground: true,
             air_vs: 0.0, last_gear_pct: 0.0, last_flaps: 0.0, gear_moving: 0.0, flaps_moving: 0.0, rumble: ZERO,
@@ -189,10 +195,15 @@ impl Flight {
         let dt = i.dt.max(0.001).min(0.03);
         let stick = i.stick;
 
-        // a demo starting or stopping (FlightSim.start / stop)
-        match (self.running, i.demo) {
-            (false, Some(d)) => {
+        // a demo starting or stopping (FlightSim.start / stop). A run the shake guard stopped stays stopped.
+        let demo = i.demo.filter(|d| Some(d.run) != self.stopped_run);
+        match (self.running, demo) {
+            (running, Some(d)) if !running || self.demo_run != Some(d.run) => {
                 self.running = true;
+                self.demo_run = Some(d.run);
+                if i.connected && !i.force_on && !i.halted {
+                    notes.push(Note::WantForceOn);
+                }
                 self.demo_ghost = d.ghost;
                 self.ghost_on = d.ghost;
                 self.takeover = 0.0;
@@ -243,7 +254,7 @@ impl Flight {
         }
         if self.live_now {
             self.follow(dt, i, notes);
-        } else if let Some(d) = i.demo {
+        } else if let (true, Some(d)) = (self.running, demo) {
             // the demo's fly() ran in Swift: take what it left
             self.speed = d.speed;
             self.load = d.load;
@@ -258,6 +269,7 @@ impl Flight {
             }
         }
         if self.running && now < i.shake_guard_until {
+            self.stopped_run = self.demo_run;
             self.stop_demo();
             notes.push(Note::DemoStopped);
         }
@@ -278,6 +290,7 @@ impl Flight {
     /// FlightSim.stop()
     fn stop_demo(&mut self) {
         self.running = false;
+        self.demo_run = None;
         self.demo_ghost = false;
         self.ghost_on = false;
         self.ghost_target = None;
@@ -612,7 +625,7 @@ impl Flight {
             let a = (t * 2.0 * PI * 31.0).sin() * 0.5 + (t * 2.0 * PI * 17.5).sin() * 0.5;
             rattle += V2::new(a * 0.015, a * 0.03);
         }
-        if self.running && i.demo.map(|d| d.guns_firing).unwrap_or(false) {
+        if self.running && demo_guns(i) {
             let r = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
             rattle += V2::new(rng.randn() * 0.03, r * 0.1 + 0.04) * f.guns * 1.4;
         }
@@ -651,4 +664,8 @@ impl Flight {
                              log_total: mid_total, total: out };
         out
     }
+}
+
+fn demo_guns(i: &FlightIn) -> bool {
+    i.demo.map(|d| d.guns_firing).unwrap_or(false)
 }

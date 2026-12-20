@@ -2,13 +2,13 @@
 //!
 //! A line-by-line port of the Mac app's live force path, which wins wherever the older Windows port
 //! (`windows/src/{feel,force}.rs`) differs:
-//! - [`flight`]: Sources/Fly/FlightSim.swift (`tick`'s live decision, `follow`, `followAutopilot`, `liveEffects`,
+//! - `flight`: Sources/Fly/FlightSim.swift (`tick`'s live decision, `follow`, `followAutopilot`, `liveEffects`,
 //!   `forces` with every branch, `springs`, `buffetLevel`)
-//! - [`hold`]: Sources/Model+Hold.swift (trim hold, envelope, shake guard) and ForceFeedback.swift `stream()`'s
+//! - `hold`: Sources/Model+Hold.swift (trim hold, envelope, shake guard) and ForceFeedback.swift `stream()`'s
 //!   hold-vs-strength split
-//! - [`dcs`]: Sources/Fly/DCSForce.swift (DCS FFB synthesis, fed `FfbOp`s)
-//! - [`travel`]: Sources/Model+Travel.swift (usable-travel shaping and the finder)
-//! - [`profile`]: Sources/Fly/AircraftFeel.swift and `SimFeel`/`FeelSettings`
+//! - `dcs`: Sources/Fly/DCSForce.swift (DCS FFB synthesis, fed `FfbOp`s)
+//! - `travel`: Sources/Model+Travel.swift (usable-travel shaping and the finder)
+//! - `profile`: Sources/Fly/AircraftFeel.swift and `SimFeel`/`FeelSettings`
 //!
 //! In the Mac app two timers drive this: FlightSim's (100 Hz) makes `simForce` and the input loop's `tickForce`
 //! (120 Hz) mixes it. [`Feel::tick`] runs both in that order on one clock; [`Feel::flight_step`] and
@@ -166,6 +166,11 @@ impl Feel {
 
     pub fn dcs(&self) -> &DcsFfb {
         &self.dcs
+    }
+
+    /// What the last `flight_step` made: `simForce` and its parts (parts are zero when it made none).
+    pub fn last_flight(&self) -> (Option<[f64; 2]>, Parts) {
+        (self.sim_force.map(V2::arr), if self.sim_force.is_some() { self.flight.parts } else { Parts::default() })
     }
 
     pub fn shake_guard_until(&self) -> f64 {

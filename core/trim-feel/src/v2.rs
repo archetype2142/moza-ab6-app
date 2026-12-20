@@ -63,6 +63,13 @@ impl From<V2> for [f64; 2] {
     }
 }
 
+impl std::ops::Index<usize> for V2 {
+    type Output = f64;
+    fn index(&self, axis: usize) -> &f64 {
+        if axis == 0 { &self.x } else { &self.y }
+    }
+}
+
 impl Add for V2 {
     type Output = V2;
     fn add(self, o: V2) -> V2 {

@@ -680,6 +680,29 @@ fn shake_guard_stops_a_demo() {
         }
     }
     assert!(stopped);
+    // the same run keeps coming in: it stays stopped (Swift's stop() lasts until Start)
+    r.i.stick = [0.0, 0.0];
+    r.i.t += 3.0;
+    assert!(r.step().sim_force.is_none());
+    // Start pressed again: a new run flies
+    r.i.demo.as_mut().unwrap().run = 1;
+    assert!(r.step().sim_force.is_some());
+}
+
+#[test]
+fn demo_start_switches_force_on_and_a_new_run_resets_the_ghost() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.force_on = false;
+    r.i.demo = Some(DemoInput { speed: 180.0, load: 1.0, ghost: true, ghost_target: Some(V2::new(0.3, 0.0)), ..DemoInput::default() });
+    let o = r.step();
+    assert!(o.notes.contains(&Note::WantForceOn) && o.streaming);
+    r.i.force_on = true;
+    r.steps(100);
+    assert!(r.f().ghost_i.x > 0.0);
+    r.i.demo.as_mut().unwrap().run = 7;
+    r.step();
+    assert!(r.f().ghost_i.x < 0.01, "start() zeroes the ghost's integral: {}", r.f().ghost_i.x);
 }
 
 #[test]

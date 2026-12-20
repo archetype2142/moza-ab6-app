@@ -1,19 +1,16 @@
 //! Recorded flights, golden outputs and the replay harness (docs/core-plan.md §2 trim-replay).
 //!
-//! SKELETON from core-proto-link. core-feel owns this crate; the recording format (JSONL, one line per tick: t,
-//! stick, sim, settings, profile, output) is theirs to define. `SimData` (de)serializes as the wire's `"sim"`
-//! object, so a recorded tick's `sim` can be written by Swift as the packet it received.
+//! - [`format`]: the JSONL recording format (FORMAT.md), reader and writer
+//! - [`runner`]: feeds a recording through `trim_feel::Feel`
+//! - [`golden`]: compares a recording's outputs with a replay (1e-6 deterministic, RMS per 1 s window for noise)
+//! - [`synth`]: SYNTHETIC recordings for unit tests (never flown, never sent to Trim's ports)
 
+pub mod format;
+pub mod golden;
+pub mod runner;
+pub mod synth;
+
+pub use format::{read_recording, write_recording, Header, Kind, Line, Out, ReadError, Recording};
+pub use golden::{check, compare, Report, Tolerance};
+pub use runner::{record_outputs, replay, Step};
 pub use trim_proto::SimData;
-
-/// One recorded tick. Placeholder: core-feel defines the fields.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Tick {
-    pub t: f64,
-    pub sim: Option<SimData>,
-}
-
-/// Reads a JSONL recording.
-pub fn read_recording(_jsonl: &str) -> Vec<Tick> {
-    todo!()
-}
