@@ -7,6 +7,10 @@
 use crate::v2::V2;
 use serde::{Deserialize, Serialize};
 
+fn clamp01(v: f64) -> f64 {
+    v.clamp(0.0, 1.0)
+}
+
 /// No gear at this end of a column.
 pub const NONE: i8 = i8::MIN;
 /// Half the width of the rail and of each channel.
@@ -16,9 +20,9 @@ pub const THROW: f64 = 0.62;
 /// The outermost columns' x.
 pub const SPAN: f64 = 0.6;
 /// Wall stiffness: force per stick unit past a wall.
-const WALL_K: f64 = 6.0;
+const WALL_K: f64 = 10.0;
 /// The most the gate pushes.
-pub const MAX: f64 = 0.85;
+pub const MAX: f64 = 0.9;
 
 /// An H-pattern: up to five columns of [forward gear, back gear], left to right; -1 reverse, `NONE` empty.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,11 +105,13 @@ pub struct GateFeel {
     pub gear: i8,
     last: Option<V2>,
     vel: V2,
+    /// The stick smoothed (~25 ms), so a shaking lever doesn't flick in and out of gear.
+    smooth: Option<V2>,
 }
 
 /// Fraction of the throw where a gear goes in, and where it comes out again.
-const IN_AT: f64 = 0.72;
-const OUT_AT: f64 = 0.5;
+const IN_AT: f64 = 0.6;
+const OUT_AT: f64 = 0.3;
 
 impl GateFeel {
     /// One tick: the gear in, and the gate's force. `grinding` kicks the lever back out toward neutral.
@@ -118,6 +124,11 @@ impl GateFeel {
             self.vel = self.vel * 0.7 + v * 0.3;
         }
         self.last = Some(p);
+        let ps = match self.smooth {
+            Some(s) => s + (p - s) * clamp01(dt / 0.025),
+            None => p,
+        };
+        self.smooth = Some(ps);
         let mut f = V2::default();
 
         // the walls, damped so the lever doesn't chatter against them
@@ -129,26 +140,30 @@ impl GateFeel {
             f += d * WALL_K + n * (0.06 * into_wall.max(0.0));
         }
 
-        // along a channel: a light return before the notch, the notch, then a pull into the slot
+        // along a channel. Going in: a light return, the notch, then a pull into the slot. In gear: held firmly in
+        // the slot (against the base's own centring) until pulled back past OUT_AT.
         let depth = p.y.abs() / THROW;
         let away = if p.y < 0.0 { -1.0 } else { 1.0 }; // toward the slot end
+        let in_this = |c: usize| self.gear != 0 && g.cols[c][if p.y < 0.0 { 0 } else { 1 }] == self.gear;
         match g.column(p) {
             Some(c) if p.y.abs() > HALF && g.cols[c][if p.y < 0.0 { 0 } else { 1 }] != NONE => {
-                let along = if depth < 0.38 {
-                    -0.10 * (depth / 0.38)
-                } else if depth < 0.62 {
-                    -0.34 * (std::f64::consts::PI * (depth - 0.38) / 0.24).sin()
+                let along = if in_this(c) {
+                    (0.5 + 2.0 * (1.0 - depth).max(0.0) * THROW).min(0.8)
+                } else if depth < 0.3 {
+                    -0.08 * (depth / 0.3)
+                } else if depth < 0.5 {
+                    -0.28 * (std::f64::consts::PI * (depth - 0.3) / 0.2).sin()
                 } else {
-                    0.30 * ((depth - 0.62) / 0.2).clamp(0.0, 1.0)
+                    (0.45 + 2.0 * (1.0 - depth).max(0.0) * THROW).min(0.75)
                 };
                 f.y += along * away;
                 // keep the lever in the middle of its channel
-                f.x += (g.col_x(c) - p.x) * 2.5;
+                f.x += (g.col_x(c) - p.x) * 4.0;
             }
             _ => {
                 // neutral: centre of the rail, a soft pull toward the middle columns
                 if p.y.abs() <= HALF * 1.5 {
-                    f.y += -p.y * 2.0;
+                    f.y += -p.y * 2.5;
                     let mid = 0.5 * (g.col_x(0) + g.col_x(g.n.max(1) as usize - 1));
                     f.x += ((mid - p.x) * 0.35).clamp(-0.12, 0.12);
                 }
@@ -156,18 +171,19 @@ impl GateFeel {
         }
 
         // the gear: in past IN_AT of the throw, out again under OUT_AT
-        let here = g.column(p).and_then(|c| {
-            let end = if p.y < 0.0 { 0 } else { 1 };
+        let sdepth = ps.y.abs() / THROW;
+        let here = g.column(ps).and_then(|c| {
+            let end = if ps.y < 0.0 { 0 } else { 1 };
             let gear = g.cols[c][end];
             (gear != NONE).then_some(gear)
         });
         if self.gear != 0 {
-            let still = g.slot(self.gear).is_some_and(|s| (p.x - s.x).abs() <= HALF * 1.6 && p.y * s.y > 0.0 && depth >= OUT_AT);
+            let still = g.slot(self.gear).is_some_and(|s| (ps.x - s.x).abs() <= HALF * 2.0 && ps.y * s.y > 0.0 && sdepth >= OUT_AT);
             if !still {
                 self.gear = 0;
             }
         }
-        if self.gear == 0 && depth >= IN_AT {
+        if self.gear == 0 && sdepth >= IN_AT {
             if let Some(gear) = here {
                 self.gear = gear;
             }
@@ -223,22 +239,47 @@ mod tests {
     fn gears_go_in_deep_and_come_out_shallow() {
         let g = h5();
         let mut s = GateFeel::default();
-        assert_eq!(s.step(&g, V2::new(-0.6, -0.3), 0.004, false).0, 0, "not yet through the notch");
-        assert_eq!(s.step(&g, V2::new(-0.6, -0.55), 0.004, false).0, 1);
-        assert_eq!(s.step(&g, V2::new(-0.6, -0.35), 0.004, false).0, 1, "still in above OUT_AT");
-        assert_eq!(s.step(&g, V2::new(-0.6, -0.2), 0.004, false).0, 0);
-        assert_eq!(s.step(&g, V2::new(0.6, 0.6), 0.004, false).0, -1, "reverse bottom right");
+        let mut at = |x: f64, y: f64| {
+            let mut g0 = 0;
+            for _ in 0..50 {
+                g0 = s.step(&g, V2::new(x, y), 0.004, false).0;
+            }
+            g0
+        };
+        assert_eq!(at(-0.6, -0.3), 0, "not yet through the notch");
+        assert_eq!(at(-0.6, -0.45), 1);
+        assert_eq!(at(-0.6, -0.25), 1, "still in above OUT_AT");
+        assert_eq!(at(-0.6, -0.1), 0);
+        assert_eq!(at(0.6, 0.6), -1, "reverse bottom right");
     }
 
     #[test]
     fn the_notch_resists_then_pulls_in() {
         let g = h5();
         let mut s = GateFeel::default();
-        let (_, mid) = s.step(&g, V2::new(0.0, -0.31), 0.004, false); // half way through the notch, forward
+        let (_, mid) = s.step(&g, V2::new(0.0, -0.25), 0.004, false); // half way through the notch, forward
         assert!(mid.y > 0.2, "resists, pushing back toward neutral: {mid:?}");
         let mut s = GateFeel::default();
         let (_, deep) = s.step(&g, V2::new(0.0, -0.55), 0.004, false);
-        assert!(deep.y < -0.1, "pulls on into the slot: {deep:?}");
+        assert!(deep.y < -0.4, "pulls on into the slot: {deep:?}");
+    }
+
+    #[test]
+    fn a_gear_holds_through_shaking() {
+        let g = h5();
+        let mut s = GateFeel::default();
+        for _ in 0..100 {
+            s.step(&g, V2::new(-0.6, -0.6), 0.004, false);
+        }
+        assert_eq!(s.gear, 1);
+        // the lever shaken ±0.15 at 20 Hz around 0.4 deep: still in first, and held toward the slot
+        let mut held = true;
+        for k in 0..500 {
+            let y = -0.62 * 0.55 + 0.15 * (k as f64 * 0.004 * 2.0 * std::f64::consts::PI * 20.0).sin();
+            let (gear, f) = s.step(&g, V2::new(-0.6, y), 0.004, false);
+            held &= gear == 1 && f.y < -0.4;
+        }
+        assert!(held);
     }
 
     #[test]

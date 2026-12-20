@@ -595,7 +595,7 @@ impl Drive {
             self.stall_shudder -= dt;
         }
         // with Trim's gate the shakes share the force with the gate's walls: gentler, so the lever stays in its slot
-        let gain = clamp(i.shake, 0.0, 2.0) * if i.gate.is_some() { 0.45 } else { 1.0 };
+        let gain = clamp(i.shake, 0.0, 2.0) * if i.gate.is_some() { 0.4 } else { 1.0 };
         let mut parts = [out * gain, road_part * gain, box_part * gain];
         let total = parts[0] + parts[1] + parts[2];
         let len = total.length();
