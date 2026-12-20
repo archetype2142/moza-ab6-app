@@ -103,6 +103,20 @@ pub struct FlightIn<'a> {
     pub dcs_active: bool,
 }
 
+/// MSFS's menus or its pause, where the packet's numbers are made up (281 kt, overspeed on, the aircraft at 0°, 0°):
+/// no live force and no autopilot follow then. True when
+/// - the PC says so: SimData's `menu` (the agent's `"menu"` key, or `"flying": false`), as SimLink.swift reads it.
+///   Its third part, the still check (every body acceleration exactly 0 and G near 0), is left to `Flight::step`'s
+///   `frozen`, which waits 0.4 s as FlightSim.swift does, so one still packet in real flight doesn't drop live;
+/// - or the position is within 0.5° of 0°, 0° in both latitude and longitude, as the PC agent's own check
+///   (trim-sims msfs.rs, "nowhere"); an agent that doesn't send `menu` yet is caught this way. Only a position that
+///   is present counts: DCS and older packets without `lat`/`lon` are never "nowhere".
+pub fn in_menu(d: &SimData) -> bool {
+    let still = d.ax == 0.0 && d.ay == 0.0 && d.az == 0.0 && d.g.abs() < 0.3;
+    let nowhere = d.lat.is_some_and(|v| v.abs() < 0.5) && d.lon.is_some_and(|v| v.abs() < 0.5);
+    (d.menu && !still) || nowhere
+}
+
 pub const LIVE_HELD_NOTE: &str = "The stick started to oscillate, so force is off for a few seconds.";
 
 /// FlightSim's force state.
@@ -228,8 +242,10 @@ impl Flight {
             self.frozen_since = None;
         }
         let frozen = self.frozen_since.map(|s| now - s > 0.4).unwrap_or(false);
+        // MSFS's menus and pause, said by the PC (`menu`) or told by the position (0°, 0°): see `in_menu`
+        let menu = i.sim.is_some_and(in_menu);
         // SimLink.fresh is `latest != nil && age < 0.6`
-        let want_live = !self.running && i.feel_sim && i.fresh && i.sim.is_some() && i.sim.map(|d| d.flying != Some(false)).unwrap_or(true) && !frozen;
+        let want_live = !self.running && i.feel_sim && i.fresh && i.sim.is_some() && i.sim.map(|d| d.flying != Some(false)).unwrap_or(true) && !frozen && !menu;
         if want_live != self.live_now {
             self.live_now = want_live;
             notes.push(Note::Live(want_live));

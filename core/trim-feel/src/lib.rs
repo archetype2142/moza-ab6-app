@@ -25,7 +25,7 @@ pub mod travel;
 pub mod v2;
 
 pub use dcs::DcsFfb;
-pub use flight::{DemoInput, LiveFeel, Note, Parts};
+pub use flight::{in_menu, DemoInput, LiveFeel, Note, Parts};
 pub use hold::{magnitudes, mix, HoldState, StreamMagnitudes};
 pub use profile::{FeelSettings, SimFeel};
 pub use travel::{TravelLimits, TravelProbe, TravelStep};

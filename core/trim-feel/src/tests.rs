@@ -103,6 +103,83 @@ fn tick_treats_frozen_menus_as_not_flying() {
 }
 
 #[test]
+fn tick_treats_the_pcs_menu_flag_as_not_flying() {
+    // SimLink.swift's `menu` (the agent's "menu" key): made-up flying numbers, so no live force and no AP follow
+    let ap = SimData { autopilot: true, aileron: 0.1, elevator: -8192.0, ..cruise() };
+    let mut r = Run::new(SimData { menu: true, ..ap.clone() }, quiet());
+    for _ in 0..50 {
+        let o = r.step();
+        assert!(!o.status.live_now && !o.status.ap_flying && !o.status.ghost_on);
+        assert!(o.sim_force.is_none() && !o.notes.contains(&Note::WantForceOn));
+    }
+    assert!(r.f().ghost_target.is_none(), "the autopilot never moved the stick");
+    // flying again: live and the AP at once
+    r.sim().menu = false;
+    let o = r.step();
+    assert!(o.status.live_now && o.status.ap_flying);
+    // into the menus mid-flight: live ends on that packet, and the AP lets go
+    r.steps(20);
+    r.sim().menu = true;
+    let o = r.step();
+    assert!(!o.status.live_now && o.notes.contains(&Note::Live(false)));
+    assert!(!o.status.ap_flying && !o.status.ghost_on && r.f().ghost_target.is_none());
+}
+
+#[test]
+fn tick_treats_a_position_at_0_0_as_the_menus() {
+    // MSFS 2024's menus put the aircraft at 0°, 0° while still saying "flying": the agent's "nowhere" tell
+    let mut r = Run::new(SimData { lat: Some(0.0), lon: Some(0.0), autopilot: true, aileron: 0.1, ..cruise() }, quiet());
+    let o = r.steps(50);
+    assert!(!o.status.live_now && !o.status.ap_flying && o.sim_force.is_none());
+    for (lat, lon, live) in [
+        (0.49, -0.49, false),
+        (-0.3, 0.2, false),
+        (0.5, 0.0, true), // 0.5 itself is not "nowhere", as the agent's `< 0.5`
+        (0.0, -0.5, true),
+        (0.1, 30.0, true), // the Gulf of Guinea's longitude is fine elsewhere
+        (52.17, 20.97, true),
+    ] {
+        r.sim().lat = Some(lat);
+        r.sim().lon = Some(lon);
+        assert_eq!(r.step().status.live_now, live, "lat {lat} lon {lon}");
+    }
+    // no position at all (DCS, older agents) is never "nowhere"
+    let mut r = Run::new(SimData { lat: None, lon: None, ..cruise() }, quiet());
+    assert!(r.step().status.live_now);
+    let mut r = Run::new(SimData { lat: Some(0.0), lon: None, ..cruise() }, quiet());
+    assert!(r.step().status.live_now);
+}
+
+#[test]
+fn tick_menu_from_the_wire_decoder() {
+    // the packets as trim-proto decodes them: "menu" true, "flying" false, or still (which keeps its 0.4 s wait)
+    fn sim_of(json: &str) -> SimData {
+        match trim_proto::decode_packet(json.as_bytes()).into_iter().next() {
+            Some(trim_proto::Message::Telemetry(tel)) => tel.sim,
+            other => panic!("not telemetry: {other:?}"),
+        }
+    }
+    let flying = r#"{"sim":{"ias":120,"g":1,"aoa":3,"ax":0,"ay":0.5,"az":0,"lat":52.1,"lon":20.9,"flying":true},"n":1,"s":7}"#;
+    let menu = r#"{"sim":{"ias":281,"g":1,"aoa":3,"ax":0,"ay":0.5,"az":0,"lat":52.1,"lon":20.9,"flying":true,"menu":true},"n":2,"s":7}"#;
+    let nowhere = r#"{"sim":{"ias":281,"g":1,"aoa":3,"ax":0,"ay":0.5,"az":0,"lat":0.0,"lon":0.0,"flying":true},"n":3,"s":7}"#;
+    let not_flying = r#"{"sim":{"ias":281,"g":1,"aoa":3,"ax":0,"ay":0.5,"az":0,"lat":52.1,"lon":20.9,"flying":false},"n":4,"s":7}"#;
+    let still = r#"{"sim":{"ias":281,"g":0.1,"aoa":3,"ax":0,"ay":0,"az":0,"lat":52.1,"lon":20.9,"flying":true},"n":5,"s":7}"#;
+    assert!(!in_menu(&sim_of(flying)));
+    assert!(in_menu(&sim_of(menu)) && in_menu(&sim_of(nowhere)) && in_menu(&sim_of(not_flying)));
+    let s = sim_of(still);
+    assert!(s.menu, "trim-proto marks a still packet as the menus at once");
+    assert!(!in_menu(&s), "trim-feel leaves it to the frozen check's 0.4 s");
+
+    for (json, live) in [(flying, true), (menu, false), (nowhere, false), (not_flying, false)] {
+        let mut r = Run::new(sim_of(json), quiet());
+        assert_eq!(r.step().status.live_now, live, "{json}");
+    }
+    let mut r = Run::new(sim_of(still), quiet());
+    let live_ticks: i32 = (0..60).map(|_| r.step().status.live_now as i32).sum();
+    assert!((38..=42).contains(&live_ticks), "still: live for ~0.4 s then off: {live_ticks}");
+}
+
+#[test]
 fn tick_dt_is_clamped_like_swift() {
     // FlightSim: dt = min(0.03, max(0.001, now - lastTick))
     let mut r = Run::new(SimData { ias: 0.0, ..cruise() }, quiet());
