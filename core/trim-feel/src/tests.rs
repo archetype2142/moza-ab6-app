@@ -1515,3 +1515,138 @@ fn rotor_rate_from_the_sims_rotor_rpm() {
     // none from the sim: the UH-1H's 324 rpm (10.8 Hz)
     assert!((20..=23).contains(&count(etl)));
 }
+
+// MARK: non-finite numbers never become force
+
+#[test]
+fn clamps_map_nan_and_infinity_to_zero() {
+    use crate::v2::{clamp, clamp01};
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(clamp(bad, -0.9, 0.9), 0.0);
+        assert_eq!(clamp01(bad), 0.0);
+        assert_eq!(V2::new(bad, 0.5).clamp(-0.6, 0.6), V2::new(0.0, 0.5));
+        assert_eq!(crate::hold::clamp_trim(bad, 0.2), V2::new(0.0, 0.2));
+        assert_eq!(crate::hold::magnitudes(V2::new(bad, bad), V2::default(), 1.0), crate::hold::StreamMagnitudes::default());
+        assert_eq!(crate::hold::magnitudes(V2::default(), V2::new(bad, 0.0), 1.0), crate::hold::StreamMagnitudes::default());
+    }
+    // finite values clamp as before
+    assert_eq!((clamp(2.0, -0.9, 0.9), clamp(-2.0, -0.9, 0.9), clamp01(0.3)), (0.9, -0.9, 0.3));
+}
+
+/// Every force-carrying number of an output is finite.
+fn all_finite(o: &FeelOutput) -> bool {
+    let p = &o.parts;
+    let mut pairs = vec![o.stream, o.hold, o.force_now, o.stick_centre];
+    pairs.extend(o.sim_force);
+    pairs.extend(o.dcs);
+    pairs.extend([p.held, p.bumps, p.buffet, p.rattle, p.effects, p.hum, p.airframe, p.jolt, p.controls, p.shaker,
+                  p.wheels, p.rotor, p.aero, p.log_total, p.total].map(V2::arr));
+    pairs.iter().all(|v| v[0].is_finite() && v[1].is_finite())
+}
+
+fn non_finite_notes(o: &FeelOutput) -> Vec<String> {
+    o.notes.iter().filter_map(|n| if let Note::NonFinite(s) = n { Some(s.clone()) } else { None }).collect()
+}
+
+#[test]
+fn nan_and_infinity_in_the_sims_packet_never_become_force() {
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut r = Run::new(cruise(), c172_msfs());
+        r.i.trim_follow = true;
+        r.i.stick = [0.2, 0.3];
+        let good = r.steps(100);
+        assert!(all_finite(&good) && good.streaming);
+        // one bad field at a time, through tick()
+        for field in 0..8 {
+            let mut d = cruise();
+            match field {
+                0 => d.ias = bad,
+                1 => d.g = bad,
+                2 => d.aoa = bad,
+                3 => d.ay = bad,
+                4 => d.trim_elevator = bad,
+                5 => d.rpm = bad,
+                6 => d.mach = Some(bad),
+                _ => d.rot_x = Some(bad),
+            }
+            r.i.sim = Some(SimData { trim_elevator: if field == 4 { bad } else { 0.1 }, ..d });
+            for _ in 0..20 {
+                let o = r.step();
+                assert!(all_finite(&o), "{bad} in field {field}: {o:?}");
+                // never more than the finite caps
+                assert!(o.stream[0].abs() <= 0.9 && o.stream[1].abs() <= 0.9 && o.hold[0].abs() <= 0.6 && o.hold[1].abs() <= 0.6);
+            }
+            // clean again: the force carries on
+            r.i.sim = Some(cruise());
+            let o = r.steps(50);
+            assert!(all_finite(&o) && o.streaming && o.status.live_now, "recovers after field {field}");
+        }
+    }
+}
+
+#[test]
+fn nan_in_the_stick_clock_and_settings_is_zeroed_and_noted_once() {
+    let mut r = Run::new(cruise(), c172_msfs());
+    r.steps(50);
+    r.i.stick = [f64::NAN, 0.2];
+    let o = r.step();
+    assert!(all_finite(&o));
+    assert_eq!(non_finite_notes(&o), vec!["stick".to_string()]);
+    // still bad: no second note for the same run of bad ticks
+    let o = r.step();
+    assert!(all_finite(&o) && non_finite_notes(&o).is_empty());
+    // good again, then bad again: noted again
+    r.i.stick = [0.0, 0.2];
+    assert!(non_finite_notes(&r.step()).is_empty());
+    r.i.dt = f64::INFINITY;
+    r.i.profile.buffet = f64::NAN;
+    r.i.trim_point = [f64::NEG_INFINITY, 0.0];
+    let o = r.step();
+    assert!(all_finite(&o));
+    assert_eq!(non_finite_notes(&o), vec!["dt, trim_point, profile".to_string()]);
+    // a NaN clock takes the last good one
+    r.i.dt = DT;
+    r.i.profile.buffet = 0.0;
+    r.i.trim_point = [0.0, 0.0];
+    assert!(non_finite_notes(&r.step()).is_empty());
+    let good_t = r.i.t;
+    r.i.t = f64::NAN;
+    let o = r.feel.tick(&r.i);
+    assert!(all_finite(&o) && non_finite_notes(&o) == vec!["t".to_string()], "{:?}", o.notes);
+    r.i.t = good_t;
+    assert!(all_finite(&r.step()));
+}
+
+#[test]
+fn nan_in_a_recorded_mixer_sample_is_zeroed() {
+    // trim-replay's path: a recorded sim force or DCS force of NaN
+    let mut r = Run::new(cruise(), quiet());
+    r.steps(50);
+    let fixed = MixFixed { dt: Some(0.01), sim_force: Some([f64::NAN, 0.3]), live_now: true, dcs: Some(Some([f64::INFINITY, 0.0])) };
+    r.i.t += DT;
+    let o = r.feel.hold_step_with(&r.i, Some(fixed));
+    assert!(all_finite(&o), "{o:?}");
+    assert_eq!(non_finite_notes(&o), vec!["recorded force".to_string()]);
+    assert!(near(o.stream[1], 0.3 * r.feel.hold_state_mut().envelope, 1e-12) && o.stream[0] == 0.0);
+}
+
+#[test]
+fn nan_in_a_demo_or_a_dcs_effect_never_becomes_force() {
+    let mut r = Run::new(cruise(), quiet());
+    r.i.sim = None;
+    r.i.demo = Some(DemoInput { run: 1, speed: f64::NAN, load: f64::INFINITY, gust: V2::new(f64::NAN, 0.0), ..DemoInput::default() });
+    for _ in 0..30 {
+        assert!(all_finite(&r.step()));
+    }
+    // DCS: a NaN magnitude or gain in a relayed effect
+    let mut r = Run::new(SimData { source: trim_proto::sim::Source::Dcs, ..cruise() }, quiet());
+    let t = r.i.t;
+    r.feel.apply_ffb(t, &FfbOp::Effect { id: 1, dur: -1.0, gain: Some(f64::NAN), dir: 0.0, axes: 3, delay: 0.0 });
+    r.feel.apply_ffb(t, &FfbOp::Constant { id: 1, mag: f64::NAN });
+    r.feel.apply_ffb(t, &FfbOp::Start { id: 1, loops: None, solo: false });
+    r.feel.apply_ffb(t, &FfbOp::Gain(f64::INFINITY));
+    for _ in 0..30 {
+        let o = r.step();
+        assert!(all_finite(&o), "{o:?}");
+    }
+}

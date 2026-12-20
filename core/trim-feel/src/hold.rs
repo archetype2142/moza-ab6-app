@@ -4,7 +4,7 @@
 //! split of ForceFeedback.swift `stream()`.
 
 use crate::dcs::DcsFfb;
-use crate::v2::{glide, V2, ZERO};
+use crate::v2::{clamp, glide, V2, ZERO};
 use serde::{Deserialize, Serialize};
 
 /// `HoldState`.
@@ -75,7 +75,7 @@ pub fn is_trimmed(trim_point: V2, live_now: bool) -> bool {
 
 /// `setTrim`: up to full deflection (with usable travel measured, 1 is the base's wall).
 pub fn clamp_trim(x: f64, y: f64) -> V2 {
-    V2::new(x.min(1.0).max(-1.0), y.min(1.0).max(-1.0))
+    V2::new(clamp(x, -1.0, 1.0), clamp(y, -1.0, 1.0))
 }
 
 impl HoldState {
@@ -188,15 +188,15 @@ pub struct StreamMagnitudes {
 
 /// The total push per axis, −1…1 in base torque (before the i16 scaling): `clamp(x)·strength + hold`.
 pub fn mix(stream: V2, hold: V2, strength: f64) -> V2 {
-    let fx = stream.x.min(1.0).max(-1.0) * strength + hold.x;
-    let fy = stream.y.min(1.0).max(-1.0) * strength + hold.y;
-    V2::new(fx, fy)
+    let fx = clamp(stream.x, -1.0, 1.0) * strength + hold.x;
+    let fy = clamp(stream.y, -1.0, 1.0) * strength + hold.y;
+    V2::new(fx, fy).finite()
 }
 
 /// `stream()`'s magnitudes: `Int(max(-1, min(1, f)) * 32767)`, truncating toward zero like Swift's `Int(_:)`.
 pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes {
     let v = mix(stream, hold, strength);
-    let mag = |f: f64| (f.min(1.0).max(-1.0) * 32767.0) as i32;
+    let mag = |f: f64| (clamp(f, -1.0, 1.0) * 32767.0) as i32;
     let l = if v.x < 0.0 { mag(-v.x) } else { 0 };
     let r = if v.x > 0.0 { mag(v.x) } else { 0 };
     let p = -mag(v.y);

@@ -7,7 +7,7 @@
 
 use crate::profile::SimFeel;
 use crate::rng::Rng;
-use crate::v2::{clamp01, glide, V2, ZERO};
+use crate::v2::{clamp, clamp01, glide, V2, ZERO};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 use trim_proto::{SimData, SimState, Source};
@@ -91,6 +91,9 @@ pub enum Note {
     ShakeGuard,
     /// A demo was flying when the shake guard fired: stop it ("Stopped: the stick started to oscillate…").
     DemoStopped,
+    /// Trim's own: NaN or ±∞ turned up (in what the text names: input fields, "flight state", "hold state",
+    /// "output") and was zeroed, never sent as force. Once per run of bad ticks, for the log.
+    NonFinite(String),
 }
 
 /// What `Flight::step` needs from outside.
@@ -411,7 +414,7 @@ impl Flight {
         let k = (dt * 25.0).min(1.0); // ~40 ms: smooths the steps between 30-60 Hz packets
 
         self.speed += (d.ias * 0.5144 - self.speed) * k;
-        self.load += (12.0f64.min((-6.0f64).max(d.g)) - self.load) * k;
+        self.load += (clamp(d.g, -6.0, 12.0) - self.load) * k;
         self.aoa += (d.aoa - self.aoa) * k;
         self.afterburner = false;
 
@@ -561,7 +564,7 @@ impl Flight {
             self.ap_ail = unit(d.aileron);
             self.ap_elev = unit(d.elevator);
             let g = 2.0;
-            let goal = V2::new((-0.5f64).max(0.5f64.min(self.ap_ail * g)), (-0.5f64).max(0.5f64.min(self.ap_elev * g)));
+            let goal = V2::new(clamp(self.ap_ail * g, -0.5, 0.5), clamp(self.ap_elev * g, -0.5, 0.5));
             self.ap_goal = goal;
             if !self.ap_flying {
                 self.ghost_stick = i.stick;
@@ -624,18 +627,18 @@ impl Flight {
         self.engine_rough += (-self.engine_rough / 0.012) * dt + rng.randn2() * dt.sqrt() * 8.0;
         let mut eng = ZERO;
         if d.n1 < 1.0 && (d.rpm > 30.0 || d.starter == Some(true)) {
-            let hz = 3.0f64.max(22.0f64.min(d.rpm / 120.0));
+            let hz = clamp(d.rpm / 120.0, 3.0, 22.0);
             self.engine_phase = (self.engine_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
             let spin = (d.rpm / 300.0).min(1.0);
-            let catching = if d.starter == Some(true) { 1.0 } else { 0.0f64.max(1.0f64.min((450.0 - d.rpm) / 300.0)) * spin };
-            let freq_scale = 0.12f64.max(1.0f64.min((hz / 20.0).powf(1.5)));
+            let catching = if d.starter == Some(true) { 1.0 } else { clamp01((450.0 - d.rpm) / 300.0) * spin };
+            let freq_scale = clamp((hz / 20.0).powf(1.5), 0.12, 1.0);
             let beat = (0.16 + 0.12 * d.throttle) * spin * k * freq_scale * self.engine_phase.sin();
             let rough_size = (0.02 + 0.22 * catching) * k;
             eng += V2::new(0.45, 1.0) * beat;
             eng += V2::new(self.engine_rough.x * 0.6, self.engine_rough.y) * rough_size;
         } else if d.n1 > 5.0 {
             self.jet_roar += (-self.jet_roar / 0.02) * dt + rng.randn2() * dt.sqrt() * 10.0;
-            let p = 0.0f64.max(1.0f64.min((d.n1 - 60.0) / 40.0));
+            let p = clamp01((d.n1 - 60.0) / 40.0);
             let whine = (t * 2.0 * PI * 19.0).sin() * 0.04 * (0.3 + d.n1 / 100.0) * k;
             let ab = if d.throttle > 0.9 { ((d.throttle - 0.9) / 0.08).min(1.0) * 0.16 } else { 0.0 };
             let roar_size = (0.10 * p + ab) * k;
@@ -673,7 +676,7 @@ impl Flight {
         let s = self.live.map(|l| l.speed).unwrap_or(self.speed);
         let q = 2.2f64.min((s / 160.0) * (s / 160.0));
         let from_speed = f.speed_weight * 0.0f64.max(q - 0.3) * 0.8;
-        let from_g = f.g_weight * 0.0f64.max(1.3f64.min((self.load - 1.0) / 6.0)) * 1.2;
+        let from_g = f.g_weight * clamp((self.load - 1.0) / 6.0, 0.0, 1.3) * 1.2;
         let slack = 1.0 - 0.75 * self.stall;
         let k = V2::new((from_speed * f.roll_share * 1.2) * slack, (from_speed + from_g) * slack);
         // live MSFS: never less than a gentle centring, even parked (the airflow springs build on top of it)
@@ -688,8 +691,8 @@ impl Flight {
         if let Some(l) = self.live {
             return l.onset.max(self.stall).max(l.flutter);
         }
-        let onset = 0.0f64.max(1.0f64.min((self.aoa - 11.0) / 5.0));
-        let flutter = 0.0f64.max(1.0f64.min((self.speed - 275.0) / 40.0));
+        let onset = clamp01((self.aoa - 11.0) / 5.0);
+        let flutter = clamp01((self.speed - 275.0) / 40.0);
         onset.max(self.stall).max(flutter)
     }
 
@@ -733,11 +736,11 @@ impl Flight {
             // stiffness = centring + speed + G, the spring progressive, a smaller per-G push on top. F/A-18 as tuned:
             // ~0.15 for a light pull at 1 G, ~0.75 holding 4 G, the 0.9 ceiling from ~5 G.
             let c = f.centring / 0.5;
-            let sf = 0.0f64.max(1.0f64.min(((l.speed / 160.0) * (l.speed / 160.0) - 0.2) / 1.3));
+            let sf = clamp01(((l.speed / 160.0) * (l.speed / 160.0) - 0.2) / 1.3);
             let slack = 1.0 - 0.75 * self.stall;
             let flying = self.live_data.as_ref().map(|d| !d.on_ground && d.ias > 40.0).unwrap_or(false);
             let gw = f.g_weight / 0.6;
-            let g_load = if flying { (-0.25f64).max(1.3f64.min((self.load - 1.0) / 1.0f64.max(f.g_range))) } else { 0.0 };
+            let g_load = if flying { clamp((self.load - 1.0) / 1.0f64.max(f.g_range), -0.25, 1.3) } else { 0.0 };
             let g_stiff = 0.5 * gw * 0.0f64.max(g_load);
             let kx = (0.15 * c + 0.3 * (f.speed_weight / 0.4) * (f.roll_share / 0.45) * sf + g_stiff * (f.roll_share / 0.45) * 0.4) * slack;
             let ky = (0.2 * c + 0.3 * (f.speed_weight / 0.4) * sf + g_stiff) * slack;

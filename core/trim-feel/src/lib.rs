@@ -18,6 +18,7 @@
 
 pub mod dcs;
 pub mod flight;
+pub mod guard;
 pub mod hold;
 pub mod profile;
 pub mod rng;
@@ -176,6 +177,11 @@ pub struct Feel {
     shake_guard_until: f64,
     sim_force: Option<V2>,
     notes: Vec<Note>,
+    /// The non-finite guard: the last good clock, what was zeroed since the last output, and whether this run of
+    /// bad ticks has been noted.
+    last_t: f64,
+    bad: Vec<&'static str>,
+    bad_noted: bool,
 }
 
 impl Feel {
@@ -188,6 +194,9 @@ impl Feel {
             shake_guard_until: 0.0,
             sim_force: None,
             notes: Vec::new(),
+            last_t: 0.0,
+            bad: Vec::new(),
+            bad_noted: false,
         }
     }
 
@@ -228,6 +237,14 @@ impl Feel {
 
     /// FlightSim's tick: makes `simForce` from the sim (or the demo). Its notes come out of the next `hold_step`.
     pub fn flight_step(&mut self, i: &FeelInput) {
+        let cleaned = guard::clean_input(i, self.last_t);
+        let i = match &cleaned {
+            Some((c, bad)) => {
+                self.bad.extend(bad);
+                c
+            }
+            None => i,
+        };
         let fi = FlightIn {
             t: i.t,
             dt: i.dt,
@@ -249,6 +266,13 @@ impl Feel {
             options: i.options,
         };
         self.sim_force = self.flight.step(&fi, &mut self.rng, &mut self.notes);
+        // a non-finite force means non-finite state: start the flight side afresh (live comes back next tick, the
+        // envelope ramps it in)
+        if self.sim_force.is_some_and(|f| !f.is_finite()) || !self.flight.force.is_finite() {
+            self.flight = Flight::default();
+            self.sim_force = None;
+            self.bad.push("flight state");
+        }
     }
 
     /// The input loop's `tickForce`: the trim hold, the envelope, the shake guard and DCS, mixed with the last
@@ -260,6 +284,26 @@ impl Feel {
     /// `hold_step` with what a Swift recording's tick line fixes from outside: its dt, the `simForce` the Swift
     /// FlightSim had made (from its own timer), and whether it was live. For replaying the mixer exactly.
     pub fn hold_step_with(&mut self, i: &FeelInput, fixed: Option<MixFixed>) -> FeelOutput {
+        let cleaned = guard::clean_input(i, self.last_t);
+        let i = match &cleaned {
+            Some((c, bad)) => {
+                for b in bad {
+                    if !self.bad.contains(b) {
+                        self.bad.push(b);
+                    }
+                }
+                c
+            }
+            None => i,
+        };
+        self.last_t = i.t;
+        let fixed = fixed.map(|mut m| {
+            if m.sim_force.as_mut().is_some_and(guard::clean_pair) | m.dcs.flatten().is_some_and(|d| !V2::from(d).is_finite()) {
+                self.bad.push("recorded force");
+            }
+            m.dcs = m.dcs.map(|d| d.map(|v| V2::from(v).finite().arr()));
+            m
+        });
         if let Some(m) = fixed {
             self.sim_force = m.sim_force.map(V2::from);
         }
@@ -283,6 +327,16 @@ impl Feel {
             },
             &mut self.shake_guard_until,
         );
+        // the mixer's own state gone non-finite: start it afresh (the envelope ramps back in)
+        let o = if [o.stream, o.hold, o.force_now].iter().all(|v| v.is_finite()) && self.hold.integral.is_finite()
+            && self.hold.target.is_finite() && self.hold.vel.is_finite() && self.hold.envelope.is_finite()
+        {
+            o
+        } else {
+            self.hold = HoldState::default();
+            self.bad.push("hold state");
+            hold::HoldOut { stream: V2::default(), hold: V2::default(), force_now: V2::default(), ..o }
+        };
         let mut notes = std::mem::take(&mut self.notes);
         if o.want_force_on && !notes.contains(&Note::WantForceOn) {
             notes.push(Note::WantForceOn);
@@ -322,7 +376,7 @@ impl Feel {
             droop: f.droop,
             shaker: f.shaker_level,
         };
-        FeelOutput {
+        let mut out = FeelOutput {
             stream: o.stream.arr(),
             hold: o.hold.arr(),
             streaming: o.streaming,
@@ -335,7 +389,29 @@ impl Feel {
             shake_guard: i.t < self.shake_guard_until,
             stick_centre: self.flight.trim_centre.arr(),
             status,
+        };
+        // the last line of defence: nothing non-finite leaves
+        let mut bad_out = false;
+        for v in [&mut out.stream, &mut out.hold, &mut out.force_now, &mut out.stick_centre] {
+            bad_out |= guard::clean_pair(v);
         }
+        for v in [&mut out.sim_force, &mut out.dcs].into_iter().flatten() {
+            bad_out |= guard::clean_pair(v);
+        }
+        bad_out |= guard::clean_parts(&mut out.parts);
+        if bad_out {
+            self.bad.push("output");
+        }
+        if self.bad.is_empty() {
+            self.bad_noted = false;
+        } else {
+            if !self.bad_noted {
+                out.notes.push(Note::NonFinite(self.bad.join(", ")));
+                self.bad_noted = true;
+            }
+            self.bad.clear();
+        }
+        out
     }
 }
 

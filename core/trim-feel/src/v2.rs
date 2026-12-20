@@ -33,9 +33,18 @@ impl V2 {
         self.x * o.x + self.y * o.y
     }
     /// `simd_clamp(v, SIMD2(repeating: lo), SIMD2(repeating: hi))`, element by element like Swift's
-    /// `min(max(v, lo), hi)`.
+    /// `min(max(v, lo), hi)`, except that a non-finite element becomes 0 (Swift's and Rust's max/min would turn NaN
+    /// into a limit: full force).
     pub fn clamp(self, lo: f64, hi: f64) -> V2 {
-        V2::new(self.x.max(lo).min(hi), self.y.max(lo).min(hi))
+        V2::new(clamp(self.x, lo, hi), clamp(self.y, lo, hi))
+    }
+    /// Both elements finite.
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite()
+    }
+    /// Non-finite elements as 0.
+    pub fn finite(self) -> V2 {
+        V2::new(finite(self.x), finite(self.y))
     }
     /// `simd_max(a, b)`
     pub fn max(self, o: V2) -> V2 {
@@ -122,9 +131,14 @@ impl MulAssign<f64> for V2 {
     }
 }
 
-/// Swift's `max(lo, min(hi, v))`.
+/// Swift's `max(lo, min(hi, v))` for finite values; NaN or ±∞ give 0, never a limit (a limit is full force).
 pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
-    lo.max(hi.min(v))
+    if v.is_finite() { lo.max(hi.min(v)) } else { 0.0 }
+}
+
+/// `v`, or 0 when it is NaN or ±∞.
+pub fn finite(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
 }
 
 pub fn clamp01(v: f64) -> f64 {

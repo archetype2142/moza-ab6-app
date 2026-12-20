@@ -33,7 +33,7 @@ impl TravelLimits {
     pub fn shape(&self, raw: u16, axis: usize) -> u16 {
         let v = (raw as f64 - 32767.5) / 32767.5;
         let lim = if axis == 0 { if v < 0.0 { self.left } else { self.right } } else if v < 0.0 { self.forward } else { self.back };
-        let u = (v / lim.max(0.5)).min(1.0).max(-1.0);
+        let u = crate::v2::clamp(v / lim.max(0.5), -1.0, 1.0);
         // Swift's `.rounded()` is half away from zero, like Rust's `round`
         (u * 32767.5 + 32767.5).round().min(65535.0).max(0.0) as u16
     }
@@ -121,7 +121,7 @@ impl TravelProbe {
             }
             if t > 3.1 {
                 let reach = if self.samples.is_empty() { 1.0 } else { self.samples.iter().sum::<f64>() / self.samples.len() as f64 };
-                let lim = reach.min(1.0).max(0.5);
+                let lim = crate::v2::clamp(reach, 0.5, 1.0).max(0.5);
                 match self.order[self.index] {
                     Dir::Forward => self.found.forward = lim,
                     Dir::Back => self.found.back = lim,

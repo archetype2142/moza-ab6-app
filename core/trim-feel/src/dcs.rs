@@ -84,7 +84,7 @@ impl Default for DcsFfb {
 
 /// DirectInput units to −1…1.
 fn di(v: f64) -> f64 {
-    (v / 10000.0).min(1.0).max(-1.0)
+    crate::v2::clamp(v / 10000.0, -1.0, 1.0)
 }
 
 impl DcsFfb {
@@ -124,7 +124,7 @@ impl DcsFfb {
             FfbOp::Effect { id, dur, gain, dir, axes, delay } => {
                 let Some(e) = self.effects.get_mut(id) else { return };
                 e.duration = if *dur < 0.0 || *dur >= 65535.0 { None } else { Some(dur / 1000.0) };
-                e.gain = match gain { None => 1.0, Some(g) => (g / 255.0).min(1.0).max(0.0) };
+                e.gain = match gain { None => 1.0, Some(g) => crate::v2::clamp(g / 255.0, 0.0, 1.0) };
                 e.dir = dir / 100.0;
                 e.axes = *axes;
                 e.delay = delay / 1000.0;
@@ -204,7 +204,7 @@ impl DcsFfb {
                 // enable/disable: Trim never turns the AB6's actuators off (it takes the base's own spring with them)
                 DeviceCmd::Enable | DeviceCmd::Disable | DeviceCmd::Other(_) => {}
             },
-            FfbOp::Gain(gain) => self.device_gain = (gain / 255.0).min(1.0).max(0.0),
+            FfbOp::Gain(gain) => self.device_gain = crate::v2::clamp(gain / 255.0, 0.0, 1.0),
             FfbOp::Heartbeat | FfbOp::Unknown(_) => {} // only refreshes last_line
         }
     }
@@ -257,7 +257,7 @@ fn value(e: &Effect, t: f64, pos: V2, vel: V2, acc: V2) -> V2 {
                     Kind::Spring => pos.get(axis),
                     Kind::Damper => vel.get(axis) / 4.0, // ~4 travel/s counts as full speed
                     Kind::Inertia => acc.get(axis) / 40.0,
-                    _ => (vel.get(axis) / 0.15).min(1.0).max(-1.0), // friction: soft sign of the speed
+                    _ => crate::v2::clamp(vel.get(axis) / 0.15, -1.0, 1.0), // friction: soft sign of the speed
                 };
                 let d = m - c.cp;
                 let mut f = 0.0;

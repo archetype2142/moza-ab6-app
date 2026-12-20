@@ -339,6 +339,7 @@ impl Loop {
                 Note::AircraftTitle(_) => {} // the link's telemetry already picked the profile
                 Note::TookControl => notes.push("You have control. Fly it out from here.".to_string()),
                 Note::ShakeGuard => crate::log("feel: shake guard cut the force"),
+                Note::NonFinite(what) => crate::log(&format!("feel: non-finite numbers zeroed ({what})")),
                 Note::DemoStopped => notes.push(
                     "Stopped: the stick started to oscillate, so Trim cut the force. Press Start to try again.".to_string(),
                 ),
