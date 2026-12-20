@@ -1,0 +1,8 @@
+[package]
+name = "trim-feel"
+description = "Trim's force engine, ported line by line from the Mac app's Swift (pure: no I/O, no clocks, no threads)"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde = { workspace = true }

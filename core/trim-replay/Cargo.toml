@@ -1,0 +1,10 @@
+[package]
+name = "trim-replay"
+description = "Recorded flights (JSONL), replay through trim-feel, and golden comparison"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+trim-feel = { path = "../trim-feel" }
+serde = { workspace = true }
+serde_json = { workspace = true }
