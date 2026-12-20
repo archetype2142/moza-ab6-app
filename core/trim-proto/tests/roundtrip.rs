@@ -303,3 +303,62 @@ fn simdata_serde_is_the_wire_object() {
     let back: SimData = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
     assert_eq!(back, d);
 }
+
+/// Real lines from the PC's agent.log (DCS, Su-25T, 2026-12-20).
+#[test]
+fn real_dcs_ffb_lines() {
+    let ops: Vec<FfbOp> = samples("real-dcs-ffb.txt")
+        .iter()
+        .flat_map(|d| d.split(|&b| b == b'\n').map(decode_packet).collect::<Vec<_>>())
+        .map(|msgs| {
+            assert_eq!(msgs.len(), 1, "each real line is one message");
+            match msgs.into_iter().next().unwrap() {
+                Message::Ffb(op) => op,
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(ops.len(), 16);
+    round_trip(&ops.iter().cloned().map(Message::Ffb).collect::<Vec<_>>());
+    assert_eq!(ops[0], FfbOp::Device(DeviceCmd::Reset));
+    assert_eq!(ops[3], FfbOp::New { id: 1, kind: Some(EffectKind::Spring) });
+    assert_eq!(ops[5], FfbOp::Effect { id: 1, dur: -1.0, gain: Some(255.0), dir: 8999.0, axes: 3, delay: 0.0 });
+    assert_eq!(
+        ops[11],
+        FfbOp::Condition {
+            id: 1,
+            axis: 1,
+            cp: -2500.0,
+            pos: 9900.0,
+            neg: 9900.0,
+            psat: Some(10000.0),
+            nsat: Some(10000.0),
+            dead: 0.0
+        }
+    );
+    assert_eq!(ops[13], FfbOp::Periodic { id: 3, mag: 2383.0, offset: 0.0, phase: 0.0, period: 83.0 });
+    assert_eq!(ops[14], FfbOp::Effect { id: 3, dur: -1.0, gain: Some(127.0), dir: 15820.0, axes: 3, delay: 0.0 });
+    assert_eq!(ops[15], FfbOp::Stop { id: 3 });
+}
+
+/// The real sim object TrimExport.lua sent (agent.log), as the agent forwards it with "src":"dcs".
+#[test]
+fn real_dcs_sim_object() {
+    let text = std::fs::read_to_string(format!("{}/tests/samples/real-dcs-sim.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let obj = text.lines().find(|l| l.starts_with('{')).unwrap();
+    let packet = format!(r#"{{"n":1,"s":42,"sim":{obj},"src":"dcs"}}"#);
+    let msgs = decode_packet(packet.as_bytes());
+    round_trip(&msgs);
+    let s = &telemetry(&msgs[0]).sim;
+    assert!(s.is_dcs());
+    assert_eq!(s.title, "Su-25T");
+    assert_eq!(s.ias, 257.0165);
+    assert_eq!(s.pitch, -6.6059);
+    assert_eq!(s.g, 0.9932);
+    assert_eq!((s.ax, s.ay, s.az), (0.0, -0.2197, 3.7538));
+    assert_eq!(s.hdg_true, Some(336.9519));
+    assert_eq!(s.lat, Some(42.115998));
+    assert!(!s.on_ground && !s.gear_down && !s.menu);
+    assert_eq!(s.flying, Some(true));
+    assert_eq!(s.n1, 88.4683);
+}

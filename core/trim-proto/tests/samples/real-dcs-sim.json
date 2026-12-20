@@ -1,0 +1,2 @@
+# real: the verbatim sim object from the DCS relay session's dcs-telemetry.txt (agent.log 18:18:18, Su-25T).
+{"agl":2600.508,"ail":0,"alt":2608.8386,"aoa":0,"ax":0,"ay":-0.2197,"az":3.7538,"bank":0,"elev":0,"flaps":0,"flying":true,"g":0.9932,"gear":0,"gear_pct":0,"gnd":false,"gs":269.9784,"hdg":330.834,"hdg_t":336.9519,"ias":257.0165,"lat":42.115998,"lon":41.674264,"n1":88.4683,"pitch":-6.6059,"tas":269.9784,"title":"Su-25T","vs":0}

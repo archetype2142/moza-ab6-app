@@ -39,6 +39,8 @@ final class DCSForce: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    /// Every line as it arrived (the flight recorder). Called on the receive thread.
+    var onLine: (([String: Any]) -> Void)?
     private var effects: [Int: Effect] = [:]
     private var deviceGain = 1.0
     private var paused = false
@@ -74,6 +76,7 @@ final class DCSForce: @unchecked Sendable {
                 // one datagram may carry several lines
                 for line in Data(buf[0..<n]).split(separator: UInt8(ascii: "\n")) {
                     guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                    self?.onLine?(o)
                     self?.apply(o)
                 }
             }

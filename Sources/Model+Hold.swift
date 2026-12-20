@@ -92,6 +92,7 @@ extension AppModel {
         f *= h.envelope
         hf *= h.envelope
 
+        recordTick(now: now, dt: dt, pos: pos, sim: simForce, dcs: dcs, out: f, hold: hf, envelope: h.envelope)
         if h.envelope > 0 {
             ffb.stream(x: f.x, y: f.y, holdX: hf.x, holdY: hf.y)
             h.streaming = true

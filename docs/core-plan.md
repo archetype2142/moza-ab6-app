@@ -48,6 +48,15 @@ How it runs:
   - games `{"games":[{id,name,installed,running,starting,via}],"s":…}` → 47615
 - `decode_packet(&[u8]) -> Vec<Message>` and `encode(&Message) -> Vec<u8>`, with round-trip tests built from real
   captured packets (ask the user's PC session for samples; never invent field names).
+- As built (core/proto-link): `SimData` field names are SimLink.swift's property names in snake_case (`stall_aoa`,
+  `on_ground`, `ground_kt`…; the wire key is noted on each field). Types and missing-key defaults are **Swift's**,
+  not "Option for everything": a plain number reads 0 when missing (`g` reads 1), a flag false, and only the
+  fields Swift keeps optional (flight deck, cockpit switches) are `Option`. This keeps the feel port 1:1 with
+  Swift. `serde` (de)serializes `SimData` as the wire's `"sim"` object.
+- `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
+  `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbOp)`.
+  One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines). `FfbOp` ignores the relay's
+  extra `"type"`/`"raw"` keys, as DCSForce.swift does. JSON output keeps key order (serde_json `preserve_order`).
 
 ### trim-feel (the heart; pure functions, deterministic)
 ```rust
@@ -97,6 +106,9 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   `trim-sims::dcs`: UDP listener for the Export.lua packet (docs/dcs-contract.md §1).
 - `trim-link::{Local, Remote}` both implement `Link { fn poll(&mut self) -> Vec<Message>; fn send(&mut self, m: Message) }`.
   Remote binds today's 47615/47617 and sends to 47616.
+- As built: `trim-sims::Sim { poll, event }`, `trim_sims::all()` (DCS on 47619, plus MSFS on Windows),
+  `set_joy`, `set_logger`. `trim_link::Ingest` does SimLink.swift's duplicate drop (session/seq) and route keeping
+  for both links, so `poll` hands out ready-to-use telemetry. `Remote::bind_ports(RemotePorts{..})` is for tests.
 
 ### trim-core
 - Owns the loop: ~1 kHz HID read thread, the feel tick at the HID rate capped to ~250 Hz, the link, a settings store
