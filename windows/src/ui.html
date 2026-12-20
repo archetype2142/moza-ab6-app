@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trim</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0b0d10; --panel:#14181d; --line:#232a32; --text:#e8edf2; --dim:#8a96a3; --cyan:#35d0f5; --green:#3ddc84; --amber:#ffb020; --red:#ff4d4d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  main { padding: 14px; display:grid; gap: 12px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  h2 { margin:0 0 8px; font-size:12px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
+  .links { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+  .link { display:flex; gap:8px; align-items:flex-start; }
+  .dot { width:9px; height:9px; border-radius:50%; margin-top:5px; flex:none; background:#444; }
+  .ok { background:var(--green); } .warn { background:var(--amber); } .bad { background:var(--red); }
+  .link b { display:block; font-weight:600; } .link span { color:var(--dim); font-size:12px; }
+  button { font: inherit; color:var(--text); background:#1f262e; border:1px solid #2e3843; border-radius:8px; padding:8px 14px; cursor:pointer; }
+  button:hover { background:#27303a; }
+  #stop { background:#5a1414; border-color:#8a2020; font-weight:700; flex:1; padding:12px; font-size:16px; }
+  #stop.resume { background:#14432a; border-color:#1f6b42; }
+  .hint { color:var(--dim); font-size:12px; }
+  .num { font-variant-numeric: tabular-nums; }
+  select { font:inherit; color:var(--text); background:#1f262e; border:1px solid #2e3843; border-radius:8px; padding:7px; width:100%; }
+  .slider { display:grid; grid-template-columns: 150px 1fr 44px; gap:8px; align-items:center; margin:5px 0; }
+  .slider label { color:var(--dim); }
+  input[type=range] { width:100%; accent-color: var(--cyan); }
+  .val { color:var(--cyan); text-align:right; }
+  .bars { display:grid; grid-template-columns: 70px 1fr; gap:6px 8px; align-items:center; }
+  .bar { position:relative; height:10px; background:#0e1114; border:1px solid var(--line); border-radius:5px; overflow:hidden; }
+  .bar i { position:absolute; top:0; bottom:0; background:var(--cyan); }
+  .bar .mid { position:absolute; left:50%; top:0; bottom:0; width:1px; background:#3a4450; }
+  .note { color:var(--amber); }
+  .toggles { display:flex; gap:18px; margin-top:8px; }
+  .toggles label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <button id="stop">Stop force</button>
+  </div>
+  <div class="hint" id="stophint">Ctrl+. stops all force from anywhere, even inside MSFS.</div>
+
+  <section class="panel">
+    <h2>Status</h2>
+    <div class="links">
+      <div class="link"><div class="dot" id="d-base"></div><div><b>Base</b><span id="t-base">–</span></div></div>
+      <div class="link"><div class="dot" id="d-sim"></div><div><b>MSFS</b><span id="t-sim">–</span></div></div>
+      <div class="link"><div class="dot" id="d-force"></div><div><b>Force</b><span id="t-force">–</span></div></div>
+    </div>
+    <div class="note" id="note" style="margin-top:8px"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Stick and force</h2>
+    <div class="bars">
+      <span class="hint">Stick X</span><div class="bar"><div class="mid"></div><i id="b-sx"></i></div>
+      <span class="hint">Stick Y</span><div class="bar"><div class="mid"></div><i id="b-sy"></i></div>
+      <span class="hint">Push X</span><div class="bar"><div class="mid"></div><i id="b-fx"></i></div>
+      <span class="hint">Push Y</span><div class="bar"><div class="mid"></div><i id="b-fy"></i></div>
+    </div>
+    <div class="slider" style="margin-top:10px">
+      <label for="strength">Strength</label><input type="range" id="strength" min="0" max="100"><span class="val num" id="v-strength">–</span>
+    </div>
+    <div class="toggles">
+      <label><input type="checkbox" id="feel_sim"> Feel the sim</label>
+      <label><input type="checkbox" id="ap_moves_stick"> Autopilot moves the stick</label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Aircraft profile</h2>
+    <select id="profile"></select>
+    <div class="hint" id="pdetail" style="margin:6px 0 8px"></div>
+    <div id="feel"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="reset">Reset this profile</button>
+      <span class="hint" id="ptuned"></span>
+    </div>
+  </section>
+
+  <div class="row" style="justify-content:space-between">
+    <span class="hint">Bind the stick in MSFS: Controls → MOZA AB6. Trim only pushes the motors.</span>
+    <button id="quit">Quit Trim</button>
+  </div>
+</main>
+<script>
+const KNOBS = [
+  ["centring", "Centring"], ["speed_weight", "Weight with speed"], ["g_weight", "Weight with G"],
+  ["roll_share", "Roll share"], ["turbulence", "Turbulence"], ["buffet", "Stall buffet"],
+  ["ground", "Runway and touchdown"], ["engine", "Engine"], ["systems", "Gear and flaps"],
+];
+const $ = id => document.getElementById(id);
+const cmd = c => fetch("/cmd", { method: "POST", body: JSON.stringify(c) }).then(() => poll());
+let dragging = null, built = false;
+
+function bar(el, v) {
+  v = Math.max(-1, Math.min(1, v || 0));
+  el.style.left = (v < 0 ? 50 + v * 50 : 50) + "%";
+  el.style.width = Math.abs(v) * 50 + "%";
+}
+function dot(el, cls) { el.className = "dot " + (cls || ""); }
+
+function build(list) {
+  $("profile").innerHTML = list.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+  $("feel").innerHTML = KNOBS.map(([k, n]) =>
+    `<div class="slider"><label for="f-${k}">${n}</label><input type="range" id="f-${k}" min="0" max="100"><span class="val num" id="v-${k}"></span></div>`).join("");
+  for (const [k] of KNOBS) {
+    const el = $("f-" + k);
+    el.oninput = () => { dragging = k; $("v-" + k).textContent = el.value; };
+    el.onchange = () => { cmd({ cmd: "feel", key: k, v: el.value / 100 }); dragging = null; };
+  }
+  built = true;
+}
+
+async function poll() {
+  let s;
+  try { s = await (await fetch("/state")).json(); }
+  catch { dot($("d-base"), "bad"); $("t-base").textContent = "Trim isn't running"; return; }
+  if (!built) build(s.profile.list);
+
+  // base
+  const b = s.base;
+  dot($("d-base"), b.connected ? (b.reports_per_s > 100 ? "ok" : "warn") : "bad");
+  $("t-base").textContent = b.connected ? `${b.name}, ${Math.round(b.reports_per_s)}/s` : "Not plugged in";
+  // sim
+  const m = s.sim, fresh = m.age != null && m.age < 0.6;
+  dot($("d-sim"), fresh ? "ok" : m.status && m.status !== "MSFS isn't running" ? "warn" : "bad");
+  $("t-sim").textContent = fresh ? (m.title || "Connected") + (m.ias != null ? ` · ${Math.round(m.ias)} kt` : "") : (m.status || "–");
+  // force
+  const f = s.force, r = f.readout;
+  let fcls = "bad", ftxt = "Off";
+  if (f.stopped) { fcls = "bad"; ftxt = "Stopped"; }
+  else if (r.live && r.envelope > 0.99) { fcls = "ok"; ftxt = r.ap_flying ? "On · autopilot flying" : "On"; }
+  else if (r.live) { fcls = "warn"; ftxt = "Ramping in"; }
+  else { fcls = ""; ftxt = r.why_not || "Waiting"; }
+  if (f.ffb.error && f.ffb.failures > 0) { fcls = "bad"; ftxt = f.ffb.error; }
+  dot($("d-force"), fcls); $("t-force").textContent = ftxt;
+  $("note").textContent = r.note || "";
+
+  $("stop").textContent = f.stopped ? "Resume force" : "Stop force";
+  $("stop").className = f.stopped ? "resume" : "";
+  $("stophint").textContent = f.stopped ? "Force is stopped. Resume brings it back gently." : "Ctrl+. stops all force from anywhere, even inside MSFS.";
+
+  bar($("b-sx"), b.axes ? b.axes[0] : 0); bar($("b-sy"), b.axes ? b.axes[1] : 0);
+  bar($("b-fx"), r.force ? r.force[0] : 0); bar($("b-fy"), r.force ? r.force[1] : 0);
+  if (dragging !== "strength") { $("strength").value = Math.round(f.strength * 100); $("v-strength").textContent = Math.round(f.strength * 100); }
+  $("feel_sim").checked = f.feel_sim; $("ap_moves_stick").checked = f.ap_moves_stick;
+
+  // profile
+  const p = s.profile;
+  if (document.activeElement !== $("profile")) $("profile").value = p.id;
+  $("pdetail").textContent = p.detail;
+  $("ptuned").textContent = p.tuned ? "Tuned by you" : (p.picked ? "Picked by hand" : "Picked from the aircraft");
+  for (const [k] of KNOBS) {
+    if (dragging === k) continue;
+    $("f-" + k).value = Math.round(p.feel[k] * 100); $("v-" + k).textContent = Math.round(p.feel[k] * 100);
+  }
+}
+
+$("stop").onclick = () => cmd({ cmd: $("stop").classList.contains("resume") ? "resume" : "stop" });
+$("strength").oninput = () => { dragging = "strength"; $("v-strength").textContent = $("strength").value; };
+$("strength").onchange = () => { cmd({ cmd: "strength", v: $("strength").value / 100 }); dragging = null; };
+$("feel_sim").onchange = () => cmd({ cmd: "toggle", key: "feel_sim" });
+$("ap_moves_stick").onchange = () => cmd({ cmd: "toggle", key: "ap_moves_stick" });
+$("profile").onchange = () => cmd({ cmd: "profile", id: $("profile").value });
+$("reset").onclick = () => cmd({ cmd: "reset_feel" });
+$("quit").onclick = () => { if (confirm("Quit Trim? Force stops.")) cmd({ cmd: "quit" }).then(() => window.close()); };
+document.addEventListener("keydown", e => { if (e.ctrlKey && e.key === ".") cmd({ cmd: "stop" }); });
+poll(); setInterval(poll, 100);
+</script>
+</body>
+</html>
