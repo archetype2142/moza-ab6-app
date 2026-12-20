@@ -186,6 +186,13 @@ const DATUMS: &[(&str, &str, &str)] = &[
     ("IS GEAR RETRACTABLE", "bool", "gear_retract"),
     ("ENGINE TYPE", "enum", "eng_type"),
     ("ELECTRICAL MAIN BUS VOLTAGE", "volts", "volts"),
+    // for trim-feel's effects (brake shudder, rate damping, nosewheel shimmy): raw values, MSFS's signs
+    ("BRAKE LEFT POSITION", "percent over 100", "brake_l"),
+    ("BRAKE RIGHT POSITION", "percent over 100", "brake_r"),
+    ("ROTATION VELOCITY BODY X", "degrees per second", "rot_x"),
+    ("ROTATION VELOCITY BODY Y", "degrees per second", "rot_y"),
+    ("ROTATION VELOCITY BODY Z", "degrees per second", "rot_z"),
+    ("GEAR IS ON GROUND:0", "bool", "nose_gnd"),
     // each engine, gathered into "eng": [{...}] up to NUMBER OF ENGINES (engine 1 also keeps the plain keys above)
     ("NUMBER OF ENGINES", "number", "n_eng"),
     ("GENERAL ENG RPM:1", "rpm", "e1_rpm"),

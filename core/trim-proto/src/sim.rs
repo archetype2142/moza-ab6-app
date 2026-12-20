@@ -198,6 +198,21 @@ pub struct SimData {
     pub joy: String,
     /// In flight (true) or in the menus (false); None until the PC has said.
     pub flying: Option<bool>,
+    // Trim-core additions for trim-feel (SimLink.swift doesn't read these). Raw MSFS values and signs, None when
+    // the PC doesn't send them.
+    /// `brake_l`: BRAKE LEFT POSITION, 0–1 (percent over 100).
+    pub brake_left: Option<f64>,
+    /// `brake_r`: BRAKE RIGHT POSITION, 0–1 (percent over 100).
+    pub brake_right: Option<f64>,
+    /// `rot_x`: ROTATION VELOCITY BODY X (pitch rate), degrees per second, MSFS's sign.
+    pub rot_x: Option<f64>,
+    /// `rot_y`: ROTATION VELOCITY BODY Y (yaw rate), degrees per second, MSFS's sign.
+    pub rot_y: Option<f64>,
+    /// `rot_z`: ROTATION VELOCITY BODY Z (roll rate), degrees per second, MSFS's sign.
+    pub rot_z: Option<f64>,
+    /// `nose_gnd`: GEAR IS ON GROUND:0, the centre gear. On a tricycle that's the nosewheel; on a taildragger
+    /// it should be the tailwheel (not yet checked live).
+    pub nose_on_ground: Option<bool>,
     /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
     /// of those that are. Ignored by `==`.
     pub extra: crate::Extra,
@@ -313,6 +328,12 @@ impl Default for SimData {
             bus_volts: None,
             joy: String::new(),
             flying: None,
+            brake_left: None,
+            brake_right: None,
+            rot_x: None,
+            rot_y: None,
+            rot_z: None,
+            nose_on_ground: None,
             extra: crate::Extra::default(),
         }
     }
