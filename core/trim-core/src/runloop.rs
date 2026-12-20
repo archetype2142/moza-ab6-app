@@ -334,6 +334,7 @@ impl Loop {
                 ignition: c.ignition,
                 reset: c.reset,
                 stick: s.raw_xy,
+                shake: c.shake,
             });
             let demo = if drive.is_some() { None } else { demo };
             let profile = crate::aircraft::feel_for(&s.settings, &s.settings.aircraft);

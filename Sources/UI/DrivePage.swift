@@ -226,6 +226,14 @@ struct DrivePage: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     SectionLabel(text: "Through the lever")
+                    HStack(spacing: 12) {
+                        Slider(value: Binding(get: { drv.shake }, set: { drv.shake = $0 }), in: 0...2)
+                            .tint(Theme.live)
+                            .accessibilityLabel("Shake strength")
+                        Text("\(Int((drv.shake * 100).rounded()))%")
+                            .font(Theme.mono(12, .semibold)).foregroundStyle(Theme.ink)
+                            .frame(width: 44, alignment: .trailing)
+                    }
                     Text(feelNote)
                         .font(.system(size: 11.5)).foregroundStyle(Theme.ink3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -254,7 +262,7 @@ struct DrivePage: View {
     private var feelNote: String {
         let pct = Int((model.feel.strength * 100).rounded())
         if !model.forceOn && !drv.running { return "The engine's shake, the road, the limiter and every gear going in come up through the lever, at Trim effects strength (\(pct)%)." }
-        return "Engine, road, limiter and gear changes come up through the lever at Trim effects strength (\(pct)%, on the Force page). The base's own gates stay in charge of where the lever goes."
+        return "Engine, road, limiter, a gear going in, a rough shift's lurch and lugging come up through the lever, scaled by this and by Trim effects (\(pct)%, on the Force page). It's all shake around the middle: the base's own gates stay in charge of where the lever goes."
     }
 
     private func stat(_ name: String, _ v: Double?) -> some View {

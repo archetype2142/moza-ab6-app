@@ -4,9 +4,9 @@
 //! From giantorth/AZOM `docs/protocol/devices/ab9-shifter.md` (verified by owners on AB9s, "the same" on the AB6):
 //! the gear is a held HID button, B00 = reverse, B01…B08 = gears 1…8, B12 = sequential push (down), B13 = pull
 //! (up); no gear button held is neutral, and the button map doesn't change with the layout. The layout only
-//! decides where each gear sits. The doc gives one gate drawing, 5+R layout 2 on firmware 1.1.6.2 and later (R 2 4
-//! over 1 3 5); every other drawing here is the usual pattern for its name, marked as such until the driver's own
-//! shifting fills in where each gear really is.
+//! decides where each gear sits. The gates are AZOM's `Devices/Ab9GateLayouts.cs` (49097ba, 2026-11-18), drawn to
+//! match PitHouse's layout icons, with its one firmware variant: 5+R layout 2 is R 2 4 over 1 3 5 from 1.1.6.2.
+//! In shifter mode the AB6 reports no lever position (X and Y sit at centre), only the gear.
 
 use crate::types::StickState;
 use serde::{Deserialize, Serialize};
@@ -48,8 +48,7 @@ pub struct Slot {
     pub y: f64,
 }
 
-/// The usual pattern for a layout's name, and whether a source vouches for it (only 5+R layout 2 on newer
-/// firmware does).
+/// The gate for a layout (PitHouse's, via AZOM), and whether a source vouches for it (all H-patterns do).
 pub fn nominal(layout: i32, firmware: &str) -> (Vec<Slot>, bool) {
     // columns of (top, bottom): Some(gear)
     type Col = (Option<i8>, Option<i8>);
@@ -57,16 +56,16 @@ pub fn nominal(layout: i32, firmware: &str) -> (Vec<Slot>, bool) {
     let g = |n: i8| Some(n);
     let new_fw = firmware_at_least(firmware, [1, 1, 6, 2]);
     let (cols, vouched): (Vec<Col>, bool) = match layout {
-        0 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), r)], false),
+        0 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), r)], true),
         1 if new_fw => (vec![(r, g(1)), (g(2), g(3)), (g(4), g(5))], true),
         1 => (vec![(g(1), g(2)), (g(3), g(4)), (r, g(5))], true),
-        2 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), None)], false),
-        3 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6))], false),
-        4 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (r, None)], false),
-        5 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (None, r)], false),
-        6 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), r)], false),
-        7 => (vec![(r, g(1)), (g(2), g(3)), (g(4), g(5)), (g(6), g(7))], false),
-        8 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), g(8))], false),
+        2 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), None)], true),
+        3 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6))], true),
+        4 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (None, r)], true),
+        5 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (r, None)], true),
+        6 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), r)], true),
+        7 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (r, g(7))], true),
+        8 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), g(8))], true),
         _ => {
             // sequential: pull (back) for up, push (forward) for down
             return (vec![Slot { gear: 1, x: 0.0, y: 0.6 }, Slot { gear: -1, x: 0.0, y: -0.6 }], false);
@@ -185,6 +184,14 @@ mod tests {
             want.sort();
             assert_eq!(got, want, "layout {l}");
         }
+    }
+
+    #[test]
+    fn six_plus_r_has_reverse_where_pithouse_draws_it() {
+        let r = |l| nominal(l, "1.1.10.2").0.into_iter().find(|s| s.gear == -1).unwrap();
+        assert!(r(4).y > 0.0 && r(4).x > 0.0, "6+R layout 1: R bottom right");
+        assert!(r(5).y < 0.0 && r(5).x > 0.0, "6+R layout 2: R top right");
+        assert!(r(7).y < 0.0 && r(7).x > 0.0, "7+R layout 2: R top right, 7 under it");
     }
 
     #[test]

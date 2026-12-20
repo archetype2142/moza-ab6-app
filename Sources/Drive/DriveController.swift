@@ -18,6 +18,10 @@ final class DriveController {
     var throttleSource = ThrottleSource(rawValue: UserDefaults.standard.string(forKey: "trim.driveThrottle") ?? "") ?? .keys {
         didSet { UserDefaults.standard.set(throttleSource.rawValue, forKey: "trim.driveThrottle") }
     }
+    /// How hard the lever shakes, 0…2.
+    var shake = UserDefaults.standard.object(forKey: "trim.driveShake") as? Double ?? 1 {
+        didSet { UserDefaults.standard.set(shake, forKey: "trim.driveShake") }
+    }
     var soundOn = UserDefaults.standard.object(forKey: "trim.driveSound") as? Bool ?? true {
         didSet { UserDefaults.standard.set(soundOn, forKey: "trim.driveSound") }
     }
@@ -78,7 +82,7 @@ final class DriveController {
         brake = ease(brake, brakeKey, up: 4, down: 8)
         clutch = ease(clutch, clutchKey, up: 9, down: 3.2) // down fast, let it out slower
         model.bridge.send(.drive(controls: DriveControls(
-            throttle: throttle, brake: brake, clutch: clutch, autoClutch: autoClutch, ignition: ignition, reset: reset)))
+            throttle: throttle, brake: brake, clutch: clutch, autoClutch: autoClutch, ignition: ignition, reset: reset, shake: shake)))
         if soundOn, let d = model.drive {
             audio.set(.init(on: true, rpm: d.rpm, throttle: d.throttle, running: d.engineOn || d.cranking,
                             limiter: d.limiter, grinding: d.grinding, speed: d.speedKmh / 3.6))

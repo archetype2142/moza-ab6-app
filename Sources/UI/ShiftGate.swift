@@ -73,6 +73,8 @@ struct ShiftGate: View {
             c.stroke(p, with: .color(plate), style: gateStroke)
             label(&c, "−", at: pt(0, -0.78), size: compact ? 13 : 17, color: Theme.ink3)
             label(&c, "+", at: pt(0, 0.78), size: compact ? 13 : 17, color: Theme.ink3)
+            label(&c, "push", at: pt(-0.3, -0.62), size: compact ? 9 : 11, color: Theme.ink4)
+            label(&c, "pull", at: pt(-0.3, 0.62), size: compact ? 9 : 11, color: Theme.ink4)
             label(&c, gearLabel(Int(shifter.gear)), at: pt(0.45, 0), size: compact ? 26 : 44, color: Theme.live, weight: .semibold)
         } else if !slots.isEmpty {
             // the neutral rail, between the top and bottom rows, and a channel from it to each slot
@@ -165,9 +167,6 @@ struct ShifterPanel: View {
         if shifter.sequential {
             return "Push forward to shift down, pull back to shift up. The base sends each as a button press."
         }
-        let pattern = shifter.patternVouched
-            ? "MOZA's drawing for this layout and firmware."
-            : "The usual pattern for this layout's name; MOZA hasn't published its drawing."
-        return "The gear lights up as the base reports it. \(pattern)"
+        return "The gate as MOZA's PitHouse draws this layout. The gear lights up as the base reports it: in shifter mode the base sends only the gear, not where the lever is."
     }
 }

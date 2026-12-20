@@ -214,6 +214,8 @@ record! {
         /// Count up to turn the key, and to put the car back at rest.
         pub ignition: u32,
         pub reset: u32,
+        /// How hard the lever shakes, 0…2 (1 as made).
+        pub shake: f64,
     }
 
     /// The Drive car, for the screen.
