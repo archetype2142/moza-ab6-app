@@ -104,7 +104,7 @@ struct SimSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             toggle("Send this stick to the PC", "MSFS sees it as a joystick: vJoy if it's installed on the PC, else an Xbox pad.",
                    $model.sendStick)
-            toggle("Mini stick acts as a hat", "The POV mini stick also works the joystick's hat on the PC, in eight directions. DCS's hat trims and MSFS's hat view pan use it.",
+            toggle("Mini stick acts as a hat", "The POV mini stick also works the joystick's hat on the PC: up, right, down, left. DCS's hat trims and MSFS's hat view pan use it.",
                    $model.thumbAsHat)
             if let d = link.live ? link.shown : nil, model.sendStick, link.pcStick != "" {
                 let mine = simd_length(SIMD2(model.state.normalized(0), model.state.normalized(1)))

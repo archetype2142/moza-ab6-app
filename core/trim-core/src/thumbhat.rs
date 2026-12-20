@@ -1,31 +1,32 @@
-//! "Mini stick acts as a hat" (the Swift app's StickLink.thumbHat, swift-only 4234f30). The MHG's POV mini stick
+//! "Mini stick acts as a hat" (the Swift app's StickLink.thumbHat, swift-only 8ec898c). The MHG's POV mini stick
 //! is an analog thumbstick (axes 3 and 4, Rx/Ry), not a hat, so DCS's and MSFS's hat bindings (trim, view) never fire
-//! from it. With the setting on, it also drives the hat the PC sees: 8 directions, "h" 0 = up then clockwise
-//! (joy_win.rs: vJoy's POV = h × 45°). It engages past 60% of its travel and lets go under 40%; a held direction
-//! stays until the stick is 30° from its centre (not 22.5°), so the edge between two directions doesn't flicker.
+//! from it. With the setting on, it also drives the hat the PC sees, in four directions: the PC's vJoy hat is 4-way
+//! and rounds a diagonal to the next direction clockwise, so an 8-way hat would trim the wrong way. "h": 0 up,
+//! 2 right, 4 down, 6 left (joy_win.rs: POV = h × 45°). It engages past 60% of its travel and lets go under 40%; a
+//! held direction stays until the stick is 55° off it (not 45°), so the edge between two doesn't flicker.
 //!
-//! Signs: up = HIGH Ry, from the PC's labelled pass (only winmm's 6th axis moved: 65535 on up, 2 on down); right =
-//! high Rx is NOT measured yet. Flip a constant here if the PC's vJoy doesn't read 0/9000/18000/27000 for
-//! up/right/down/left.
+//! Signs measured on the PC, each direction moving only its own axis: up = Thumb Y at its minimum, right = Thumb X
+//! at its maximum.
 
-pub const UP_IS_LOW_Y: bool = false;
+pub const UP_IS_LOW_Y: bool = true;
 pub const RIGHT_IS_HIGH_X: bool = true;
 
 /// Past this much of its travel the mini stick engages a direction.
 pub const ENGAGE: f64 = 0.6;
 /// Under this it lets go.
 pub const RELEASE: f64 = 0.4;
-/// A held direction stays while the stick is within this many degrees of its centre.
-pub const HOLD_DEG: f64 = 30.0;
+/// A held direction stays while the stick is within this many degrees of it.
+pub const HOLD_DEG: f64 = 55.0;
 
 #[derive(Debug, Default)]
 pub struct ThumbHat {
-    /// The direction while it's acting as a hat (None: centred), kept between samples for the hysteresis.
+    /// The direction ("h": 0, 2, 4 or 6) while it's acting as a hat (None: centred), kept between samples for the
+    /// hysteresis.
     pub dir: Option<u8>,
 }
 
 impl ThumbHat {
-    /// The hat direction (0 up, clockwise to 7) from the mini stick's raw axes 3 and 4, or None while centred.
+    /// The hat ("h": 0 up, 2 right, 4 down, 6 left) from the mini stick's raw axes 3 and 4, or None while centred.
     pub fn hat(&mut self, rx: u16, ry: u16) -> Option<u8> {
         let mut x = (rx as f64 - 32768.0) / 32768.0;
         let mut y = (ry as f64 - 32768.0) / 32768.0;
@@ -50,7 +51,7 @@ impl ThumbHat {
                 return Some(d);
             }
         }
-        let dir = ((deg + 22.5) / 45.0) as u8 % 8;
+        let dir = (((deg + 45.0) / 90.0) as u8 % 4) * 2;
         self.dir = Some(dir);
         Some(dir)
     }
@@ -75,33 +76,35 @@ impl ThumbHat {
 mod tests {
     use super::*;
 
-    /// A point at `r` of the travel, `deg` clockwise from up, as raw axes (up = high Ry, right = high Rx).
+    /// A point at `r` of the travel, `deg` clockwise from up, as raw axes (up = LOW Thumb Y, right = high Thumb X).
     fn at(r: f64, deg: f64) -> (u16, u16) {
         let a = deg.to_radians();
         let x = 32768.0 + r * a.sin() * 32767.0;
-        let y = 32768.0 + r * a.cos() * 32767.0;
+        let y = 32768.0 - r * a.cos() * 32767.0;
         (x.round() as u16, y.round() as u16)
     }
 
+    fn fresh(r: f64, deg: f64) -> Option<u8> {
+        let (x, y) = at(r, deg);
+        ThumbHat::default().hat(x, y)
+    }
+
     #[test]
-    fn eight_sectors_up_then_clockwise() {
-        for (i, deg) in [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0].iter().enumerate() {
-            let mut t = ThumbHat::default();
-            let (x, y) = at(0.9, *deg);
-            assert_eq!(t.hat(x, y), Some(i as u8), "{deg}°");
-            // each sector reaches ±22.5° from its centre (fresh, nothing held)
-            let mut t = ThumbHat::default();
-            let (x, y) = at(0.9, deg + 20.0);
-            assert_eq!(t.hat(x, y), Some(i as u8), "{deg}° + 20°");
-            let mut t = ThumbHat::default();
-            let (x, y) = at(0.9, deg - 20.0 + 360.0);
-            assert_eq!(t.hat(x, y), Some(i as u8), "{deg}° - 20°");
+    fn four_ways_up_right_down_left() {
+        for (h, deg) in [(0u8, 0.0), (2, 90.0), (4, 180.0), (6, 270.0)] {
+            assert_eq!(fresh(0.9, deg), Some(h), "{deg}°");
+            // each reaches ±45° from its centre (fresh, nothing held)
+            assert_eq!(fresh(0.9, deg + 40.0), Some(h), "{deg}° + 40°");
+            assert_eq!(fresh(0.9, deg + 320.0), Some(h), "{deg}° - 40°");
         }
-        // the raw extremes: up is high Ry, right is high Rx
-        let mut t = ThumbHat::default();
-        assert_eq!(t.hat(32768, 65535), Some(0));
+        // never a diagonal: the PC's 4-way vJoy hat would round it clockwise
+        for deg in (0..360).step_by(5) {
+            assert!(matches!(fresh(0.9, deg as f64), Some(0 | 2 | 4 | 6)), "{deg}°");
+        }
+        // the raw extremes, as measured on the PC: up = Thumb Y at its minimum, right = Thumb X at its maximum
+        assert_eq!(ThumbHat::default().hat(32768, 0), Some(0));
         assert_eq!(ThumbHat::default().hat(65535, 32768), Some(2));
-        assert_eq!(ThumbHat::default().hat(32768, 0), Some(4));
+        assert_eq!(ThumbHat::default().hat(32768, 65535), Some(4));
         assert_eq!(ThumbHat::default().hat(0, 32768), Some(6));
     }
 
@@ -121,23 +124,25 @@ mod tests {
     }
 
     #[test]
-    fn a_held_direction_stays_until_30_degrees_off() {
+    fn a_held_direction_stays_until_55_degrees_off() {
         let mut t = ThumbHat::default();
         let (x, y) = at(0.9, 0.0);
         assert_eq!(t.hat(x, y), Some(0));
-        // 28° is past the 22.5° sector edge, but up is held until 30°
-        let (x, y) = at(0.9, 28.0);
+        // 52° is past the 45° edge, but up is held until 55°
+        let (x, y) = at(0.9, 52.0);
         assert_eq!(t.hat(x, y), Some(0));
+        let (x, y) = at(0.9, 58.0);
+        assert_eq!(t.hat(x, y), Some(2), "past 55°: right");
+        // and back: right is held until 55° from 90°, i.e. below 35°
+        let (x, y) = at(0.9, 38.0);
+        assert_eq!(t.hat(x, y), Some(2));
         let (x, y) = at(0.9, 32.0);
-        assert_eq!(t.hat(x, y), Some(1), "past 30°: up-right");
-        // and back: up-right is held until 30° from 45°, i.e. below 15°
-        let (x, y) = at(0.9, 17.0);
-        assert_eq!(t.hat(x, y), Some(1));
-        let (x, y) = at(0.9, 13.0);
         assert_eq!(t.hat(x, y), Some(0));
-        // across north: up held from the left side too (-28° = 332°)
-        let (x, y) = at(0.9, 332.0);
+        // across north: up held from the left side too (-52° = 308°)
+        let (x, y) = at(0.9, 308.0);
         assert_eq!(t.hat(x, y), Some(0));
+        let (x, y) = at(0.9, 302.0);
+        assert_eq!(t.hat(x, y), Some(6), "past 55° the other way: left");
     }
 
     #[test]

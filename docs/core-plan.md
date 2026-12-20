@@ -143,7 +143,7 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   - `mac_defaults()`: the settings as the Swift-only app's UserDefaults keys; the Mac app writes them back a second
     after each change (never in the fake-base copy), so a TRIM_CORE=0 build starts from today's settings. Sim-event
     bindings are left out (that app has none). `tools/check-mac-export.swift` decodes it with that app's own types.
-  - "Mini stick acts as a hat" (`thumbhat.rs`, from swift-only 4234f30; `Flag::ThumbAsHat`, `trim.thumbAsHat`, on by
+  - "Mini stick acts as a hat" (`thumbhat.rs`, from swift-only 8ec898c, 4-way: the PC's vJoy hat is; `Flag::ThumbAsHat`, `trim.thumbAsHat`, on by
     default): while the base's hat is centred, the stick frame's `h` comes from the mini stick (axes 3/4). Only the
     Remote link sends frames, so it matters on the Mac; on Windows DCS reads the MHG itself and the page has no toggle.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
