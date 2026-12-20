@@ -1,0 +1,28 @@
+# shaped (not a capture): lines as remote-desk host/src/ffb_win.rs builds them (with its extra "type" and "raw"
+# keys), values from the Su-25T session of 2026-12-20 (spring cp -2500 on axis 1, dir 8999; square period 83 ms
+# mag 2383; constant 10000; gain 255). Several lines in one datagram.
+{"t":"ffb","op":"device","cmd":"reset"}
+{"t":"ffb","op":"device","cmd":"stopall"}
+{"t":"ffb","op":"gain","gain":255}
+{"t":"ffb","op":"new","id":1,"type":"spring"}
+{"axes":3,"delay":0,"dir":8999,"dur":-1,"gain":255,"id":1,"op":"effect","raw":{"bits":4,"d1":8191,"d2":0,"polar":true},"t":"ffb","type":"spring"}
+{"axis":1,"cp":-2500,"dead":0,"id":1,"neg":6000,"nsat":10000,"op":"condition","pos":6000,"psat":10000,"t":"ffb","type":"spring"}
+{"t":"ffb","op":"new","id":3,"type":"square"}
+{"t":"ffb","op":"periodic","id":3,"type":"square","mag":2383,"offset":0,"phase":0,"period":83}
+{"t":"ffb","op":"envelope","id":3,"type":"square","attack":10000,"attack_ms":0,"fade":10000,"fade_ms":0}
+{"t":"ffb","op":"start","id":3,"type":"square","loops":1}
+{"t":"ffb","op":"solo","id":3,"type":"square","loops":1}
+{"t":"ffb","op":"stop","id":3,"type":"square","loops":1}
+{"t":"ffb","op":"constant","id":2,"type":"constant","mag":10000}
+{"t":"ffb","op":"ramp","id":4,"type":"ramp","start":0,"end":5000}
+{"t":"ffb","op":"free","id":3,"type":"square"}
+{"t":"ffb","op":"hb"}
+
+# docs/dcs-contract.md §2's examples where missing keys take defaults, plus lines Trim must tolerate
+{"t":"ffb","op":"effect","id":3,"dur":-1,"dir":9000,"axes":3,"delay":0}
+{"t":"ffb","op":"condition","id":3,"axis":0,"cp":0,"pos":6000,"neg":6000,"dead":0}
+{"t":"ffb","op":"start","id":3}
+{"t":"ffb","op":"device","cmd":"disable"}
+{"t":"ffb","op":"new","id":9,"type":"custom"}
+{"t":"ffb","op":"later"}
+{"t":"ffb","id":3}
