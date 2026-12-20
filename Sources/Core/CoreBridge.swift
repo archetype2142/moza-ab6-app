@@ -58,6 +58,9 @@ final class CoreBridge {
         }
         if d.object(forKey: "trim.simAPButton") != nil { out["trim.simAPButton"] = d.integer(forKey: "trim.simAPButton") }
         if d.object(forKey: "twistDeadzone") != nil { out["twistDeadzone"] = d.double(forKey: "twistDeadzone") }
+        if d.object(forKey: "trim.followSimTrimRatio") != nil {
+            out["trim.followSimTrimRatio"] = d.double(forKey: "trim.followSimTrimRatio")
+        }
         if let o = d.dictionary(forKey: "trim.baseOriginal") as? [String: Int] { out["trim.baseOriginal"] = o }
         guard !out.isEmpty, let data = try? JSONSerialization.data(withJSONObject: out) else { return nil }
         return String(data: data, encoding: .utf8)
@@ -115,6 +118,7 @@ final class CoreBridge {
         }
         if let n = o["trim.simAPButton"] as? Int { d.set(n, forKey: "trim.simAPButton") }
         if let x = o["twistDeadzone"] as? Double { d.set(x, forKey: "twistDeadzone") }
+        if let x = o["trim.followSimTrimRatio"] as? Double { d.set(x, forKey: "trim.followSimTrimRatio") }
         if let b = o["trim.baseOriginal"] as? [String: Int], !b.isEmpty { d.set(b, forKey: "trim.baseOriginal") }
     }
 
@@ -209,6 +213,7 @@ final class CoreBridge {
         m.update(\.sendStick, c.sendStick)
         m.update(\.thumbAsHat, c.thumbAsHat)
         m.update(\.followSimTrim, c.followSimTrim)
+        m.update(\.followSimTrimRatio, c.followSimTrimRatio)
         m.update(\.apMovesStick, c.apMovesStick)
         m.update(\.leversToSim, c.leversToSim)
         m.update(\.reverseSlider, c.reverseSlider)

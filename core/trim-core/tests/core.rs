@@ -41,6 +41,7 @@ const MAC: &str = r#"{
   "trim.reverseDial": 0,
   "trim.thumbAsHat": false,
   "trim.followSimTrim": false,
+  "trim.followSimTrimRatio": 0.2,
   "trim.simAPButton": 3,
   "trim.travel": "{\"left\":0.8,\"right\":0.9,\"forward\":0.73,\"back\":1}",
   "trim.baseOriginal": {"overall": 70, "spring": 50},
@@ -323,6 +324,9 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     assert!(!a.follow_sim_trim, "trim.followSimTrim imported");
     assert!(settings::import_mac(&serde_json::json!({})).follow_sim_trim, "on by default");
     assert_eq!(settings::export_mac(&a)["trim.followSimTrim"], serde_json::json!(false));
+    assert_eq!(a.follow_sim_trim_ratio, 0.2, "trim.followSimTrimRatio imported");
+    assert_eq!(settings::import_mac(&serde_json::json!({})).follow_sim_trim_ratio, 1.0, "Full by default");
+    assert_eq!(settings::export_mac(&a)["trim.followSimTrimRatio"], serde_json::json!(0.2));
     assert!(settings::import_mac(&serde_json::json!({})).thumb_as_hat, "on by default, as the Swift app");
     assert_eq!(settings::export_mac(&a)["trim.thumbAsHat"], serde_json::json!(false));
     let out = settings::export_mac(&a);

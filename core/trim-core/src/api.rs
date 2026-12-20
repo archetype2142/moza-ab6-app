@@ -205,6 +205,7 @@ record! {
         /// "Stick follows sim trim" (MSFS): the spring's centre moves with the sim's trim, and the stick goes to the
         /// PC measured from it (trimfollow.rs). On by default.
         pub follow_sim_trim: bool,
+        pub follow_sim_trim_ratio: f64,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -261,6 +262,8 @@ pub enum Command {
     ResetAircraftFeel,
     // ---- settings ----
     SetFlag { flag: Flag, on: bool },
+    /// "Stick follows sim trim": how much of the sim's trim, 0…1 (1 "Full", 0.2 MOZA's suggested "Custom").
+    SetFollowSimTrimRatio { ratio: f64 },
     SetSimApButton { button: Option<u8> },
     // ---- the base ----
     SetBase { param: BaseParam, value: i32 },

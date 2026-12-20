@@ -113,6 +113,11 @@ impl Inner {
                 aircraft::reset(&mut s.settings);
                 s.changed();
             }
+            Command::SetFollowSimTrimRatio { ratio } => {
+                let mut s = self.lock();
+                s.settings.follow_sim_trim_ratio = if ratio.is_finite() { ratio.clamp(0.0, 1.0) } else { 1.0 };
+                s.changed();
+            }
             Command::SetFlag { flag, on } => {
                 let mut s = self.lock();
                 let st = &mut s.settings;

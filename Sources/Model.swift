@@ -151,6 +151,10 @@ final class AppModel {
     var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
     /// The spring's centre moves with the sim's trim; the stick goes to the PC measured from it (trim-core trimfollow.rs).
     var followSimTrim = true { didSet { flag(.followSimTrim, followSimTrim, oldValue) } }
+    /// How much of the sim's trim the stick follows, 0…1 (1 "Full").
+    var followSimTrimRatio = 1.0 {
+        didSet { if !applying && followSimTrimRatio != oldValue { bridge.send(.setFollowSimTrimRatio(ratio: followSimTrimRatio)) } }
+    }
     var leversToSim = true { didSet { flag(.leversToSim, leversToSim, oldValue) } }
     var reverseSlider = false { didSet { flag(.reverseSlider, reverseSlider, oldValue) } }
     var reverseDial = true { didSet { flag(.reverseDial, reverseDial, oldValue) } }

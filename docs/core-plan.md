@@ -96,6 +96,13 @@ pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* Fo
 - Randomness (runway, engine roughness) comes from a seeded RNG, so replays are exact.
 - DCS FFB synthesis keeps its own small state machine (`DcsFfb`) fed `FfbOp`s, queried by `tick`.
 - `TravelLimits::shape` and the `TravelProbe` finder (a pure state machine trim-core drives) live here too.
+- Trim's own MSFS effects, beyond the Swift (core-feel, 2026-12-20, after comparing MOZA Cockpit's MSFS feel; live
+  MSFS only, never DCS). `SimFeel` knobs `trimPitch`, `trimRoll`, `droop`, `shaker`, `brakes`, `shimmy`, `rateDamping`
+  (missing = 0 = off; the built-in profiles and `profile::CLASSES` set them). `FeelInput::trim_follow` ("Stick follows
+  sim trim", with `trim_follow_ratio`: 1 = 1:1 with the trim in full-travel units, the default) moves the live spring's and the hold's centre with the sim's trim; the autopilot flying the stick wins over it; a pause glides it home; `FeelOutput::stick_centre` is that
+  centre, and the stick sender must send `stick − stick_centre`, or the sim counts the trim twice. Parts `controls`
+  (droop, rate damping), `shaker`, `wheels` (brake shudder, shimmy). Signs of trim and body rates are assumed
+  (`flight::TRIM_SIGN`, `RATE_SIGN`) until checked in MSFS.
 
 ### trim-base (all writes to the base go through here)
 ```rust
@@ -156,7 +163,9 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     frame's roll and pitch are sent measured from trim-feel's moved spring centre ([roll, pitch] in stick units, pitch
     + back), rate limited at 2.0/s (trim-feel glides at 1.4) and clamped; centre 0 sends today's bytes. Not while the AP centres the axes.
     The centre is trim-feel's `FeelOutput::stick_centre`; each side is stretched to the full range ((v − c)/(1 ∓ c)),
-    so full stick still reaches full deflection. The setting goes to trim-feel as `FeelInput::trim_follow`. On
+    so full stick still reaches full deflection. The setting goes to trim-feel as `FeelInput::trim_follow`, and "how much" (0…1,
+    default 1 = MOZA's Full; `trim.followSimTrimRatio`, `SetFollowSimTrimRatio`) as `trim_follow_ratio`. The sender
+    caps its centre at ±0.9 (the stretch divides by 1 ∓ c). On
     Windows the sims read the MHG directly, so nothing is sent and the trim can't be subtracted there.
   - The aircraft table is trim-feel's (`profile::PROFILES`, `CLASSES`, `OTHER`); `types::SimFeel` carries its 7 MSFS
     knobs (trimPitch, trimRoll, droop, shaker, brakes, shimmy, rateDamping; missing = 0 = off).

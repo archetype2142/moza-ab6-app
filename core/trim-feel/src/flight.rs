@@ -109,13 +109,16 @@ pub struct FlightIn<'a> {
     pub dcs_active: bool,
     /// "Stick follows sim trim": the live spring's centre follows the sim's elevator and aileron trim (MSFS only).
     pub trim_follow: bool,
+    /// Trim follow's ratio: 1 = the centre moves 1:1 with ELEVATOR/AILERON TRIM PCT in full-travel units (as MOZA's
+    /// firmware does on the AB6), 0.2 = a fifth of that. "Full" is 1, "Custom" any 0…1, "Off" is `trim_follow` false.
+    pub trim_follow_ratio: f64,
 }
 
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
 /// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
 pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
-/// Trim follow moves the stick's centre at most this far (like the autopilot's half travel).
-pub const TRIM_FOLLOW_CAP: f64 = 0.5;
+/// Trim follow moves the stick's centre at most this far: full travel (1:1 with a full trim).
+pub const TRIM_FOLLOW_CAP: f64 = 1.0;
 /// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
 pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
@@ -450,9 +453,12 @@ impl Flight {
     fn follow_msfs(&mut self, d: &SimData, dt: f64, k: f64, i: &FlightIn) {
         let f = i.profile;
         let msfs = d.source == Source::Msfs;
-        // trim follow: the sim's trim (−1…1) as a stick offset, capped, gliding like the trim hold
+        // trim follow: the sim's trim (−1…1) as a stick offset, 1:1 × the ratio × the profile's share (0 for a
+        // fly-by-wire stick), capped, gliding like the trim hold. A pause or the menus end live, and the centre
+        // glides home (`step`); it glides back out when flying resumes.
         let goal = if msfs && i.trim_follow {
-            V2::new(d.trim_aileron * TRIM_SIGN.x * f.trim_roll, d.trim_elevator * TRIM_SIGN.y * f.trim_pitch)
+            let r = clamp01(i.trim_follow_ratio);
+            V2::new(d.trim_aileron * TRIM_SIGN.x * f.trim_roll * r, d.trim_elevator * TRIM_SIGN.y * f.trim_pitch * r)
                 .clamp(-TRIM_FOLLOW_CAP, TRIM_FOLLOW_CAP)
         } else {
             ZERO
@@ -816,20 +822,24 @@ impl Flight {
     }
 }
 
-/// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1). Not in SimData yet (asked of trim-proto/trim-sims): 0 until then.
-fn brake_pedals(_d: &SimData) -> (f64, f64) {
-    (0.0, 0.0)
+/// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1); 0 when the packet doesn't say.
+fn brake_pedals(d: &SimData) -> (f64, f64) {
+    (clamp01(d.brake_left.unwrap_or(0.0)), clamp01(d.brake_right.unwrap_or(0.0)))
 }
 
-/// The nose wheel on the ground (GEAR IS ON GROUND:0). Not in SimData yet: unknown until then.
-fn nose_on_ground(_d: &SimData) -> Option<bool> {
-    None
+/// The nose wheel on the ground (GEAR IS ON GROUND:0); None when the packet doesn't say.
+fn nose_on_ground(d: &SimData) -> Option<bool> {
+    d.nose_on_ground
 }
 
-/// The aircraft's pitch and roll rates, deg/s, in the stick's sense (x + rolling right, y + pitching up), from
-/// ROTATION VELOCITY BODY Z and X. Not in SimData yet (asked of trim-proto/trim-sims): None until then.
-fn body_rates(_d: &SimData) -> Option<V2> {
-    None
+/// MSFS's body rates (ROTATION VELOCITY BODY X, Z) turned into the stick's sense: x + rolling right, y + pitching
+/// up. Assumed to share PLANE PITCH/BANK DEGREES' signs (+ nose down, + left wing down), so both flip; to be checked
+/// in MSFS (`RATE_SIGN`).
+pub const RATE_SIGN: V2 = V2 { x: -1.0, y: -1.0 };
+
+/// The aircraft's pitch and roll rates, deg/s, in the stick's sense; None when the packet lacks them.
+fn body_rates(d: &SimData) -> Option<V2> {
+    Some(V2::new(d.rot_z? * RATE_SIGN.x, d.rot_x? * RATE_SIGN.y))
 }
 
 /// Rate damping's push for `rates` (deg/s, x + rolling right, y + pitching up): against the rotation, full at

@@ -43,6 +43,13 @@ pub struct Cfg {
     /// "Stick follows sim trim" (trim-core's recorder; the Swift has none, so absent = off).
     #[serde(default, rename = "trimFollow")]
     pub trim_follow: bool,
+    /// Its ratio, 0…1 (absent = 1, "Full").
+    #[serde(default = "one", rename = "trimFollowRatio")]
+    pub trim_follow_ratio: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 /// One `tickForce` sample.
@@ -298,6 +305,7 @@ pub fn check_swift(rec: &SwiftRecording, seed: u64, tol: SwiftTolerance) -> Swif
                 i.settings = c.feel;
                 i.profile = c.sim_feel;
                 i.trim_follow = c.trim_follow;
+                i.trim_follow_ratio = c.trim_follow_ratio;
             }
             SwiftLine::Sim { t, obj } => {
                 let bytes = serde_json::to_vec(obj).unwrap_or_default();

@@ -134,6 +134,9 @@ struct SimSettings: View {
                    $model.apMovesStick)
             toggle("Stick follows sim trim", "The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.",
                    $model.followSimTrim)
+            if model.followSimTrim {
+                knob("Trim follow", "How much of the sim's trim the stick follows. 100% moves it as far as the trim (as MOZA's Full); MOZA suggests 20% for a lighter touch.", $model.followSimTrimRatio)
+            }
             HStack {
                 Text("Autopilot light").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
                 Spacer()

@@ -244,6 +244,7 @@ impl Core {
             fly_sound: st.fly_sound,
             thumb_as_hat: st.thumb_as_hat,
             follow_sim_trim: st.follow_sim_trim,
+            follow_sim_trim_ratio: st.follow_sim_trim_ratio,
             teach_order: teach::teach_order(),
             sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),

@@ -914,14 +914,16 @@ fn new_knobs_default_off_and_old_json_reads_them_off() {
 #[test]
 fn trim_follow_moves_the_spring_centre_with_the_sims_trim() {
     let f = c172_msfs();
-    assert_eq!((f.trim_pitch, f.trim_roll), (0.35, 0.0));
-    let mut r = Run::new(SimData { trim_elevator: 0.6, ..cruise() }, f);
+    assert_eq!((f.trim_pitch, f.trim_roll), (1.0, 1.0));
+    // MSFS, the C172 on 2026-12-18 with MOZA: trim −0.078 moved the AB6's centre by −0.078 of full travel (1:1)
+    let mut r = Run::new(SimData { trim_elevator: 0.3, ..cruise() }, f);
     r.i.trim_follow = true;
+    assert_eq!(r.i.trim_follow_ratio, 1.0, "Full is the default");
     // the centre glides at the trim hold's 1.4 travel/s
     let o = r.step();
     assert!(near(o.status.trim_centre.y, 1.4 * DT, 1e-12), "{:?}", o.status.trim_centre);
     let o = r.steps(100);
-    let c = 0.6 * 0.35;
+    let c = 0.3;
     assert!(near(o.status.trim_centre.y, c, 1e-12) && o.status.trim_centre.x == 0.0);
     assert_eq!(o.stick_centre, o.status.trim_centre.arr());
     // the stick resting there: no spring push (cruise at 1 G has no per-G push either)
@@ -934,17 +936,62 @@ fn trim_follow_moves_the_spring_centre_with_the_sims_trim() {
     // the hold keeps it there against the base's own centring spring, as for Trim's own trim point
     let o = r.steps(200);
     assert!(o.hold[1] > 0.05, "{:?}", o.hold);
-    // nose-down trim the other way, and the cap at half travel
+    // a Custom ratio: a fifth
+    r.i.trim_follow_ratio = 0.2;
+    let o = r.steps(100);
+    assert!(near(o.stick_centre[1], 0.06, 1e-12), "{:?}", o.stick_centre);
+    // nose-down trim the other way, aileron trim, the profile's share, and the cap at full travel
+    r.i.trim_follow_ratio = 1.0;
     r.sim().trim_elevator = -1.0;
-    r.i.profile.trim_pitch = 0.8;
-    r.sim().trim_aileron = 1.0;
-    r.i.profile.trim_roll = 0.2;
+    r.i.profile.trim_pitch = 1.5;
+    r.sim().trim_aileron = 0.4;
+    r.i.profile.trim_roll = 0.5;
     let o = r.steps(200);
-    assert!(near(o.status.trim_centre.y, -0.5, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
-    // switched off: the centre glides home
+    assert!(near(o.status.trim_centre.y, -1.0, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
+    // switched off (or ratio 0): the centre glides home
+    r.i.trim_follow_ratio = 0.0;
+    assert_eq!(r.steps(100).stick_centre, [0.0, 0.0]);
+    r.i.trim_follow_ratio = 1.0;
+    r.steps(100);
     r.i.trim_follow = false;
     let o = r.steps(100);
     assert_eq!(o.stick_centre, [0.0, 0.0]);
+}
+
+#[test]
+fn trim_follow_clears_on_pause_and_comes_back() {
+    let mut r = Run::new(SimData { trim_elevator: 0.3, ..cruise() }, c172_msfs());
+    r.i.trim_follow = true;
+    assert!(near(r.steps(100).stick_centre[1], 0.3, 1e-12));
+    // MSFS pauses: the PC says menu (or everything goes still): live ends and the centre glides home
+    r.sim().menu = true;
+    let o = r.step();
+    assert!(!o.status.live_now);
+    let o = r.steps(30);
+    assert_eq!(o.stick_centre, [0.0, 0.0], "{:?}", o.stick_centre);
+    assert_eq!(o.hold, [0.0, 0.0]);
+    // flying again: back out to the trim, gliding
+    r.sim().menu = false;
+    let o = r.step();
+    assert!(o.status.live_now && near(o.stick_centre[1], 1.4 * DT, 1e-12));
+}
+
+#[test]
+fn autopilot_follow_wins_over_trim_follow() {
+    // the AP flies the stick to its elevator; the hold must not pull it to the trim centre meanwhile
+    let ap = SimData { autopilot: true, elevator: 0.05, trim_elevator: 0.3, ..cruise() };
+    let mut r = Run::new(ap.clone(), c172_msfs());
+    r.i.trim_follow = true;
+    let o = r.steps(300);
+    assert!(o.status.ap_flying && o.status.ghost_on);
+    assert_eq!(o.hold, [0.0, 0.0], "the AP's ghost alone moves the stick");
+    // the centre still tracks the trim, so the hand-back is seamless
+    assert!(near(o.stick_centre[1], 0.3, 1e-12));
+    // AP off: the spring and the hold centre on the trim again
+    r.sim().autopilot = false;
+    r.i.stick = [0.0, 0.0];
+    let o = r.steps(200);
+    assert!(!o.status.ap_flying && o.hold[1] > 0.05, "{:?}", o.hold);
 }
 
 #[test]
@@ -1082,6 +1129,30 @@ fn brake_shudder_grows_with_brakes_and_groundspeed() {
     assert!((27..=31).contains(&n10) && (37..=41).contains(&n30), "{n10} {n30}");
     assert_eq!(peak_at(30.0, false).1, 0.0, "no brakes, no shudder");
     assert_eq!(peak_at(0.5, true).1, 0.0, "standing still");
+    // the toe brakes: half brakes, half the shudder; one side harder twists the roll
+    let toe = |l: f64, r_: f64| {
+        let mut r = Run::new(SimData { on_ground: true, ias: 30.0, ground_kt: 30.0, brake_left: Some(l), brake_right: Some(r_),
+                                       ..cruise() }, feel);
+        r.i.dt = 0.001;
+        r.steps(50);
+        (crossings(&mut r, 1000, |p| p.wheels.y).1, crossings(&mut r, 1000, |p| p.wheels.x).1)
+    };
+    let (full, _) = toe(1.0, 1.0);
+    let (half, _) = toe(0.5, 0.5);
+    assert!(near(full, p30, 1e-9) && near(half, full / 2.0, 1e-3), "{full} {half} {p30}");
+    let (_, even_roll) = toe(0.6, 0.6);
+    let (_, right_roll) = toe(0.0, 0.6);
+    assert!(right_roll > 0.0 && even_roll > 0.0, "{even_roll} {right_roll}");
+}
+
+#[test]
+fn shimmy_stops_when_the_nose_wheel_lifts() {
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.0);
+    let roll = SimData { on_ground: true, ias: 20.0, ground_kt: 20.0, ..cruise() };
+    let mut r = Run::new(SimData { nose_on_ground: Some(true), ..roll.clone() }, feel);
+    assert!((0..100).map(|_| r.step().parts.wheels.x.abs()).fold(0.0, f64::max) > 0.0);
+    let mut r = Run::new(SimData { nose_on_ground: Some(false), ..roll }, feel);
+    assert_eq!(r.steps(100).parts.wheels, V2::default());
 }
 
 #[test]
@@ -1100,7 +1171,15 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     // reference speed from VS1 when there's no VC
     let ga = flight::damping_push(V2::new(0.0, 30.0), &SimData { vc: 0.0, vs1: 50.0, ias: 120.0, ..d.clone() }, 1.0);
     assert!(near(ga.y, -0.15, 1e-12));
-    // until SimData carries the body rates, the engine adds none
-    let mut r = Run::new(d, c172_msfs());
+    // through the engine: MSFS's rot_x + is nose down and rot_z + left wing down (RATE_SIGN), so pitching up at
+    // 15°/s is rot_x = −15 and rolling right at 45°/s is rot_z = −45
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6);
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    let o = r.steps(100);
+    assert!(near(o.parts.controls.x, -0.045, 1e-9) && near(o.parts.controls.y, -0.045, 1e-9), "{:?}", o.parts.controls);
+    // without the rates in the packet, or with the knob off: none
+    let mut r = Run::new(d.clone(), feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d }, quiet());
     assert_eq!(r.steps(100).parts.controls, V2::default());
 }

@@ -284,8 +284,9 @@ impl Loop {
                 feel_sim: s.settings.feel_sim,
                 ap_moves_stick: s.settings.ap_moves_stick,
                 demo,
-                // trim-feel's "Stick follows sim trim": off until the stick sender sends stick − stick_centre (core-app)
+                // "Stick follows sim trim": the sender sends stick − stick_centre (trimfollow.rs)
                 trim_follow: s.settings.follow_sim_trim,
+                trim_follow_ratio: s.settings.follow_sim_trim_ratio,
             };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);
@@ -494,6 +495,7 @@ fn record_tick(s: &mut crate::state::State, i: &FeelInput, o: &trim_feel::FeelOu
         "apMovesStick": i.ap_moves_stick,
         "connected": i.connected,
         "trimFollow": i.trim_follow,
+        "trimFollowRatio": i.trim_follow_ratio,
     });
     let trimmed = s.trimmed();
     let Some(r) = s.recorder.as_mut() else { return };

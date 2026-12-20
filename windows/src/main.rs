@@ -328,6 +328,7 @@ fn state_json(app: &App) -> Value {
             "feel_sim": c.feel_sim,
             "ap_moves_stick": c.ap_moves_stick,
             "follow_sim_trim": c.follow_sim_trim,
+            "follow_sim_trim_ratio": c.follow_sim_trim_ratio,
             "readout": {
                 "live": s.live_now,
                 "why_not": why_not(&s, &c, sim.as_ref()),
@@ -433,6 +434,7 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
             app.send(Command::ResumeForce);
             log("force: resumed (it ramps back in)");
         }
+        "follow_ratio" => app.send(Command::SetFollowSimTrimRatio { ratio: num()?.clamp(0.0, 1.0) }),
         "strength" => {
             let mut f = app.core.config().feel;
             f.strength = num()?.clamp(0.0, 1.0);

@@ -48,6 +48,9 @@ pub struct Settings {
     pub thumb_as_hat: bool,
     /// "Stick follows sim trim" (trimfollow.rs), `trim.followSimTrim` on the Mac.
     pub follow_sim_trim: bool,
+    /// How much of the sim's trim the stick follows, 0…1: 1 "Full" (1:1, as MOZA's), 0.2 MOZA's suggested "Custom".
+    /// `trim.followSimTrimRatio` on the Mac.
+    pub follow_sim_trim_ratio: f64,
 }
 
 impl Default for Settings {
@@ -79,6 +82,7 @@ impl Default for Settings {
             fly_sound: true,
             thumb_as_hat: true,
             follow_sim_trim: true,
+            follow_sim_trim_ratio: 1.0,
         }
     }
 }
@@ -152,6 +156,7 @@ pub const MAC_KEYS: &[&str] = &[
     "trim.flySound",
     "trim.thumbAsHat",
     "trim.followSimTrim",
+    "trim.followSimTrimRatio",
     "twistDeadzone",
 ];
 
@@ -300,6 +305,7 @@ pub fn import_mac(defaults: &Value) -> Settings {
     }
     s.sim_ap_button = number(get("trim.simAPButton")).map(|n| n as i64).filter(|n| (1..=8).contains(n)).map(|n| n as u8);
     s.twist_deadzone = number(get("twistDeadzone")).unwrap_or(0.0).clamp(0.0, 0.5);
+    s.follow_sim_trim_ratio = number(get("trim.followSimTrimRatio")).unwrap_or(1.0).clamp(0.0, 1.0);
     if let Some(t) = data(get("trim.travel")).and_then(|v| serde_json::from_value(v).ok()) {
         s.travel = t;
     }
@@ -489,6 +495,7 @@ pub fn export_mac(s: &Settings) -> Value {
         "trim.flySound": s.fly_sound,
         "trim.thumbAsHat": s.thumb_as_hat,
         "trim.followSimTrim": s.follow_sim_trim,
+        "trim.followSimTrimRatio": s.follow_sim_trim_ratio,
         "trim.simAPButton": s.sim_ap_button.unwrap_or(0),
         "twistDeadzone": s.twist_deadzone,
         "trim.travel": serde_json::to_string(&s.travel).unwrap_or_else(|_| "{}".into()),
