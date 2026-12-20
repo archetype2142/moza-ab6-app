@@ -122,9 +122,26 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   engines, the force log (`msfs-force.txt` lines as today), and every command a screen can give.
 - UI API: `snapshot() -> Snapshot` (everything a screen draws, cheap to copy, polled at 30–60 Hz) and
   `command(Command)`. UniFFI exports both for Swift.
+- As built (core-app, 2026-12-20; these widen the contract above):
+  - `Core::new(CoreConfig, Arc<dyn Host>)`. `CoreConfig { data_dir, log_dir, fake_base, link: LinkKind, mac_defaults_json,
+    windows_settings_json, handed_over }`. `LinkKind::{Remote, Local, Off}`: Off opens no ports at all (test builds,
+    `TRIM_FAKE_BASE=1`). `fake_base` never opens HID or serial. Each app's old settings are imported once, when
+    there is no `settings.json` yet: the Mac's UserDefaults keys (`settings::MAC_KEYS`) or Windows' old settings.json.
+  - `config() -> Config` beside `snapshot()`: what the user set, re-read when `Snapshot.config_rev` changes, so the
+    60 Hz snapshot stays small. `shutdown()` stops force and the loop.
+  - `Host` (foreign trait): `key(code, mods, down)` and `mouse(MouseAction, down)`. The core decides when; the app's
+    OS does it (CGEvent on the Mac, SendInput on Windows). The menu bar and the frontmost-app watch stay in the app,
+    which reports the frontmost app with `Command::FrontmostApp`.
+  - `Command::DemoForce { demo: Option<DemoState> }`: the Practice demo's state (speed, G, AoA, stall, turbulence,
+    gust, jolt, afterburner, guns, ghost target) each tick, None when it stops. trim-core numbers the runs and feeds
+    trim-feel's `DemoInput`; trim-feel makes the force. `Command::Pulse { x, y, ms }` is the Force page's bump.
+  - `Command::HandOver { to_game }`: a game drives the base (DCS.exe on Windows). Trim sends nothing and refuses to
+    switch force on until it's handed back. `Command::SetInput { key, id }`: a screen's own teach pass (Windows).
+  - Inside: `device::Device` is the seam to trim-base (`BaseDevice`) and to `FakeDevice` (tests, fake base).
 
 ### trim-replay
-- A recording format (JSONL: the Mac app's `Sources/Model+Record.swift` writes `cfg`, `sim`, `ffb` and `tick`
+- A recording format (JSONL: the Swift-only Mac app's `Sources/Model+Record.swift` (gone on core/app; trim-core
+  doesn't record yet) writes `cfg`, `sim`, `ffb` and `tick`
   lines; core/trim-replay/FORMAT.md §1, read by `trim_replay::swift`) written by the Mac app
   today (a small `Record` switch in Swift) and by trim-core later.
 - Golden tests: replay a recording through trim-feel and compare each tick's output to what Swift produced, within
