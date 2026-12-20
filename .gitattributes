@@ -1,0 +1,3 @@
+# Captured and shaped wire packets: the tests read them byte for byte (one datagram per blank-line paragraph),
+# so a Windows checkout must not turn their line endings into CRLF.
+core/*/tests/samples/** -text
