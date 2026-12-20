@@ -69,6 +69,12 @@ How it runs:
   precedence crashed > menu > paused > cinematic > flying. `menu` stays as Swift reads it, and is also true for any
   state but flying; the agent keeps its stillness check in `menu` because MSFS 2024's career and mission screens
   can report a running sim. Raw helpers on the wire, not modelled: `rtc`, `is_ac`, `pause` (Pause_EX1's flags).
+- `rot_x/y/z` contract (2026-12-20, from the DCS relay's proposal): deg/s signed like the wire's own angles:
+  `rot_x` + = nose going down (as `pitch`), `rot_y` + = yawing right (as `hdg`), `rot_z` + = rolling left wing
+  down (as `bank`). Whoever produces them flips to match (the agents, not trim-feel). MSFS sends body-axis rates;
+  DCS sends d(angle)/dt, the same wings level but apart in a banked turn.
+- Added for DCS (remote-desk 71cc741): `beta` (sideslip, degrees), `speedbrake` (`spdbrk`, 0–1), `canopy` (0–1),
+  and the counts `gun_rounds`, `stores`, `chaff`, `flares` (i64). DCS also sends `mach`, `rot_*` and `eng[].n1`.
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back

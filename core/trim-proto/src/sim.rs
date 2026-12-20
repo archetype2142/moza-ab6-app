@@ -244,11 +244,15 @@ pub struct SimData {
     pub brake_left: Option<f64>,
     /// `brake_r`: BRAKE RIGHT POSITION, 0–1 (percent over 100).
     pub brake_right: Option<f64>,
-    /// `rot_x`: ROTATION VELOCITY BODY X (pitch rate), degrees per second, MSFS's sign.
+    /// `rot_x`: pitch rate, degrees per second, signed like the wire's `pitch`: + = nose going down.
+    /// MSFS: ROTATION VELOCITY BODY X (the agent flips it if MSFS's raw sign differs). DCS: d(pitch)/dt.
     pub rot_x: Option<f64>,
-    /// `rot_y`: ROTATION VELOCITY BODY Y (yaw rate), degrees per second, MSFS's sign.
+    /// `rot_y`: yaw rate, degrees per second, signed like `hdg`: + = yawing right.
+    /// MSFS: ROTATION VELOCITY BODY Y. DCS: d(hdg)/dt.
     pub rot_y: Option<f64>,
-    /// `rot_z`: ROTATION VELOCITY BODY Z (roll rate), degrees per second, MSFS's sign.
+    /// `rot_z`: roll rate, degrees per second, signed like `bank`: + = rolling left wing down.
+    /// MSFS: ROTATION VELOCITY BODY Z. DCS: d(bank)/dt.
+    /// MSFS's are body-axis rates and DCS's are rates of the Euler angles: the same wings level, apart in a banked turn.
     pub rot_z: Option<f64>,
     /// `nose_gnd`: GEAR IS ON GROUND:0, the centre gear. On a tricycle that's the nosewheel; on a taildragger
     /// it should be the tailwheel (not yet checked live).
@@ -293,6 +297,21 @@ pub struct SimData {
     /// `state`: what the sim itself says it's doing (its system events, IS IN RTC, IS AIRCRAFT), as opposed to
     /// the stillness guess behind `menu`. None from a PC that doesn't send it (DCS, older agents).
     pub state: Option<SimState>,
+    // Added for DCS (remote-desk 71cc741), same rules; `mach`, `rot_*` and `eng` are shared with MSFS above.
+    /// `beta`: sideslip, degrees (DCS LoGetAngleOfSideSlip; sign not yet checked live).
+    pub beta: Option<f64>,
+    /// `spdbrk`: speedbrake, 0–1 (DCS LoGetMechInfo).
+    pub speedbrake: Option<f64>,
+    /// `canopy`: canopy, 0–1, 0 = closed (DCS LoGetMechInfo).
+    pub canopy: Option<f64>,
+    /// `gun_rounds`: cannon rounds left (DCS LoGetPayloadInfo); a drop is a shot.
+    pub gun_rounds: Option<i64>,
+    /// `stores`: stores left on all stations (DCS LoGetPayloadInfo); a drop is a release.
+    pub stores: Option<i64>,
+    /// `chaff`: chaff left (DCS LoGetSnares).
+    pub chaff: Option<i64>,
+    /// `flares`: flares left (DCS LoGetSnares).
+    pub flares: Option<i64>,
     /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
     /// of those that are. Ignored by `==`.
     pub extra: crate::Extra,
@@ -433,6 +452,13 @@ impl Default for SimData {
             contact_compress_1: None,
             contact_compress_2: None,
             state: None,
+            beta: None,
+            speedbrake: None,
+            canopy: None,
+            gun_rounds: None,
+            stores: None,
+            chaff: None,
+            flares: None,
             extra: crate::Extra::default(),
         }
     }

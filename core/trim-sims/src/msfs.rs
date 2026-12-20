@@ -189,6 +189,8 @@ const DATUMS: &[(&str, &str, &str)] = &[
     // for trim-feel's effects (brake shudder, rate damping, nosewheel shimmy): raw values, MSFS's signs
     ("BRAKE LEFT POSITION", "percent over 100", "brake_l"),
     ("BRAKE RIGHT POSITION", "percent over 100", "brake_r"),
+    // rot_*: the contract is the wire angles' signs (+ nose going down, + yawing right, + rolling left wing down);
+    // MSFS's raw signs are assumed to match, not yet checked live (flip here if they don't)
     ("ROTATION VELOCITY BODY X", "degrees per second", "rot_x"),
     ("ROTATION VELOCITY BODY Y", "degrees per second", "rot_y"),
     ("ROTATION VELOCITY BODY Z", "degrees per second", "rot_z"),

@@ -188,7 +188,7 @@ const SIM_KEYS: &[&str] = &[
     "mag_l", "mag_r", "starter", "mixture", "pitot", "running", "gear_retract", "eng_type", "volts", "menu", "joy",
     "flying", "src", "brake_l", "brake_r", "rot_x", "rot_y", "rot_z", "nose_gnd",
     "q", "rho", "mach", "mmo", "rw_x", "rw_y", "rw_z", "elev_deg", "ail_l_deg", "ail_r_deg", "spoil_h", "spoil_l", "spoil_r", "prop_thr", "prop_rpm", "comp0", "comp1", "comp2",
-    "state",
+    "state", "beta", "spdbrk", "canopy", "gun_rounds", "stores", "chaff", "flares",
 ];
 
 /// The keys each FFB op reads besides `t` and `op` (and `id` on per-effect ops).
@@ -606,6 +606,13 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
     s.contact_compress_1 = r.o("comp1");
     s.contact_compress_2 = r.o("comp2");
     s.state = r.s("state").and_then(SimState::from_name);
+    s.beta = r.o("beta");
+    s.speedbrake = r.o("spdbrk");
+    s.canopy = r.o("canopy");
+    s.gun_rounds = r.oi("gun_rounds");
+    s.stores = r.oi("stores");
+    s.chaff = r.oi("chaff");
+    s.flares = r.oi("flares");
     s.source = match src.or_else(|| r.s("src")) {
         Some("dcs") => Source::Dcs,
         _ => Source::Msfs,
@@ -792,6 +799,13 @@ fn sim_typed(s: &SimData) -> Map<String, Value> {
     w.o("comp0", s.contact_compress_0);
     w.o("comp1", s.contact_compress_1);
     w.o("comp2", s.contact_compress_2);
+    w.o("beta", s.beta);
+    w.o("spdbrk", s.speedbrake);
+    w.o("canopy", s.canopy);
+    w.oi("gun_rounds", s.gun_rounds);
+    w.oi("stores", s.stores);
+    w.oi("chaff", s.chaff);
+    w.oi("flares", s.flares);
     if let Some(st) = s.state {
         w.put("state", Value::from(st.name()));
     }

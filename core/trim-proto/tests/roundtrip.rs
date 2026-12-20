@@ -509,3 +509,28 @@ fn moza_extras_and_state() {
     fresh.sim.contact_compress_2 = Some(0.0);
     round_trip(&[Message::Telemetry(fresh)]);
 }
+
+#[test]
+fn dcs_extras() {
+    // shaped like remote-desk 71cc741's TrimExport.lua → agent output
+    let line = br#"{"n":11,"s":7,"sim":{"bank":-3.0,"beta":0.42,"canopy":0.0,"chaff":60,"eng":[{"n1":71.5},{"n1":70.9}],"flares":30,"gun_rounds":250,"mach":0.61,"pitch":-2.0,"rot_x":-0.5,"rot_y":1.25,"rot_z":3.0,"spdbrk":0.25,"stores":6},"src":"dcs"}"#;
+    let t = tel(line);
+    let s = &t.sim;
+    assert!(s.is_dcs());
+    assert_eq!((s.beta, s.speedbrake, s.canopy, s.mach), (Some(0.42), Some(0.25), Some(0.0), Some(0.61)));
+    assert_eq!((s.gun_rounds, s.stores, s.chaff, s.flares), (Some(250), Some(6), Some(60), Some(30)));
+    assert_eq!((s.rot_x, s.rot_y, s.rot_z), (Some(-0.5), Some(1.25), Some(3.0)));
+    assert_eq!(s.engines.iter().map(|e| e.n1).collect::<Vec<_>>(), vec![Some(71.5), Some(70.9)]);
+    assert_eq!(encode(&Message::Telemetry(t.clone())), line.to_vec());
+    // every key may be missing
+    let bare = tel(br#"{"n":12,"s":7,"sim":{"ias":300.0},"src":"dcs"}"#);
+    assert_eq!((bare.sim.beta, bare.sim.gun_rounds, bare.sim.flares), (None, None, None));
+    // built from scratch: counts go out as integers
+    let mut fresh = Telemetry { seq: 1, ..Default::default() };
+    fresh.sim.source = Source::Dcs;
+    fresh.sim.gun_rounds = Some(0);
+    fresh.sim.beta = Some(-1.5);
+    let bytes = encode(&Message::Telemetry(fresh.clone()));
+    assert!(String::from_utf8_lossy(&bytes).contains(r#""gun_rounds":0"#), "{}", String::from_utf8_lossy(&bytes));
+    round_trip(&[Message::Telemetry(fresh)]);
+}
