@@ -17,7 +17,7 @@ const PACKET: f64 = 1.0 / 60.0;
 pub const T0: f64 = 788_000_000.0;
 
 fn ramp(t: f64, a: f64, b: f64) -> f64 {
-    ((t - a) / (b - a)).max(0.0).min(1.0)
+    ((t - a) / (b - a)).clamp(0.0, 1.0)
 }
 
 fn smooth(t: f64, a: f64, b: f64) -> f64 {
