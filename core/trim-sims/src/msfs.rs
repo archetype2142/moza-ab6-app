@@ -320,7 +320,7 @@ fn squawk(v: f64) -> f64 {
 
 /// Sim events the Mac may send (`{"t":"se","e":NAME,"v":n}` on the input channels, viewer_win.rs): the autopilot
 /// panel, gear, flaps, brakes, lights, pause. Anything else is refused.
-const EVENTS: &[&str] = &[
+pub const EVENTS: &[&str] = &[
     "AP_MASTER", "AP_HDG_HOLD", "AP_ALT_HOLD", "AP_VS_HOLD", "AP_NAV1_HOLD", "AP_APR_HOLD", "FLIGHT_LEVEL_CHANGE",
     "AP_PANEL_SPEED_HOLD", "YAW_DAMPER_TOGGLE", "HEADING_BUG_INC", "HEADING_BUG_DEC", "HEADING_BUG_SET",
     "AP_ALT_VAR_INC", "AP_ALT_VAR_DEC", "AP_ALT_VAR_SET_ENGLISH", "AP_VS_VAR_INC", "AP_VS_VAR_DEC",

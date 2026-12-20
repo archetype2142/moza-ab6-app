@@ -68,6 +68,8 @@ pub struct State {
     pub force_error: Option<String>,
     pub force_now: [f64; 2],
     pub shake_guard: bool,
+    /// DCS drives the base (Command::HandOver).
+    pub handed_over: bool,
     pub demo: Option<crate::api::DemoState>,
     pub feel: crate::api::FeelStatus,
     /// trim-feel's own status, for the force log.
@@ -114,6 +116,7 @@ impl State {
             force_error: None,
             force_now: [0.0; 2],
             shake_guard: false,
+            handed_over: false,
             demo: None,
             feel: Default::default(),
             feel_raw: Default::default(),

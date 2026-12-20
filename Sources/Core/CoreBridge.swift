@@ -34,7 +34,9 @@ final class CoreBridge {
             logDir: (fake ? logs.appendingPathComponent("fake-base") : logs).path,
             fakeBase: fake,
             link: fake ? .off : .remote,
-            macDefaultsJson: Self.macDefaults())
+            macDefaultsJson: Self.macDefaults(),
+            windowsSettingsJson: nil,
+            handedOver: false)
         core = Core(config: config, host: MacHost())
     }
 

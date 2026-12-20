@@ -668,6 +668,7 @@ dependencies = [
  "trim-feel",
  "trim-link",
  "trim-proto",
+ "trim-sims",
  "uniffi",
 ]
 

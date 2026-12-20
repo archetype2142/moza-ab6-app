@@ -25,7 +25,7 @@ fn temp(name: &str) -> String {
 }
 
 fn config(dir: &str, mac: Option<&str>) -> CoreConfig {
-    CoreConfig { data_dir: dir.into(), log_dir: format!("{dir}/logs"), fake_base: true, link: LinkKind::Off, mac_defaults_json: mac.map(String::from) }
+    CoreConfig { data_dir: dir.into(), log_dir: format!("{dir}/logs"), fake_base: true, link: LinkKind::Off, mac_defaults_json: mac.map(String::from), windows_settings_json: None, handed_over: false }
 }
 
 fn wait() {
@@ -220,5 +220,49 @@ fn a_demo_drives_force_through_trim_feel() {
     wait();
     assert!(core.snapshot().force_halted);
     core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+/// Shaped like the Windows app's settings.json (made-up values).
+const WIN: &str = r#"{"strength":0.5,"feel_sim":false,"ap_moves_stick":true,"aircraft":"jet",
+  "tuned":{"jet":{"centring":0.3,"g_weight":0.9}},"bindings_on":true,
+  "bindings":{"4":{"kind":"key","vk":71,"mods":5,"label":"G"},"200":{"kind":"mouse","which":"scroll_up"},
+              "9":{"kind":"sim","event":"GEAR_TOGGLE","value":0}},
+  "base_keys":{"40":3},"press_lights":{"3":{"mode":"toggle","color":[1,2,3]}},"ap_light":2,
+  "input_map":{"data.up":11},"button_names":{"4":"REV"}}"#;
+
+#[test]
+fn imports_the_windows_settings_and_hands_the_base_to_dcs() {
+    let dir = temp("win");
+    let mut cfg = config(&dir, None);
+    cfg.windows_settings_json = Some(WIN.into());
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(cfg, Arc::new(NoHost), dev.clone());
+    let c = core.config();
+    assert!(!c.feel_sim);
+    assert_eq!(c.feel.strength, 0.5);
+    assert_eq!(c.aircraft, "jet");
+    assert_eq!(c.sim_feel.centring, 0.3);
+    assert_eq!(c.input_map["base3"], 40);
+    assert_eq!(c.input_map["data.up"], 11);
+    assert_eq!(c.sim_ap_button, Some(2));
+    assert_eq!(c.key_press_lights[&3].mode, PressMode::Toggle);
+    let b = &c.profiles[0].bindings;
+    assert_eq!(b[&4], Action::Key { combo: KeyCombo { code: 71, mods: 5, label: "G".into() } });
+    assert_eq!(b[&200], Action::Mouse { action: MouseAction::ScrollUp });
+    assert_eq!(b[&9], Action::Sim { event: "GEAR_TOGGLE".into(), value: 0 });
+
+    core.command(Command::SetInput { key: "base4".into(), id: Some(41) });
+    assert_eq!(core.config().input_map["base4"], 41);
+
+    // DCS takes the base: no force can be switched on until it's handed back
+    wait();
+    core.command(Command::HandOver { to_game: true });
+    core.command(Command::SetForce { on: true });
+    assert!(core.snapshot().handed_over);
+    assert!(!core.snapshot().force_on);
+    core.command(Command::HandOver { to_game: false });
+    core.command(Command::SetForce { on: true });
+    assert!(core.snapshot().force_on);
     core.shutdown();
 }

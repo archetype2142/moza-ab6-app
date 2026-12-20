@@ -82,6 +82,10 @@ impl Loop {
             }
             if connected {
                 crate::log(&format!("base: connected ({})", me.device.product_name()));
+                // a game that already drives the base keeps it (a reconnect reopens the device fresh)
+                if me.lock().handed_over {
+                    me.device.hand_over(true);
+                }
                 me.open_base();
             } else {
                 crate::log("base: gone");
@@ -263,7 +267,8 @@ impl Loop {
                 trim_point: [f.center_x, f.center_y],
                 force_on: s.force_on,
                 halted: s.halted(),
-                connected: s.connected,
+                // handed to a game: trim-feel sees no base, so it ends the stream and ramps back in afterwards
+                connected: s.connected && !s.handed_over,
                 feel_sim: s.settings.feel_sim,
                 ap_moves_stick: s.settings.ap_moves_stick,
                 demo,

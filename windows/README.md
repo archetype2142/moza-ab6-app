@@ -67,7 +67,9 @@ In MSYS2 UCRT64, with Rust installed:
     cd windows
     cargo build --release
 
-The app is `target/release/trim.exe`. It needs SimConnect.dll, and looks for it:
+The app is `target/release/trim.exe`. It is the window and the key presses only: the base, the force, the sims,
+buttons, lights and settings are trim-core (`../core`, shared with the Mac app), built in by Cargo. From macOS it
+cross-builds with `cargo build --target x86_64-pc-windows-gnu` (mingw-w64 installed). It needs SimConnect.dll, and looks for it:
 - next to trim.exe
 - in `%LOCALAPPDATA%\pc-waker\` (the remote-desk agent's copy)
 - in the MSFS SDK folders
@@ -86,7 +88,9 @@ The app is `target/release/trim.exe`. It needs SimConnect.dll, and looks for it:
 Files:
 - Log: `%LOCALAPPDATA%\Trim\trim.log`
 - What makes up the force, once a second while flying: `%LOCALAPPDATA%\Trim\msfs-force.txt`
-- Settings: `%APPDATA%\Trim\settings.json`
+- Settings: `%APPDATA%\Trim\core\settings.json` (trim-core's). The first start imports the older
+  `%APPDATA%\Trim\settings.json` once and leaves it in place.
+- `TRIM_FAKE_BASE=1` runs on a fake base with no sim link and separate settings, for trying the window.
 
 ## Safety (the Mac app's rules)
 
@@ -97,7 +101,7 @@ Files:
 - **The stream effects expire.** They run 3 s at a time and Trim refreshes them every second. If Trim is
   killed or hangs, the base lets go within 3 s by itself. The Mac app runs them without end instead.
 - **No PID Device Control 0x02.** It turns off the base's actuators, and its own centring spring with them.
-- **Serial: only documented commands.** `serial.rs` checks every frame just before it goes on the wire. It
+- **Serial: only documented commands.** trim-base (`core/trim-base`) checks every frame just before it goes on the wire. It
   never sends group 0x20 subcommand 15, never writes 0x82 or 0xC1, and sends nothing outside the
   documented settings, lights and calibration start. A setting that shapes force goes in with the force
   gate closed, is read back, and then the gate returns to how it was.

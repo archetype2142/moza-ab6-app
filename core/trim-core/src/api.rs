@@ -28,6 +28,11 @@ record! {
         /// The Mac app's UserDefaults keys (settings::MAC_KEYS) as one JSON object, imported once when there is no
         /// settings.json yet.
         pub mac_defaults_json: Option<String>,
+        /// The Windows app's own settings.json from before trim-core, imported once the same way.
+        pub windows_settings_json: Option<String>,
+        /// Start with the base handed to a game (DCS.exe already running on Windows): Trim never resets the base
+        /// under it. `Command::HandOver` changes it later.
+        pub handed_over: bool,
     }
 
     /// The Practice demo's flight, for the force engine (trim-feel's DemoInput): the demo's own flight model stays
@@ -123,6 +128,8 @@ record! {
         // force
         pub force_on: bool,
         pub force_halted: bool,
+        /// A game drives the base's force itself (DCS on Windows): Trim sends nothing until it's handed back.
+        pub handed_over: bool,
         pub force_error: Option<String>,
         pub force_x: f64,
         pub force_y: f64,
@@ -252,6 +259,8 @@ pub enum Command {
     SkipTeach,
     BackTeach,
     StopTeaching,
+    /// What a physical control is ("data.up", "base3"), or forget it: for a screen that runs its own teach pass.
+    SetInput { key: String, id: Option<u32> },
     SetButtonName { id: u32, name: String },
     SetAxisName { axis: u32, name: String },
     ForgetButton { id: u32 },
@@ -271,6 +280,9 @@ pub enum Command {
     SetPressLight { button: u8, light: Option<KeyPressLight> },
     SetAllPressLights { mode: Option<PressMode>, color: Rgb },
     SetGrip { part: u8, light: GripLight },
+    /// A game takes the base's force over (true) or gives it back (false): DCS.exe on Windows, which drives the
+    /// base through DirectInput. Trim's effects are freed and nothing is sent until it's given back.
+    HandOver { to_game: bool },
     // ---- the sim ----
     SimEvent { name: String, value: i64 },
 }

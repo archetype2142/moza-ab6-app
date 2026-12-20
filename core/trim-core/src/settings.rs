@@ -299,3 +299,95 @@ pub fn import_mac(defaults: &Value) -> Settings {
     s.imported_mac = true;
     s
 }
+
+/// The Windows app's settings.json from before trim-core (%APPDATA%\Trim\settings.json): one flat set of bindings
+/// (they become the Everywhere profile's), base buttons as HID id → 1–8 (they become "base1"…"base8"), press
+/// lights, the autopilot light, names, the teach map, the aircraft and its tuned feels.
+pub fn import_windows(w: &Value) -> Settings {
+    let mut s = Settings::default();
+    let b = |k: &str| w.get(k).and_then(|v| v.as_bool());
+    if let Some(v) = w.get("strength").and_then(|v| v.as_f64()) {
+        s.feel.strength = v.clamp(0.0, 1.0);
+    }
+    if let Some(v) = b("feel_sim") {
+        s.feel_sim = v;
+    }
+    if let Some(v) = b("ap_moves_stick") {
+        s.ap_moves_stick = v;
+    }
+    if let Some(v) = b("bindings_on") {
+        s.bindings_on = v;
+    }
+    if let Some(a) = w.get("aircraft").and_then(|v| v.as_str()) {
+        s.aircraft = crate::aircraft::find(a).id.to_string();
+    }
+    if let Some(t) = w.get("tuned").and_then(|v| v.as_object()) {
+        for (id, f) in t {
+            let mut feel = crate::aircraft::find(id).feel.clone();
+            let n = |k: &str| f.get(k).and_then(|v| v.as_f64());
+            macro_rules! set {
+                ($($k:ident),*) => { $( if let Some(v) = n(stringify!($k)) { feel.$k = v; } )* };
+            }
+            set!(g_weight, speed_weight, roll_share, turbulence, buffet, ground, engine, systems, centring, g_range);
+            if let Some(v) = f.get("stall_on_warning").and_then(|v| v.as_bool()) {
+                feel.stall_on_warning = v;
+            }
+            s.tuned.insert(crate::aircraft::find(id).id.to_string(), feel);
+        }
+    }
+    s.button_names = int_keys(w.get("button_names"), |x| x.as_str().map(String::from));
+    if let Some(m) = w.get("input_map").and_then(|v| v.as_object()) {
+        s.input_map = m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()? as u32))).collect();
+    }
+    for (id, n) in int_keys(w.get("base_keys"), |x| x.as_u64()) {
+        if (1..=8).contains(&n) {
+            s.input_map.retain(|_, v| *v != id);
+            s.input_map.insert(format!("base{n}"), id);
+        }
+    }
+    let lights: HashMap<u32, (String, [u8; 3])> = int_keys(w.get("press_lights"), |x| {
+        let mode = x.get("mode")?.as_str()?.to_string();
+        let c = x.get("color")?.as_array()?;
+        let c: Vec<u8> = c.iter().filter_map(|v| v.as_u64().map(|v| v.min(255) as u8)).collect();
+        Some((mode, [*c.first()?, *c.get(1)?, *c.get(2)?]))
+    });
+    for (n, (mode, c)) in lights {
+        if (1..=8).contains(&n) {
+            let mode = if mode == "toggle" { PressMode::Toggle } else { PressMode::Held };
+            s.key_press_lights.insert(n as u8, KeyPressLight { mode, color: Rgb { r: c[0], g: c[1], b: c[2] } });
+        }
+    }
+    s.sim_ap_button = w.get("ap_light").and_then(|v| v.as_u64()).filter(|n| (1..=8).contains(n)).map(|n| n as u8);
+    let mut every = Profile::everywhere();
+    every.bindings = int_keys(w.get("bindings"), windows_action);
+    s.profiles = vec![every];
+    s
+}
+
+/// One of the Windows app's actions ({"kind":"key","vk":…,"mods":…,"label":…} and so on) as trim-core's.
+pub fn windows_action(a: &Value) -> Option<Action> {
+    Some(match a.get("kind")?.as_str()? {
+        "key" => Action::Key {
+            combo: KeyCombo {
+                code: a.get("vk")?.as_u64()? as u16,
+                mods: a.get("mods").and_then(|m| m.as_u64()).unwrap_or(0) as u8 & 15,
+                label: a.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string(),
+            },
+        },
+        "mouse" => Action::Mouse {
+            action: match a.get("which")?.as_str()? {
+                "left" => MouseAction::Left,
+                "right" => MouseAction::Right,
+                "middle" => MouseAction::Middle,
+                "scroll_up" => MouseAction::ScrollUp,
+                "scroll_down" => MouseAction::ScrollDown,
+                _ => return None,
+            },
+        },
+        "sim" => Action::Sim {
+            event: a.get("event")?.as_str()?.to_string(),
+            value: a.get("value").and_then(|v| v.as_i64()).unwrap_or(0),
+        },
+        _ => return None,
+    })
+}

@@ -279,6 +279,30 @@ impl Inner {
                 }
             }
             Command::SetGrip { part, light } => self.set_grip(part, light),
+            Command::SetInput { key, id } => {
+                let mut s = self.lock();
+                if key.is_empty() || key.len() > 24 {
+                    return;
+                }
+                match id {
+                    Some(id) => {
+                        s.settings.input_map.retain(|_, v| *v != id);
+                        s.settings.input_map.insert(key, id);
+                        s.know(id);
+                    }
+                    None => {
+                        s.settings.input_map.remove(&key);
+                    }
+                }
+                s.changed();
+            }
+            Command::HandOver { to_game } => {
+                let was = std::mem::replace(&mut self.lock().handed_over, to_game);
+                if was != to_game {
+                    self.device.hand_over(to_game);
+                    crate::log(if to_game { "force: handed to the game (DCS)" } else { "force: the game closed; Trim drives force again" });
+                }
+            }
             Command::SimEvent { name, value } => self.send(Message::Event(SimEvent::new(name, value))),
         }
     }
@@ -288,7 +312,8 @@ impl Inner {
     pub fn set_force(&self, on: bool) {
         let strength = {
             let s = self.lock();
-            if on && !s.connected {
+            // never reset the base under a game that drives it
+            if on && (!s.connected || s.handed_over) {
                 return;
             }
             s.settings.feel.strength

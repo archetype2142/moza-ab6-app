@@ -22,6 +22,7 @@ trim-proto.workspace = true
 trim-feel.workspace = true
 trim-base.workspace = true
 trim-link.workspace = true
+trim-sims.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uniffi = { version = "0.28", optional = true }

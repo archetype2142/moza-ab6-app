@@ -96,6 +96,9 @@ impl Core {
                 if let Some(j) = config.mac_defaults_json.as_deref().and_then(|j| serde_json::from_str(j).ok()) {
                     s = settings::import_mac(&j);
                     log("settings: imported the Mac app's UserDefaults");
+                } else if let Some(j) = config.windows_settings_json.as_deref().and_then(|j| serde_json::from_str(j).ok()) {
+                    s = settings::import_windows(&j);
+                    log("settings: imported the Windows app's settings");
                 }
                 s.imported_mac = true;
                 s
@@ -104,7 +107,11 @@ impl Core {
         settings.normalize(&valid);
         let fresh = !store.exists();
         let inner = Arc::new(Inner {
-            state: Mutex::new(State::new(settings)),
+            state: Mutex::new({
+                let mut st = State::new(settings);
+                st.handed_over = config.handed_over;
+                st
+            }),
             device,
             host,
             writer: writer::Writer::start("trim writer"),
@@ -147,6 +154,7 @@ impl Core {
 }
 
 fn open_link(kind: LinkKind) -> Option<Box<dyn trim_link::Link>> {
+    trim_sims::set_logger(log);
     let r = std::panic::catch_unwind(|| -> Result<Box<dyn trim_link::Link>, String> {
         match kind {
             LinkKind::Off => Err("no link".into()),
@@ -274,6 +282,7 @@ impl Core {
             last_app_name: s.last_app.as_ref().map(|a| a.1.clone()),
             force_on: s.force_on,
             force_halted: s.halted(),
+            handed_over: s.handed_over,
             force_error: s.force_error.clone(),
             force_x: s.force_now[0],
             force_y: s.force_now[1],
