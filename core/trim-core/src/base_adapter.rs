@@ -20,6 +20,16 @@ pub struct BaseDevice {
     handed: AtomicBool,
     strength: Mutex<f64>,
     stop: AtomicBool,
+    /// Looking for the base: tries so far, and when the log last said so (`miss_logged`).
+    misses: Mutex<(u32, Option<Instant>)>,
+}
+
+/// Looking for a base that isn't there: say so for the first few tries, then once a minute.
+const MISS_TOLD: u32 = 3;
+const MISS_EVERY: Duration = Duration::from_secs(60);
+
+fn miss_logged(tries: u32, since_last: Option<Duration>) -> bool {
+    tries <= MISS_TOLD || since_last.is_none_or(|d| d >= MISS_EVERY)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -36,6 +46,7 @@ impl BaseDevice {
             handed: AtomicBool::new(false),
             strength: Mutex::new(0.35),
             stop: AtomicBool::new(false),
+            misses: Mutex::new((0, None)),
         });
         let me = d.clone();
         let _ = std::thread::Builder::new().name("trim hid".into()).spawn(move || me.run());
@@ -53,6 +64,7 @@ impl BaseDevice {
             handed: AtomicBool::new(false),
             strength: Mutex::new(0.35),
             stop: AtomicBool::new(false),
+            misses: Mutex::new((0, None)),
         })
     }
 
@@ -85,11 +97,27 @@ impl BaseDevice {
         let Some(b) = self.base() else {
             match Base::open() {
                 Ok(b) => {
+                    let mut m = lock(&self.misses);
+                    if m.0 > MISS_TOLD {
+                        crate::log(&format!("base: found after {} tries", m.0 + 1));
+                    }
+                    *m = (0, None);
+                    drop(m);
                     *lock(&self.base) = Some(Arc::new(b));
                     *lock(&self.last_report) = Some(Instant::now());
                     self.connected.store(true, Ordering::SeqCst);
                 }
-                Err(_) => std::thread::sleep(Duration::from_secs(1)),
+                Err(e) => {
+                    let mut m = lock(&self.misses);
+                    m.0 += 1;
+                    if miss_logged(m.0, m.1.map(|t| t.elapsed())) {
+                        let then = if m.0 < MISS_TOLD { "looking every second" } else { "still looking; said once a minute from now" };
+                        crate::log(&format!("base: {e} (try {}); {then}", m.0));
+                        m.1 = Some(Instant::now());
+                    }
+                    drop(m);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
             return;
         };
@@ -332,6 +360,23 @@ impl Device for BaseDevice {
 mod tests {
     use super::*;
     use trim_base::fake::FakeBase;
+
+    #[test]
+    fn no_base_is_said_three_times_then_once_a_minute() {
+        let s = Duration::from_secs;
+        assert!(miss_logged(1, None) && miss_logged(2, Some(s(1))) && miss_logged(3, Some(s(1))));
+        assert!(!miss_logged(4, Some(s(1))) && !miss_logged(50, Some(s(59))));
+        assert!(miss_logged(61, Some(s(60))));
+        // an hour without a base: 3 + 60 lines, not 1800
+        let (mut lines, mut last) = (0, None::<u64>);
+        for t in 1..=3600u64 {
+            if miss_logged(t as u32, last.map(|l| s(t - l))) {
+                lines += 1;
+                last = Some(t);
+            }
+        }
+        assert!((60..=64).contains(&lines), "{lines}");
+    }
 
     /// trim-core's BaseParam and trim-base's are two enums with the same cases: every one of trim-core's must map to
     /// the same case, with the same range (f418745: the real base panicked on a key mismatch the fake never hit).

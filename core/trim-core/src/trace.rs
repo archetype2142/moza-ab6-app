@@ -2,9 +2,8 @@
 //! allocation in the feel tick), and what's making the force right now, by source. Screens read it with
 //! `Core::force_trace()` at their own pace (the Force page polls at 30 Hz while it's open).
 //!
-//! The sources come from trim-feel's `Parts` (the flight force, before the mixer) scaled by the envelope and the
-//! thermal factor, plus the trim hold and DCS's relayed effects as they went out. `Parts::effects` lumps runway,
-//! engine, gear and flaps together, so "Ground & engine" is one row until trim-feel splits them.
+//! The sources are trim-feel's `FeelOutput::sources` (they add up to the force before the envelope), scaled by the
+//! envelope and the thermal factor, so they add up to the force shown.
 
 use crate::api::{ForceSource, ForceTrace};
 
@@ -13,8 +12,9 @@ pub const LEN: usize = 300;
 pub const PERIOD: f64 = 1.0 / 30.0;
 
 /// The rows of the breakdown, in order.
-pub const SOURCES: [&str; 9] = [
-    "Trim hold", "Sim force", "Buffet & shaker", "Ground & engine", "Wheels", "Turbulence", "Weapons", "Rotor", "DCS",
+pub const SOURCES: [&str; 10] = [
+    "Spring & trim hold", "Stall buffet & shaker", "Ground", "Engine", "Air loads", "Turbulence", "Weapons", "Rotor",
+    "DCS", "Recorded sim force",
 ];
 
 pub struct Trace {
@@ -39,8 +39,8 @@ fn f(v: f64) -> f32 {
 }
 
 impl Trace {
-    /// One feel tick: keeps a sample every `PERIOD`. `k` scales the flight parts to what went out (envelope ×
-    /// thermal factor).
+    /// One feel tick: keeps a sample every `PERIOD`. `k` scales the sources to what went out (envelope × thermal
+    /// factor).
     pub fn tick(&mut self, now: f64, force: [f64; 2], out: &trim_feel::FeelOutput, k: f64) {
         if now - self.last < PERIOD {
             return;
@@ -51,22 +51,19 @@ impl Trace {
         self.pitch[self.head] = f(force[1]);
         self.head = (self.head + 1) % LEN;
         self.filled = (self.filled + 1).min(LEN);
-        let p = &out.parts;
-        let sum = |vs: &[trim_feel::V2]| {
-            let (x, y) = vs.iter().fold((0.0, 0.0), |(x, y), v| (x + v.x, y + v.y));
-            [f(x * k), f(y * k)]
-        };
-        let dcs = out.dcs.unwrap_or([0.0; 2]);
+        let src = &out.sources;
+        let v = |x: trim_feel::V2| [f(x.x * k), f(x.y * k)];
         self.now = [
-            [f(out.hold[0]), f(out.hold[1])],
-            sum(&[p.held, p.controls]),
-            sum(&[p.buffet, p.shaker, p.aero]),
-            sum(&[p.effects, p.hum, p.airframe]),
-            sum(&[p.wheels]),
-            sum(&[p.bumps]),
-            sum(&[p.rattle, p.jolt]),
-            sum(&[p.rotor]),
-            [f(dcs[0]), f(dcs[1])],
+            v(src.spring + src.hold),
+            v(src.stall),
+            v(src.ground),
+            v(src.engine),
+            v(src.aero),
+            v(src.turbulence),
+            v(src.weapons),
+            v(src.rotor),
+            v(src.dcs),
+            v(src.other),
         ];
     }
 
@@ -115,19 +112,20 @@ mod tests {
     }
 
     #[test]
-    fn the_breakdown_follows_the_parts_and_never_carries_a_nan() {
+    fn the_breakdown_follows_the_sources_and_never_carries_a_nan() {
         let mut t = Trace::default();
         let mut out = blank();
-        out.parts.buffet = trim_feel::V2::new(0.1, 0.2);
-        out.parts.shaker = trim_feel::V2::new(0.0, 0.1);
-        out.parts.bumps = trim_feel::V2::new(f64::NAN, 0.0);
-        out.hold = [0.3, -0.3];
-        out.dcs = Some([0.05, 0.0]);
+        out.sources.stall = trim_feel::V2::new(0.1, 0.3);
+        out.sources.spring = trim_feel::V2::new(0.2, 0.0);
+        out.sources.hold = trim_feel::V2::new(0.1, -0.3);
+        out.sources.turbulence = trim_feel::V2::new(f64::NAN, 0.0);
+        out.sources.dcs = trim_feel::V2::new(0.05, 0.0);
         t.tick(1.0, [f64::NAN, 0.5], &out, 0.5);
         let r = t.read();
         let row = |n: &str| r.sources.iter().find(|s| s.name == n).unwrap().clone();
-        assert!((row("Buffet & shaker").y - 0.15).abs() < 1e-6, "scaled by k");
-        assert_eq!((row("Trim hold").x, row("DCS").x), (0.3f32 as f64, 0.05f32 as f64));
+        assert!((row("Stall buffet & shaker").y - 0.15).abs() < 1e-6, "scaled by k");
+        assert!((row("Spring & trim hold").x - 0.15).abs() < 1e-6 && (row("Spring & trim hold").y + 0.15).abs() < 1e-6);
+        assert!((row("DCS").x - 0.025).abs() < 1e-6);
         assert_eq!(row("Turbulence").x, 0.0, "NaN shown as 0");
         assert_eq!(r.roll, vec![0.0]);
     }

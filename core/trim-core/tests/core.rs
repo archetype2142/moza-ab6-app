@@ -698,8 +698,11 @@ fn the_force_graph_keeps_what_went_out() {
     assert!(last > 0.02, "the demo's push shows: {last}");
     assert!((last - core.snapshot().force_x).abs() < 0.1);
     let names: Vec<&str> = t.sources.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names[0], "Trim hold");
+    assert_eq!(names[0], "Spring & trim hold");
     assert!(names.contains(&"DCS"));
+    // the rows add up to the force shown (trim-feel's sources sum to it)
+    let sum: f64 = t.sources.iter().map(|s| s.x).sum();
+    assert!((sum - last).abs() < 1e-3, "sources {sum} vs force {last}");
     assert!(t.sources.iter().any(|s| s.x.abs() > 0.01), "something makes the force: {:?}", t.sources);
     core.command(Command::DemoForce { demo: None });
     core.shutdown();
