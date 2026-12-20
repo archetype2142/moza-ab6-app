@@ -181,3 +181,23 @@ fn the_scenarios_do_what_they_say() {
     assert!(f(9.4).dcs.is_some() && f(9.6).dcs.is_none());
     assert!(f(9.7).parts.held[0] != 0.0, "Trim's own spring is back");
 }
+
+#[test]
+fn each_effect_recording_carries_its_effect() {
+    // the effect each recording pins (a deterministic part, compared exactly), and how big it gets
+    for (name, part, least) in [("effect-shaker.jsonl", "shaker", 0.05), ("effect-brakes.jsonl", "wheels", 0.03),
+                                ("effect-shimmy.jsonl", "wheels", 0.02), ("effect-prop-wash.jsonl", "controls", 0.03),
+                                ("effect-transonic.jsonl", "aero", 0.02), ("effect-spoilers.jsonl", "aero", 0.01),
+                                ("effect-touchdown-grass.jsonl", "jolt", 0.03), ("effect-rotor.jsonl", "rotor", 0.05),
+                                ("effect-weapons.jsonl", "jolt", 0.08)] {
+        let r = load(name);
+        let peak = r.lines.iter().filter_map(|l| l.out.as_ref()?.parts.get(part)).map(|v| v[0].abs().max(v[1].abs())).fold(0.0, f64::max);
+        assert!(peak >= least, "{name}: {part} peaks at {peak}");
+        // a change to it is caught
+        let mut r = load(name);
+        let l = r.lines.iter_mut().filter(|l| l.out.as_ref().and_then(|o| o.parts.get(part)).is_some_and(|v| v[0] != 0.0 || v[1] != 0.0)).nth(5).unwrap();
+        l.out.as_mut().unwrap().parts.get_mut(part).unwrap()[1] += 1e-5;
+        let rep = check(&r, synth::SEED, Tolerance::default());
+        assert_eq!(rep.det_failures.len(), 1, "{name}");
+    }
+}

@@ -141,6 +141,16 @@ pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* Fo
   (`dyn_pressure` on, `travel_shrink` off). SimData's `state` other than flying ends live at once. Per-leg touchdowns
   from CONTACT POINT COMPRESSION replace the single thump when present; spoiler/speedbrake and canopy buffet. New
   profile `su25`. Parts `rotor`, `aero`.
+- `FeelOutput::sources: Sources` (fixed, 11 × V2) for a live force graph: spring, hold, dcs, stall (buffet + shaker),
+  ground, engine, aero, weapons, rotor, turbulence, other (a replay's recorded force). `stream + hold ==
+  sources.total() × envelope`; the effects' ±0.25 and the sim force's ±0.9 clamps scale the sources under them per
+  axis; the sender scales all but `hold` by Strength.
+- Runway texture: with `contact_compress_0..2`, each leg's compression high-passed (~0.12 s) is its bump (pushed like
+  that leg's touchdown); their RMS (smoothed ~0.3 s) over `ROUGH_REF` (0.01) makes the rumble up to 3× and fades the
+  paving seams (grass has none). Without per-leg data, or with steady compression, exactly the old model.
+- Synthetic goldens `effect-*.jsonl` pin each of Trim's own effects (shaker, brakes, shimmy, prop wash, transonic,
+  spoilers/canopy, per-leg touchdown + grass, rotor, weapon kicks). The four older recordings are kept as they are
+  (profiles without the new knobs).
 
 ### trim-base (all writes to the base go through here)
 ```rust

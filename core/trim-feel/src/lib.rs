@@ -26,7 +26,7 @@ pub mod travel;
 pub mod v2;
 
 pub use dcs::DcsFfb;
-pub use flight::{in_menu, DemoInput, FeelOptions, LiveFeel, Note, Parts};
+pub use flight::{in_menu, DemoInput, FeelOptions, LiveFeel, Note, Parts, Sources};
 pub use hold::{magnitudes, mix, HoldState, StreamMagnitudes};
 pub use profile::{FeelSettings, SimFeel};
 pub use travel::{TravelLimits, TravelProbe, TravelStep};
@@ -104,6 +104,8 @@ pub struct Status {
     /// The sim's autopilot is moving the stick (the stick's pitch and roll go to the PC as centred then).
     pub ap_flying: bool,
     pub ap_taken_over: bool,
+    /// The sim's autopilot is on (live), even when Trim doesn't move the stick for it.
+    pub ap_on: bool,
     pub ap_goal: V2,
     pub ghost_on: bool,
     pub takeover: f64,
@@ -148,6 +150,8 @@ pub struct FeelOutput {
     /// What DCS's relayed effects asked for this tick.
     pub dcs: Option<[f64; 2]>,
     pub parts: Parts,
+    /// The force by source, for a live graph: `stream + hold == sources.total() × envelope` (see `Sources`).
+    pub sources: Sources,
     pub notes: Vec<Note>,
     /// The shake guard is holding force off.
     pub shake_guard: bool,
@@ -328,14 +332,30 @@ impl Feel {
             &mut self.shake_guard_until,
         );
         // the mixer's own state gone non-finite: start it afresh (the envelope ramps back in)
-        let o = if [o.stream, o.hold, o.force_now].iter().all(|v| v.is_finite()) && self.hold.integral.is_finite()
-            && self.hold.target.is_finite() && self.hold.vel.is_finite() && self.hold.envelope.is_finite()
-        {
+        let fresh = [o.stream, o.hold, o.force_now].iter().all(|v| v.is_finite()) && self.hold.integral.is_finite()
+            && self.hold.target.is_finite() && self.hold.vel.is_finite() && self.hold.envelope.is_finite();
+        // by source: the flight's parts (a replay's recorded force as `other`), DCS's, the ±0.9 clamp, the hold
+        let mut sources = match (fresh, fixed.is_some(), self.sim_force) {
+            (true, false, Some(sf)) => {
+                let mut s = self.flight.sources;
+                s.other = sf - s.total();
+                s
+            }
+            (true, true, Some(sf)) => Sources { other: sf, ..Sources::default() },
+            _ => Sources::default(),
+        };
+        if fresh {
+            sources.dcs = o.sim_raw - self.sim_force.unwrap_or_default();
+            sources.scale_sim(flight::clamp_ratio(o.sim_raw, o.sim_raw.clamp(-0.9, 0.9)));
+            sources.hold = o.hold_raw;
+        }
+        let o = if fresh {
             o
         } else {
             self.hold = HoldState::default();
             self.bad.push("hold state");
-            hold::HoldOut { stream: V2::default(), hold: V2::default(), force_now: V2::default(), ..o }
+            hold::HoldOut { stream: V2::default(), hold: V2::default(), force_now: V2::default(), sim_raw: V2::default(),
+                            hold_raw: V2::default(), ..o }
         };
         let mut notes = std::mem::take(&mut self.notes);
         if o.want_force_on && !notes.contains(&Note::WantForceOn) {
@@ -353,6 +373,7 @@ impl Feel {
             live_note: f.live_note.map(String::from),
             ap_flying: f.ap_flying,
             ap_taken_over: f.ap_taken_over,
+            ap_on: f.live_now && f.ap_on,
             ap_goal: f.ap_goal,
             ghost_on: f.ghost_on,
             takeover: f.takeover,
@@ -385,6 +406,7 @@ impl Feel {
             sim_force: self.sim_force.map(V2::arr),
             dcs: o.dcs.map(V2::arr),
             parts: if self.sim_force.is_some() { self.flight.parts } else { Parts::default() },
+            sources,
             notes,
             shake_guard: i.t < self.shake_guard_until,
             stick_centre: self.flight.trim_centre.arr(),
@@ -399,6 +421,10 @@ impl Feel {
             bad_out |= guard::clean_pair(v);
         }
         bad_out |= guard::clean_parts(&mut out.parts);
+        if out.sources.named().iter().any(|(_, v)| !v.is_finite()) {
+            out.sources = Sources::default();
+            bad_out = true;
+        }
         if bad_out {
             self.bad.push("output");
         }
