@@ -394,6 +394,8 @@ impl Loop {
             let mut s = me.lock();
             let st = &out.status;
             s.force_now = out.force_now.map(|v| v * k);
+            let shown = s.force_now;
+            s.trace.tick(now, shown, &out, out.status.envelope * k);
             s.shake_guard = out.shake_guard;
             s.live_now = st.live_now;
             s.ap_flying = st.ap_flying;

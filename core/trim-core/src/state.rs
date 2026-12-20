@@ -77,6 +77,8 @@ pub struct State {
     /// When the base's temperature was last read (Inner::now seconds).
     pub temp_at: Option<f64>,
     pub thermal: crate::types::ThermalStatus,
+    /// The live force graph's rings (fixed size).
+    pub trace: crate::trace::Trace,
     pub ffb: crate::device::FfbStatus,
     /// "Record this flight" (recorder.rs): written by the loop under this lock.
     pub recorder: Option<crate::recorder::Recorder>,
@@ -130,6 +132,7 @@ impl State {
             halt: false,
             temp_at: None,
             thermal: Default::default(),
+            trace: Default::default(),
             ffb: Default::default(),
             recorder: None,
             demo: None,

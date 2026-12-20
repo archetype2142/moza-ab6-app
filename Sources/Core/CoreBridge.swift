@@ -81,6 +81,9 @@ final class CoreBridge {
 
     func send(_ c: Command) { core.command(c: c) }
 
+    /// The live force graph's last 10 s and the force's sources now (the Force page reads it at 30 Hz).
+    func forceTrace() -> ForceTrace { core.forceTrace() }
+
     /// The app is quitting (or was killed): force off and the base handed back before the process goes.
     func shutdown() {
         timer?.invalidate()

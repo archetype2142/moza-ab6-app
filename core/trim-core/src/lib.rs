@@ -23,6 +23,7 @@ pub mod teach;
 pub mod thumbhat;
 pub mod trimfollow;
 pub mod thermal;
+pub mod trace;
 pub mod travel;
 pub mod twist;
 pub mod types;
@@ -269,6 +270,11 @@ impl Core {
             sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),
         }
+    }
+
+    /// The live force graph: the last 10 s of Trim's force (30 Hz, oldest first) and what's making it now.
+    pub fn force_trace(&self) -> ForceTrace {
+        self.inner.lock().trace.read()
     }
 
     pub fn snapshot(&self) -> Snapshot {

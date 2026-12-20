@@ -73,6 +73,14 @@ button, input, select { font:inherit; color:inherit; }
 
 /* grouped rows: plates on a 1px rule */
 .group { display:flex; flex-direction:column; gap:8px; }
+.fgraph { background:var(--plate); border:1px solid var(--rule-soft); border-radius:6px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+.fkeys { display:flex; gap:16px; align-items:center; font-size:12px; color:var(--ink3); }
+.fkeys i { display:inline-block; width:10px; height:2px; vertical-align:middle; margin-right:6px; }
+.fkeys b { color:var(--ink); font-weight:600; margin-left:4px; }
+#fg-plot { width:100%; height:120px; background:var(--well); border-radius:4px; display:block; }
+#fg-sources { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--ink2); }
+#fg-sources div { display:flex; justify-content:space-between; }
+#fg-sources span.mono { color:var(--ink); font-size:11.5px; }
 .rows { display:flex; flex-direction:column; gap:1px; background:var(--rule-soft); border:1px solid var(--rule-soft); border-radius:6px; overflow:hidden; }
 .rows.off { opacity:.5; pointer-events:none; }
 .set { display:flex; align-items:center; gap:18px; padding:13px 16px; background:var(--plate); min-height:52px; }
@@ -350,6 +358,13 @@ dialog .row { justify-content:flex-end; }
             <div class="group"><span class="label">Limits</span><div class="rows" id="g-limits"></div></div>
             <div class="group"><span class="label">Game and Trim effects</span><div class="rows" id="g-effects"></div></div>
             <div class="group"><span class="label">Calibration</span><div class="rows" id="g-cal"></div></div>
+            <div class="group"><span class="label">Trim's force now</span>
+              <div class="fgraph">
+                <div class="fkeys"><span><i style="background:var(--ink2)"></i>Roll <b class="mono" id="fg-roll">+0.00</b></span><span><i style="background:var(--live)"></i>Pitch <b class="mono" id="fg-pitch">+0.00</b></span><span class="mono faint" style="margin-left:auto">last 10 s</span></div>
+                <canvas id="fg-plot" height="120" aria-label="Trim's force over the last 10 seconds"></canvas>
+                <div id="fg-sources"></div>
+              </div>
+            </div>
             <div class="err" id="f-err"></div>
           </div>
         </div>
@@ -1042,6 +1057,41 @@ function renderLive() {
   $("thumbv").style.color = axisLive(3) || axisLive(4) ? C.ink : C.ink4;
   const n = knownList().length, p = held.length;
   $("rackcount").textContent = `${n} found` + (p ? ` · ${p} held` : "");
+}
+// The Force page's live graph: GET /trace at 30 Hz, only while the page is open and the window visible.
+const fnum = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2);
+let traceBusy = false;
+async function pollTrace() {
+  if (page !== "force" || document.hidden || traceBusy) return;
+  traceBusy = true;
+  try { drawTrace(await (await fetch("/trace")).json()); } catch {} finally { traceBusy = false; }
+}
+setInterval(pollTrace, 1000 / 30);
+function drawTrace(t) {
+  const c = $("fg-plot"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const mid = h / 2, half = h / 2 / 1.2, y = v => mid - Math.max(-1.2, Math.min(1.2, v)) * half;
+  g.lineWidth = 1; g.strokeStyle = "#2C3235"; g.setLineDash([3, 4]);
+  for (const v of [-1, 1]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(w, y(v)); g.stroke(); }
+  g.setLineDash([]); g.strokeStyle = "#3A4145"; g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+  const step = w / (10 / t.period - 1);
+  const line = (vs, color) => {
+    if (vs.length < 2) return;
+    const x0 = w - (vs.length - 1) * step;
+    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+    vs.forEach((v, i) => i ? g.lineTo(x0 + i * step, y(v)) : g.moveTo(x0, y(v)));
+    g.stroke();
+  };
+  line(t.roll, "#B9B6AC"); line(t.pitch, "#F2B33D");
+  $("fg-roll").textContent = fnum(t.roll.at(-1) || 0);
+  $("fg-pitch").textContent = fnum(t.pitch.at(-1) || 0);
+  const active = t.sources.filter(s => Math.abs(s.x) >= 0.005 || Math.abs(s.y) >= 0.005);
+  $("fg-sources").innerHTML = active.length
+    ? active.map(s => `<div><span>${esc(s.name)}</span><span class="mono">roll ${fnum(s.x)}  pitch ${fnum(s.y)}</span></div>`).join("")
+    : `<span style="color:var(--ink4)">Nothing pushing right now.</span>`;
 }
 function renderForce() {
   const sr = S.base.serial, i = sr.info || {}, v = sr.values || {}, o = sr.original || {}, ready = sr.ready, f = S.force, r = f.readout;

@@ -28,6 +28,10 @@ struct ForceView: View {
                         row("Game force", "How strongly force effects from games come through.", .gameGain)
                         effectsRow
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionLabel(text: "Trim's force now")
+                        ForceGraph(bridge: model.bridge)
+                    }
                     group("Calibration") {
                         HStack(spacing: 18) {
                             RowText(title: "Travel", detail: "The base measures its travel by itself every time it's switched on. To redo it, switch the base off and on with your hands off the stick.")

@@ -596,6 +596,13 @@ fn serve(app: Arc<App>, server: tiny_http::Server) {
             (tiny_http::Method::Get, "/") => tiny_http::Response::from_string(html).with_header(html_header),
             (tiny_http::Method::Get, "/deck") => tiny_http::Response::from_string(deck_html).with_header(html_header),
             (tiny_http::Method::Get, "/state") => tiny_http::Response::from_string(state_json(&app).to_string()).with_header(json_header),
+            // the Force page's live graph, polled at 30 Hz while the page is open
+            (tiny_http::Method::Get, "/trace") => {
+                let t = app.core.force_trace();
+                let sources: Vec<Value> = t.sources.iter().map(|s| json!({"name": s.name, "x": s.x, "y": s.y})).collect();
+                tiny_http::Response::from_string(json!({"period": t.period, "roll": t.roll, "pitch": t.pitch, "sources": sources}).to_string())
+                    .with_header(json_header)
+            }
             (tiny_http::Method::Get, "/deck/state") => tiny_http::Response::from_string(deck(&app).0.to_string()).with_header(json_header),
             (tiny_http::Method::Get, "/deck/route") => tiny_http::Response::from_string(deck(&app).1.to_string()).with_header(json_header),
             (tiny_http::Method::Get, "/fonts/inter.woff2") => font(include_bytes!("../assets/fonts/inter-latin.woff2")),

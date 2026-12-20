@@ -211,6 +211,14 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     - Taking the base back from DCS with force on enables it again (Device Reset re-armed by take_back); trim-feel
       ramps it in.
     - Trim follow: a centre that isn't a number is no centre.
+  - Motor temperature protection (`thermal.rs`, `Settings.thermal`, `Command::SetThermal`, `Snapshot.thermal`):
+    Trim's own stream and hold are scaled, never a write to the base. Full to 45 °C, linear to 50% at 55 °C, held,
+    stopped at 60 °C (back below 58); falls at once, rises 0.1/s; a reading over 30 s old while force is on changes
+    nothing and says so; under DCS only a warning. Band changes logged; the status line has temp and factor.
+  - Live force graph (`trace.rs`, `Core::force_trace()`): 10 s of the force that went out at 30 Hz in fixed rings
+    (no allocation in the feel tick) and a breakdown by source from trim-feel's Parts (envelope × thermal scaled),
+    the hold and DCS's relayed effects. Mac: ForceGraph on the Force page (TimelineView, 30 Hz while shown);
+    Windows: GET /trace, polled at 30 Hz only while the Force page is open.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
     lib.rs on every platform; `msfs::EVENTS` still works).
   - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.

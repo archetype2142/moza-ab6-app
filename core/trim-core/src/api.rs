@@ -62,6 +62,18 @@ record! {
 
     pub struct GhostTarget { pub x: f64, pub y: f64 }
 
+    /// The live force graph (`Core::force_trace`): Trim's force on roll and pitch, one sample per `period` seconds,
+    /// oldest first (up to 10 s), and what's making it now.
+    pub struct ForceTrace {
+        pub period: f64,
+        pub roll: Vec<f32>,
+        pub pitch: Vec<f32>,
+        pub sources: Vec<ForceSource>,
+    }
+
+    /// One source of the force now ("Trim hold", "Buffet & shaker", "DCS"…), in the graph's units.
+    pub struct ForceSource { pub name: String, pub x: f64, pub y: f64 }
+
     /// What the force engine is doing, for the Fly and MSFS pages (trim-feel's Status).
     #[derive(Default)]
     pub struct FeelStatus {

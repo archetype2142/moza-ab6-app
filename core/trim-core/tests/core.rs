@@ -679,3 +679,28 @@ fn under_dcs_a_warm_base_is_only_a_warning() {
     assert!(s.thermal.note.as_deref().unwrap().contains("DCS drives the force now; Trim can't ease it."), "{:?}", s.thermal);
     core.shutdown();
 }
+
+#[test]
+fn the_force_graph_keeps_what_went_out() {
+    let dir = temp("trace");
+    let dev = Arc::new(FakeDevice::new());
+    dev.set_state(StickState { axes: [32768; 8], hat: None, buttons: 0 });
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    for_ms(1500, &core, true);
+    let t = core.force_trace();
+    assert!((t.period - 1.0 / 30.0).abs() < 1e-12);
+    // sampled from the core's start: ~1.7 s here at 30 a second
+    assert!((45..=65).contains(&t.roll.len()), "about 30 a second: {}", t.roll.len());
+    assert_eq!(t.roll.len(), t.pitch.len());
+    let last = *t.roll.last().unwrap() as f64;
+    assert!(last > 0.02, "the demo's push shows: {last}");
+    assert!((last - core.snapshot().force_x).abs() < 0.1);
+    let names: Vec<&str> = t.sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names[0], "Trim hold");
+    assert!(names.contains(&"DCS"));
+    assert!(t.sources.iter().any(|s| s.x.abs() > 0.01), "something makes the force: {:?}", t.sources);
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
