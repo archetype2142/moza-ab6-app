@@ -66,6 +66,8 @@ pub struct Parts {
     pub shaker: V2,
     /// Brake shudder and nosewheel shimmy.
     pub wheels: V2,
+    /// Helicopters: translational lift, vortex ring state, blade slap.
+    pub rotor: V2,
     /// What the Swift's force log calls "total": everything above before the hum, airframe and jolt.
     pub log_total: V2,
     /// The whole flight force (`simForce`), before the mixer.
@@ -215,6 +217,7 @@ pub struct Flight {
     pub shaker_level: f64,
     pub(crate) shudder_phase: f64,
     pub(crate) shimmy_phase: f64,
+    pub(crate) blade_phase: f64,
 }
 
 impl Default for Flight {
@@ -230,7 +233,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
-            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
+            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0, blade_phase: 0.0,
         }
     }
 }
@@ -760,7 +763,14 @@ impl Flight {
         out += fx;
 
         // Trim's own MSFS additions (not in the Swift), each zero while its profile knob is 0
-        let (mut controls, mut shaker, mut wheels) = (ZERO, ZERO, ZERO);
+        let (mut controls, mut shaker, mut wheels, mut rotor) = (ZERO, ZERO, ZERO, ZERO);
+        // helicopters (any sim): the rotor's effects; DCS's own force feedback present, they step back like the bumps
+        if self.live_now && f.rotor > 0.0 {
+            if let Some(d) = self.live_data.take() {
+                rotor = self.rotor_effects(&d, dt, f.rotor, t) * if self.dcs_driving { 0.3 } else { 1.0 };
+                self.live_data = Some(d);
+            }
+        }
         if self.live_now && !self.dcs_driving {
             if live_spring {
                 controls = (V2::new(0.0, self.droop + self.decel) + self.damping).clamp(-0.2, 0.2);
@@ -771,7 +781,7 @@ impl Flight {
                 self.live_data = Some(d);
             }
         }
-        out += controls + shaker + wheels;
+        out += controls + shaker + wheels + rotor;
         let mid_total = out;
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
@@ -794,7 +804,7 @@ impl Flight {
         out += self.jolt;
         self.force = out;
         self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt, controls,
-                             shaker, wheels, log_total: mid_total, total: out };
+                             shaker, wheels, rotor, log_total: mid_total, total: out };
         out
     }
 }
@@ -833,6 +843,44 @@ impl Flight {
         out.clamp(-0.2, 0.2)
     }
 }
+
+impl Flight {
+    /// A helicopter's rotor through the cyclic (Trim's own), in the air, `size` from the profile:
+    /// - translational lift: a 2-per-rev shudder as the airspeed passes ~10–40 kt (MOZA: 5–20 m/s), most at 15–25;
+    /// - vortex ring state: sinking faster than 500 ft/min below ~30 kt, a heavy irregular low shake (3–7 Hz);
+    /// - blade slap: descending (or pulling G) at 40–100 kt, a sharp knock twice per rev.
+    ///
+    /// The rotor turns at ~11 Hz two-per-rev (the UH-1H's 324 rpm, two blades) until the sims send rotor RPM.
+    fn rotor_effects(&mut self, d: &SimData, dt: f64, size: f64, t: f64) -> V2 {
+        if d.on_ground {
+            return ZERO;
+        }
+        let ias = d.ias.max(0.0);
+        self.blade_phase = (self.blade_phase + dt * 2.0 * PI * ROTOR_2REV_HZ) % (2.0 * PI);
+        let two_rev = self.blade_phase.sin();
+        let mut out = ZERO;
+        let etl = clamp01((ias - 10.0) / 6.0) * clamp01((40.0 - ias) / 15.0);
+        if etl > 0.0 {
+            out += V2::new(two_rev * 0.7, two_rev * 0.5) * 0.08 * etl;
+        }
+        let vrs = clamp01((-d.vs - 500.0) / 800.0) * clamp01((30.0 - ias) / 15.0);
+        if vrs > 0.0 {
+            let w = |hz: f64, p: f64| (t * 2.0 * PI * hz + p).sin();
+            let lurch = V2::new(w(3.1, 0.0) * 0.6 + w(7.3, 1.0) * 0.4, w(4.7, 2.0) * 0.6 + w(5.9, 0.5) * 0.4);
+            out += lurch * 0.12 * vrs;
+        }
+        let speed_band = clamp01((ias - 40.0) / 10.0) * clamp01((100.0 - ias) / 15.0);
+        let slap = speed_band * clamp01(clamp01((-d.vs - 200.0) / 500.0) + clamp01((d.g - 1.5) / 1.0));
+        if slap > 0.0 {
+            let knock = two_rev.max(0.0).powi(8);
+            out += V2::new(knock * 0.3, knock) * 0.07 * slap;
+        }
+        (out * size).clamp(-0.2, 0.2)
+    }
+}
+
+/// A two-bladed rotor's two-per-rev, Hz (324 rpm).
+pub const ROTOR_2REV_HZ: f64 = 324.0 / 60.0 * 2.0;
 
 /// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1); 0 when the packet doesn't say.
 fn brake_pedals(d: &SimData) -> (f64, f64) {

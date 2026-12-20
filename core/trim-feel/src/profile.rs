@@ -51,6 +51,8 @@ pub struct SimFeel {
     /// Starting points from MOZA's presets: default 12/18, F-16 18/24, UH-1H 10/15, P-51 14/20.
     pub onset_aoa: f64,
     pub stall_aoa: f64,
+    /// Helicopters: the rotor's effects (0…1): translational-lift shudder, vortex ring state, blade slap.
+    pub rotor: f64,
 }
 
 impl Default for SimFeel {
@@ -79,6 +81,7 @@ impl Default for SimFeel {
             shaker_hz: 0.0,
             onset_aoa: 0.0,
             stall_aoa: 0.0,
+            rotor: 0.0,
         }
     }
 }
@@ -120,7 +123,7 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
               g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
               rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0,
-              onset_aoa: 0.0, stall_aoa: 0.0 }
+              onset_aoa: 0.0, stall_aoa: 0.0, rotor: 0.0 }
 }
 
 impl SimFeel {
@@ -139,6 +142,11 @@ impl SimFeel {
     /// The buffet's onset and the stall AoA (degrees) for sims that don't give one (DCS).
     pub const fn aoa(self, onset_aoa: f64, stall_aoa: f64) -> SimFeel {
         SimFeel { onset_aoa, stall_aoa, ..self }
+    }
+
+    /// Helicopters: the rotor effects' size (0…1).
+    pub const fn rotor(self, rotor: f64) -> SimFeel {
+        SimFeel { rotor, ..self }
     }
 }
 
@@ -174,7 +182,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
         detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the rotor's beat through everything.",
         matches: &["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
-        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3).aoa(10.0, 15.0) },
+        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3).aoa(10.0, 15.0).rotor(0.8) },
     AircraftProfile { id: "c172", name: "Cessna 172 Skyhawk",
         detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, the engine's beat and a bumpy fixed-gear roll.",
         matches: &["172", "skyhawk"],

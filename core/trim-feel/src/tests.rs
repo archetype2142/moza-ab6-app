@@ -1256,3 +1256,41 @@ fn profile_aoa_numbers_when_the_sim_gives_no_stall_aoa() {
     let mut r = Run::new(SimData { aoa: 21.0, stall_aoa: 16.0, ..cruise() }, SimFeel { stall_on_warning: false, ..f16 });
     assert!(r.steps(300).status.stall > 0.9);
 }
+
+#[test]
+fn helicopter_rotor_translational_lift_vrs_and_blade_slap() {
+    let helo = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, rate_damping: 0.0,
+                         ..find("helo").feel };
+    assert_eq!(helo.rotor, 0.8);
+    let hover = SimData { ias: 0.0, vs: 0.0, g: 1.0, ay: 0.5, on_ground: false, ..cruise() };
+    let peak = |sim: SimData, f: SimFeel| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        let (_, x) = crossings(&mut r, 1000, |p| p.rotor.x);
+        let (n, y) = crossings(&mut r, 1000, |p| p.rotor.y);
+        (n, x.max(y))
+    };
+    // a steady hover: nothing
+    assert_eq!(peak(hover.clone(), helo).1, 0.0);
+    // translational lift at 20 kt: a 2-per-rev shudder (10.8 Hz: ~22 crossings a second)
+    let (n, p) = peak(SimData { ias: 20.0, ..hover.clone() }, helo);
+    assert!((20..=24).contains(&n) && p > 0.03 && p <= 0.08 * 0.7 * 0.8 + 1e-9, "{n} {p}");
+    // gone again in cruise (70 kt, level)
+    assert_eq!(peak(SimData { ias: 70.0, ..hover.clone() }, helo).1, 0.0);
+    // vortex ring state: 1300 ft/min down at 5 kt
+    let (_, p) = peak(SimData { ias: 5.0, vs: -1300.0, ..hover.clone() }, helo);
+    assert!(p > 0.05, "{p}");
+    // blade slap: descending at 70 kt, or pulling 2.5 G
+    let (_, p) = peak(SimData { ias: 70.0, vs: -700.0, ..hover.clone() }, helo);
+    assert!(p > 0.04, "{p}");
+    let (_, p) = peak(SimData { ias: 70.0, g: 2.5, ..hover.clone() }, helo);
+    assert!(p > 0.04, "{p}");
+    // only helicopters, and not on the ground
+    assert_eq!(peak(SimData { ias: 20.0, ..hover.clone() }, c172_msfs()).1, 0.0);
+    assert_eq!(peak(SimData { ias: 20.0, on_ground: true, ..hover }, helo).1, 0.0);
+    assert!(PROFILES_WITHOUT_ROTOR.iter().all(|id| find(id).feel.rotor == 0.0));
+}
+
+const PROFILES_WITHOUT_ROTOR: &[&str] = &["fa18", "f16", "a10", "f14", "su25", "warbird", "c172", "sf50", "c408", "pc12", "da40",
+                                          "piston", "turboprop", "jet", "other"];
