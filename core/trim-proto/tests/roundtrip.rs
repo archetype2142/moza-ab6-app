@@ -470,3 +470,42 @@ fn feel_extras_brakes_rates_nose() {
     fresh.sim.nose_on_ground = Some(false);
     round_trip(&[Message::Telemetry(fresh)]);
 }
+
+#[test]
+fn moza_extras_and_state() {
+    // shaped like trim-sims' msfs.rs output after the MOZA-comparison additions
+    let line = br#"{"n":3,"s":42,"sim":{"ail_l_deg":-2.5,"ail_r_deg":2.25,"comp0":0.31,"comp1":0.42,"comp2":0.4,"elev_deg":-4.0,"flying":true,"is_ac":1.0,"mach":0.182,"menu":false,"mmo":0.0,"pause":0,"prop_rpm":2350.0,"prop_thr":512.5,"q":44.1,"rho":1.225,"rtc":0.0,"rw_x":-1.5,"rw_y":2.0,"rw_z":-201.3,"spoil_h":0.0,"spoil_l":0.0,"spoil_r":0.0,"state":"flying"}}"#;
+    let t = tel(line);
+    let s = &t.sim;
+    assert_eq!((s.dyn_pressure, s.density, s.mach, s.mmo), (Some(44.1), Some(1.225), Some(0.182), Some(0.0)));
+    assert_eq!((s.rel_wind_x, s.rel_wind_y, s.rel_wind_z), (Some(-1.5), Some(2.0), Some(-201.3)));
+    assert_eq!((s.elevator_deg, s.aileron_left_deg, s.aileron_right_deg), (Some(-4.0), Some(-2.5), Some(2.25)));
+    assert_eq!((s.spoiler_handle, s.spoiler_left, s.spoiler_right), (Some(0.0), Some(0.0), Some(0.0)));
+    assert_eq!((s.prop_thrust, s.prop_rpm), (Some(512.5), Some(2350.0)));
+    assert_eq!((s.contact_compress_0, s.contact_compress_1, s.contact_compress_2), (Some(0.31), Some(0.42), Some(0.4)));
+    assert_eq!(s.state, Some(SimState::Flying));
+    assert!(!s.menu);
+    // the raw helpers (rtc, is_ac, pause) aren't modelled but survive
+    assert_eq!(encode(&Message::Telemetry(t.clone())), line.to_vec());
+
+    // every state but flying means menu, even when the packet's own "menu" says false
+    for st in ["paused", "menu", "cinematic", "crashed"] {
+        let d = format!(r#"{{"n":4,"s":42,"sim":{{"ax":1.0,"g":1.0,"menu":false,"state":"{st}"}}}}"#);
+        let t = tel(d.as_bytes());
+        assert_eq!(t.sim.state.map(SimState::name), Some(st));
+        assert!(t.sim.menu, "{st}");
+        assert_eq!(encode(&Message::Telemetry(t)), d.into_bytes());
+    }
+    // unknown or absent: None, and menu as before (an unknown name is kept on the wire)
+    let odd = tel(br#"{"n":5,"s":42,"sim":{"ax":1.0,"state":"warp"}}"#);
+    assert_eq!((odd.sim.state, odd.sim.menu), (None, false));
+    assert_eq!(encode(&Message::Telemetry(odd)), br#"{"n":5,"s":42,"sim":{"ax":1.0,"state":"warp"}}"#.to_vec());
+    assert_eq!(tel(br#"{"n":6,"s":42,"sim":{"ax":1.0}}"#).sim.state, None);
+    // built from scratch
+    let mut fresh = Telemetry { seq: 1, ..Default::default() };
+    fresh.sim.state = Some(SimState::Paused);
+    fresh.sim.menu = true;
+    fresh.sim.dyn_pressure = Some(12.5);
+    fresh.sim.contact_compress_2 = Some(0.0);
+    round_trip(&[Message::Telemetry(fresh)]);
+}

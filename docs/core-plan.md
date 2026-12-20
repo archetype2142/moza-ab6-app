@@ -59,6 +59,16 @@ How it runs:
   `Option`, raw MSFS values and signs, None when the PC doesn't send them. trim-sims' msfs.rs requests them; the
   remote-desk PC agent (the Mac's source today) doesn't yet. Signs, and what index 0 is on a taildragger, still
   need a live check.
+- Added 2026-12-20 from the MOZA comparison, same rules (Option, raw, None when not sent): `dyn_pressure` (`q`,
+  psf), `density` (`rho`, kg/m³), `mach`, `mmo`, `rel_wind_x/y/z` (`rw_x/y/z`, ft/s), `elevator_deg`
+  (`elev_deg`), `aileron_left_deg`/`aileron_right_deg` (`ail_l_deg`/`ail_r_deg`), `spoiler_handle`/`_left`/`_right`
+  (`spoil_h/l/r`, 0–1), `prop_thrust` (`prop_thr`, lbf, engine 1), `prop_rpm`, `contact_compress_0..2`
+  (`comp0..2`, 0–1). `brake_l`/`brake_r` now come from BRAKE … POSITION EX1 where the sim has it.
+- `state: Option<SimState>` (`"state"`: flying | paused | menu | cinematic | crashed) is what the sim says: the
+  Pause_EX1 / Sim / SimStart / SimStop / Crashed / FlightLoaded system events plus IS IN RTC and IS AIRCRAFT;
+  precedence crashed > menu > paused > cinematic > flying. `menu` stays as Swift reads it, and is also true for any
+  state but flying; the agent keeps its stillness check in `menu` because MSFS 2024's career and mission screens
+  can report a running sim. Raw helpers on the wire, not modelled: `rtc`, `is_ac`, `pause` (Pause_EX1's flags).
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back

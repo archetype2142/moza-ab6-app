@@ -193,6 +193,31 @@ const DATUMS: &[(&str, &str, &str)] = &[
     ("ROTATION VELOCITY BODY Y", "degrees per second", "rot_y"),
     ("ROTATION VELOCITY BODY Z", "degrees per second", "rot_z"),
     ("GEAR IS ON GROUND:0", "bool", "nose_gnd"),
+    // more for trim-feel, from what MOZA Cockpit reads (moza-msfs-compare.md); raw values, MSFS's signs
+    ("DYNAMIC PRESSURE", "pounds per square foot", "q"),
+    ("AMBIENT DENSITY", "kilograms per cubic meter", "rho"),
+    ("AIRSPEED MACH", "mach", "mach"),
+    ("MACH MAX OPERATE", "mach", "mmo"),
+    ("RELATIVE WIND VELOCITY BODY X", "feet per second", "rw_x"),
+    ("RELATIVE WIND VELOCITY BODY Y", "feet per second", "rw_y"),
+    ("RELATIVE WIND VELOCITY BODY Z", "feet per second", "rw_z"),
+    ("ELEVATOR DEFLECTION", "degrees", "elev_deg"),
+    ("AILERON LEFT DEFLECTION", "degrees", "ail_l_deg"),
+    ("AILERON RIGHT DEFLECTION", "degrees", "ail_r_deg"),
+    ("SPOILERS HANDLE POSITION", "percent over 100", "spoil_h"),
+    ("SPOILERS LEFT POSITION", "percent over 100", "spoil_l"),
+    ("SPOILERS RIGHT POSITION", "percent over 100", "spoil_r"),
+    ("PROP THRUST:1", "pounds", "prop_thr"),
+    ("PROP RPM:1", "rpm", "prop_rpm"),
+    ("CONTACT POINT COMPRESSION:0", "percent over 100", "comp0"),
+    ("CONTACT POINT COMPRESSION:1", "percent over 100", "comp1"),
+    ("CONTACT POINT COMPRESSION:2", "percent over 100", "comp2"),
+    // the EX1 brakes include the keyboard's and buttons' braking; where the sim has them they replace brake_l/_r
+    ("BRAKE LEFT POSITION EX1", "percent over 100", "brake_l_ex1"),
+    ("BRAKE RIGHT POSITION EX1", "percent over 100", "brake_r_ex1"),
+    // for "state" (with the system events below): a real-time cinematic, and whether the user is in an aircraft
+    ("IS IN RTC", "bool", "rtc"),
+    ("IS AIRCRAFT", "bool", "is_ac"),
     // each engine, gathered into "eng": [{...}] up to NUMBER OF ENGINES (engine 1 also keeps the plain keys above)
     ("NUMBER OF ENGINES", "number", "n_eng"),
     ("GENERAL ENG RPM:1", "rpm", "e1_rpm"),
@@ -352,6 +377,23 @@ const EVENTS: &[&str] = &[
 ];
 const EVENT_BASE: u32 = 100;
 
+/// System events behind `"state"`, subscribed with these client event ids (below EVENT_BASE). Received as
+/// SIMCONNECT_RECV_EVENT (FlightLoaded as _EVENT_FILENAME): uEventID at byte 16, dwData at 20.
+const SYS_PAUSE: u32 = 10;
+const SYS_SIM: u32 = 11;
+const SYS_START: u32 = 12;
+const SYS_STOP: u32 = 13;
+const SYS_CRASHED: u32 = 14;
+const SYS_LOADED: u32 = 15;
+const SYS_EVENTS: &[(u32, &str)] = &[
+    (SYS_PAUSE, "Pause_EX1"),
+    (SYS_SIM, "Sim"),
+    (SYS_START, "SimStart"),
+    (SYS_STOP, "SimStop"),
+    (SYS_CRASHED, "Crashed"),
+    (SYS_LOADED, "FlightLoaded"),
+];
+
 /// Events waiting for the sim thread: (index in EVENTS, value).
 static QUEUE: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
 
@@ -425,6 +467,7 @@ type FnSetData = unsafe extern "system" fn(Handle, u32, u32, u32, u32, u32, *con
 type FnFacList = unsafe extern "system" fn(Handle, u32, u32) -> i32;
 type FnFacDef = unsafe extern "system" fn(Handle, u32, *const c_char) -> i32;
 type FnFacData = unsafe extern "system" fn(Handle, u32, u32, *const c_char, *const c_char) -> i32;
+type FnSubscribe = unsafe extern "system" fn(Handle, u32, *const c_char) -> i32;
 
 struct Api {
     open: FnOpen,
@@ -441,6 +484,7 @@ struct Api {
     fac_list: Option<FnFacList>,
     fac_def: Option<FnFacDef>,
     fac_data: Option<FnFacData>,
+    subscribe: Option<FnSubscribe>,
 }
 
 const DATATYPE_FLOAT64: u32 = 4;
@@ -450,6 +494,8 @@ const FLAG_TAGGED: u32 = 2;
 const RECV_EXCEPTION: u32 = 1;
 const RECV_OPEN: u32 = 2;
 const RECV_QUIT: u32 = 3;
+const RECV_EVENT: u32 = 4;
+const RECV_EVENT_FILENAME: u32 = 6;
 const RECV_SIMOBJECT_DATA: u32 = 8;
 const RECV_SYSTEM_STATE: u32 = 15;
 const RECV_AIRPORT_LIST: u32 = 18;
@@ -651,6 +697,7 @@ fn load() -> Option<(Api, String)> {
             fac_def: sym(b"SimConnect_AddToFacilityDefinition\0").map(|p| unsafe { std::mem::transmute::<_, FnFacDef>(p) }),
             fac_data: sym(b"SimConnect_RequestFacilityData\0").map(|p| unsafe { std::mem::transmute::<_, FnFacData>(p) }),
             save: sym(b"SimConnect_FlightSave\0").map(|p| unsafe { std::mem::transmute::<_, FnSave>(p) }),
+            subscribe: sym(b"SimConnect_SubscribeToSystemEvent\0").map(|p| unsafe { std::mem::transmute::<_, FnSubscribe>(p) }),
         };
         return Some((api, path));
     }
@@ -777,6 +824,15 @@ fn connect(a: &Api) -> Option<Handle> {
             sent.push((id, f));
         }
     }
+    if let Some(subscribe) = a.subscribe {
+        for (id, name) in SYS_EVENTS {
+            let n = CString::new(*name).unwrap();
+            unsafe { subscribe(h, *id, n.as_ptr()) };
+            let mut sid = 0u32;
+            unsafe { (a.last_id)(h, &mut sid) };
+            sent.push((sid, name));
+        }
+    }
     let hr = unsafe { (a.request)(h, REQ_DATA, DEF, OBJECT_USER, PERIOD_SIM_FRAME, FLAG_TAGGED, 0, 0, 0) };
     if hr < 0 {
         log(&format!("sim: data request refused (0x{hr:08x})"));
@@ -811,6 +867,10 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
     let mut route_names: Vec<String> = Vec::new();
     let mut still_since: Option<Instant> = None;
     let mut in_menu = false;
+    // the system events: Pause_EX1's flags (0 = not paused), and Crashed until the next SimStart / FlightLoaded
+    let mut pause_flags: u32 = 0;
+    let mut crashed = false;
+    let mut last_state = "";
     let mut flying_since: Option<Instant> = None;
     let mut plan_meta: Option<Value> = None;
     let mut switches: std::collections::HashMap<&str, Option<f64>> = std::collections::HashMap::new();
@@ -847,6 +907,32 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
             match rd32(buf, 8).unwrap_or(0) {
                 RECV_QUIT => return,
                 RECV_OPEN => {}
+                RECV_EVENT | RECV_EVENT_FILENAME => {
+                    let (id, data) = (rd32(buf, 16).unwrap_or(0), rd32(buf, 20).unwrap_or(0));
+                    match id {
+                        SYS_PAUSE => {
+                            if data != pause_flags {
+                                log(&format!("sim: Pause_EX1 {data}"));
+                            }
+                            pause_flags = data;
+                        }
+                        SYS_SIM => flying = Some(data != 0),
+                        SYS_START => {
+                            flying = Some(true);
+                            crashed = false;
+                        }
+                        SYS_STOP => flying = Some(false),
+                        SYS_CRASHED => {
+                            log("sim: Crashed");
+                            crashed = true;
+                        }
+                        SYS_LOADED => {
+                            log(&format!("sim: FlightLoaded {}", rdstr(buf, 24, 260)));
+                            crashed = false;
+                        }
+                        _ => {}
+                    }
+                }
                 RECV_EXCEPTION => {
                     let (ex, send, idx) = (rd32(buf, 12).unwrap_or(0), rd32(buf, 16).unwrap_or(0), rd32(buf, 20).unwrap_or(0));
                     let what = SENT.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(i, _)| *i == send).map(|(_, n)| n.clone());
@@ -1036,6 +1122,12 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
                             }
                         }
                     }
+                    // the EX1 brakes, where the sim has them, are the ones to report
+                    for (ex, k) in [("brake_l_ex1", "brake_l"), ("brake_r_ex1", "brake_r")] {
+                        if let Some(v) = m.remove(ex) {
+                            m.insert(k.into(), v);
+                        }
+                    }
                     // total fuel flow over the engines
                     let lbgal = m.get("fuel_lbgal").and_then(|v| v.as_f64()).filter(|w| *w > 1.0).unwrap_or(6.0);
                     let per: Vec<f64> = (1..=4).map(|i| m.remove(&format!("ff{i}")).and_then(|v| v.as_f64()).unwrap_or(0.0) / lbgal).collect();
@@ -1115,8 +1207,32 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
             } else {
                 still_since = None;
             }
+            let guess = nowhere || still_since.map_or(false, |t| t.elapsed() > Duration::from_millis(500));
+            // what the sim says (once it has said whether a flight is running): see trim-proto's SimState
+            let state = flying.map(|f| {
+                if crashed {
+                    "crashed"
+                } else if !f || num("is_ac").map_or(false, |v| v < 0.5) {
+                    "menu"
+                } else if pause_flags != 0 {
+                    "paused"
+                } else if num("rtc").map_or(false, |v| v > 0.5) {
+                    "cinematic"
+                } else {
+                    "flying"
+                }
+            });
+            if let Some(st) = state {
+                if st != last_state {
+                    log(&format!("sim: state {st}"));
+                    last_state = st;
+                }
+                m.insert("state".into(), json!(st));
+                m.insert("pause".into(), json!(pause_flags));
+            }
             let was_menu = in_menu;
-            in_menu = nowhere || still_since.map_or(false, |t| t.elapsed() > Duration::from_millis(500));
+            // MSFS 2024's career and mission screens can say the sim is running: the stillness guess stays
+            in_menu = guess || state.map_or(false, |st| st != "flying");
             if in_menu != was_menu {
                 log(if in_menu { "sim: menus or paused (no motion)" } else { "sim: flying again" });
             }
