@@ -474,7 +474,7 @@ fn feel_extras_brakes_rates_nose() {
 #[test]
 fn moza_extras_and_state() {
     // shaped like trim-sims' msfs.rs output after the MOZA-comparison additions
-    let line = br#"{"n":3,"s":42,"sim":{"ail_l_deg":-2.5,"ail_r_deg":2.25,"comp0":0.31,"comp1":0.42,"comp2":0.4,"elev_deg":-4.0,"flying":true,"is_ac":1.0,"mach":0.182,"menu":false,"mmo":0.0,"pause":0,"prop_rpm":2350.0,"prop_thr":512.5,"q":44.1,"rho":1.225,"rtc":0.0,"rw_x":-1.5,"rw_y":2.0,"rw_z":-201.3,"spoil_h":0.0,"spoil_l":0.0,"spoil_r":0.0,"state":"flying"}}"#;
+    let line = br#"{"n":3,"s":42,"sim":{"ail_l_deg":-2.5,"ail_r_deg":2.25,"canopy":0.0,"comp0":0.31,"comp1":0.42,"comp2":0.4,"elev_deg":-4.0,"flying":true,"is_ac":1.0,"mach":0.182,"menu":false,"mmo":0.0,"pause":0,"prop_rpm":2350.0,"prop_thr":512.5,"q":44.1,"rho":1.225,"rotor_rpm":0.0,"rtc":0.0,"rw_x":-1.5,"rw_y":2.0,"rw_z":-201.3,"spoil_h":0.0,"spoil_l":0.0,"spoil_r":0.0,"state":"flying"}}"#;
     let t = tel(line);
     let s = &t.sim;
     assert_eq!((s.dyn_pressure, s.density, s.mach, s.mmo), (Some(44.1), Some(1.225), Some(0.182), Some(0.0)));
@@ -483,6 +483,7 @@ fn moza_extras_and_state() {
     assert_eq!((s.spoiler_handle, s.spoiler_left, s.spoiler_right), (Some(0.0), Some(0.0), Some(0.0)));
     assert_eq!((s.prop_thrust, s.prop_rpm), (Some(512.5), Some(2350.0)));
     assert_eq!((s.contact_compress_0, s.contact_compress_1, s.contact_compress_2), (Some(0.31), Some(0.42), Some(0.4)));
+    assert_eq!((s.canopy, s.rotor_rpm), (Some(0.0), Some(0.0)));
     assert_eq!(s.state, Some(SimState::Flying));
     assert!(!s.menu);
     // the raw helpers (rtc, is_ac, pause) aren't modelled but survive
@@ -507,6 +508,7 @@ fn moza_extras_and_state() {
     fresh.sim.menu = true;
     fresh.sim.dyn_pressure = Some(12.5);
     fresh.sim.contact_compress_2 = Some(0.0);
+    fresh.sim.rotor_rpm = Some(395.5);
     round_trip(&[Message::Telemetry(fresh)]);
 }
 

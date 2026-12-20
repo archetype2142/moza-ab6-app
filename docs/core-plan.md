@@ -75,6 +75,9 @@ How it runs:
   DCS sends d(angle)/dt, the same wings level but apart in a banked turn.
 - Added for DCS (remote-desk 71cc741): `beta` (sideslip, degrees), `speedbrake` (`spdbrk`, 0–1), `canopy` (0–1),
   and the counts `gun_rounds`, `stores`, `chaff`, `flares` (i64). DCS also sends `mach`, `rot_*` and `eng[].n1`.
+- One field per quantity across sims: MSFS also sends `canopy` (CANOPY OPEN) and `rotor_rpm` (ROTOR RPM:1; DCS has
+  no generic source). The speedbrake is `speedbrake` from DCS and `spoiler_handle` from MSFS (SPOILERS HANDLE
+  POSITION, the same lever in most aircraft): kept apart as raw values; trim-feel can take whichever is present.
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back

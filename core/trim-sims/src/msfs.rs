@@ -214,6 +214,9 @@ const DATUMS: &[(&str, &str, &str)] = &[
     ("CONTACT POINT COMPRESSION:0", "percent over 100", "comp0"),
     ("CONTACT POINT COMPRESSION:1", "percent over 100", "comp1"),
     ("CONTACT POINT COMPRESSION:2", "percent over 100", "comp2"),
+    // the same keys as DCS sends for these
+    ("CANOPY OPEN", "percent over 100", "canopy"),
+    ("ROTOR RPM:1", "rpm", "rotor_rpm"),
     // the EX1 brakes include the keyboard's and buttons' braking; where the sim has them they replace brake_l/_r
     ("BRAKE LEFT POSITION EX1", "percent over 100", "brake_l_ex1"),
     ("BRAKE RIGHT POSITION EX1", "percent over 100", "brake_r_ex1"),

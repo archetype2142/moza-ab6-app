@@ -302,7 +302,7 @@ pub struct SimData {
     pub beta: Option<f64>,
     /// `spdbrk`: speedbrake, 0–1 (DCS LoGetMechInfo).
     pub speedbrake: Option<f64>,
-    /// `canopy`: canopy, 0–1, 0 = closed (DCS LoGetMechInfo).
+    /// `canopy`: canopy, 0–1, 0 = closed (DCS LoGetMechInfo; MSFS CANOPY OPEN).
     pub canopy: Option<f64>,
     /// `gun_rounds`: cannon rounds left (DCS LoGetPayloadInfo); a drop is a shot.
     pub gun_rounds: Option<i64>,
@@ -312,6 +312,8 @@ pub struct SimData {
     pub chaff: Option<i64>,
     /// `flares`: flares left (DCS LoGetSnares).
     pub flares: Option<i64>,
+    /// `rotor_rpm`: main rotor rpm (MSFS ROTOR RPM:1; DCS has no generic source).
+    pub rotor_rpm: Option<f64>,
     /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
     /// of those that are. Ignored by `==`.
     pub extra: crate::Extra,
@@ -459,6 +461,7 @@ impl Default for SimData {
             stores: None,
             chaff: None,
             flares: None,
+            rotor_rpm: None,
             extra: crate::Extra::default(),
         }
     }
