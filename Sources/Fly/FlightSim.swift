@@ -200,6 +200,8 @@ final class FlightSim {
     @ObservationIgnored private var tyreBuzz = SIMD2<Double>(0, 0)
     @ObservationIgnored private var jetRoar = SIMD2<Double>(0, 0)
     @ObservationIgnored private var airframe = SIMD2<Double>(0, 0)
+    /// DCS is sending its own force feedback: Trim's own shakes step back (see `forces`).
+    @ObservationIgnored private var dcsDriving = false
     @ObservationIgnored private var seamKick = SIMD2<Double>(0, 0)
     @ObservationIgnored private var rolled = 0.0          // metres rolled on the ground, for the paving seams
     @ObservationIgnored private var nextSeam = 4.0
@@ -693,7 +695,7 @@ final class FlightSim {
         lines.append(String(format: "ap: wants stick %@ taken over %@ takeover %.2f bank %.1f goal x %+.3f y %+.3f last let-go: %@",
                             model.apMovesStick ? "Y" : "n", apTakenOver ? "Y" : "n", takeover, d.bank, apGoal.x, apGoal.y, takeoverNote))
         lines.append(String(format: "G load %.2f", load))
-        lines.append("source \(d.source) title \(d.title)  DCS force relay: \(model.dcsForce.active ? "on" : "off") lines \(model.dcsForce.count) running \(model.dcsForce.runningEffects)")
+        lines.append("source \(d.source) title \(d.title)  DCS force relay: \(model.dcsForce.active ? "on" : "off") lines \(model.dcsForce.count) running \(model.dcsForce.runningEffects)\(dcsDriving ? "  Trim shakes stepped back" : "")")
         lines.append(String(format: "ground gs %.1f kt rolled %.0f m rumble %.3f", d.groundKt, rolled, groundLevel))
         lines.append(String(format: "engine rpm %.0f n1 %.1f thr %.2f starter %@ shake %.3f", d.rpm, d.n1, d.throttle,
                             d.starter == true ? "Y" : "n", engineLevel))
@@ -735,6 +737,7 @@ final class FlightSim {
         } else {
             seamKick = .zero; mainsAt = 0
         }
+        if dcsDriving { ground *= 0.6 }
         groundLevel = simd_length(ground)
         out += ground
         // engine. Until 2026-12-20 this was about 0.002 of the base's torque at idle: nothing you could feel with
@@ -771,6 +774,8 @@ final class FlightSim {
             eng += SIMD2<Double>(0.3, 1) * whine
             eng += SIMD2<Double>(jetRoar.x * 0.5, jetRoar.y) * roarSize
         }
+        // DCS: its modules shake the stick themselves (engine, guns, stall), so Trim's engine is only a trace
+        if dcsDriving { eng *= 0.15 }
         let engLen = simd_length(eng)
         if engLen > 0.45 { eng *= 0.45 / engLen }
         engineLevel = min(engLen, 0.45)
@@ -816,6 +821,7 @@ final class FlightSim {
     }
 
     private func forces(_ dt: Double, _ model: AppModel) -> SIMD2<Double> {
+        dcsDriving = liveNow && model.dcsForce.active
         let f = model.simFeel
         let t = lastTick
         var out = SIMD2<Double>(0, 0)
@@ -845,9 +851,11 @@ final class FlightSim {
                 ghostTarget = nil
                 note("You have control. Fly it out from here.")
             }
-        } else if liveNow && model.dcsForce.active {
+        } else if dcsDriving {
             // DCS is driving the stick's feel itself (its own FFB, relayed): its springs, trim and forces replace
-            // Trim's spring and G model. Trim's effects below (runway, engine, airframe, turbulence) stay on top.
+            // Trim's spring and G model. Trim's own shakes below step back so the two don't pile up (2026-12-20: the
+            // Su-25T shook constantly, Trim's jet roar at 88% N1 on top of DCS's own effects): engine to 15%,
+            // turbulence to 30%, buffet and the airframe hum and rattle off. The runway stays at 60%: DCS has none.
         } else if liveNow, let l = live {
             // live MSFS: the force builds over the whole travel instead of saturating a third of the way out,
             // and pulling G loads the stick by itself (a fighter's force per G), so 7 G takes a real pull
@@ -888,11 +896,12 @@ final class FlightSim {
             chopNoise += (-chopNoise / 0.03) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 8   // about unit size
             bumps = (SIMD2(chopNoise.x * 0.5, chopNoise.y) * 0.08 + gust * 0.1) * turb * (f.turbulence / 0.7)
             bumps = simd_clamp(bumps, SIMD2(repeating: -0.15), SIMD2(repeating: 0.15))
+            if dcsDriving { bumps *= 0.3 }
         }
         out += bumps
 
         // buffet and flutter: a fast shudder, mostly in pitch
-        let b = buffetLevel
+        let b = dcsDriving ? 0 : buffetLevel
         if b > 0 {
             let s = sin(t * 2 * .pi * 14.5) * 0.7 + sin(t * 2 * .pi * 9.2) * 0.3
             out += SIMD2(s * 0.4, s) * b * 0.5 * f.buffet
@@ -917,10 +926,10 @@ final class FlightSim {
         }
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
-        let hum = sin(t * 2 * .pi * 23) * 0.025 * min(1.5, (live?.speed ?? speed) / 220)
+        let hum = dcsDriving ? 0 : sin(t * 2 * .pi * 23) * 0.025 * min(1.5, (live?.speed ?? speed) / 220)
         out += SIMD2(hum * 0.5, hum)
         // live: air loads rattle the airframe as dynamic pressure builds (fast and low shakes; slow and high doesn't)
-        if liveNow, let d = liveData, !d.onGround {
+        if liveNow, !dcsDriving, let d = liveData, !d.onGround {
             airframe += (-airframe / 0.015) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 11
             let q = (d.ias / 350) * (d.ias / 350)
             let size = 0.03 * min(2.5, max(0, q - 0.3)) * (f.turbulence / 0.5)
