@@ -88,8 +88,8 @@ impl Inner {
                 s.settings.feel.center_y = y.clamp(-1.0, 1.0);
                 s.changed();
             }
-            Command::DemoForce { x, y, active } => {
-                self.lock().demo_force = active.then_some([x, y]);
+            Command::DemoForce { demo } => {
+                self.lock().demo = demo;
             }
             Command::Pulse { x, y, ms } => {
                 let ok = { let s = self.lock(); s.connected && !s.halted() };

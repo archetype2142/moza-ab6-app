@@ -1,5 +1,5 @@
-// What each stick button does, per profile, and the engine that does it: keyboard and mouse events
-// posted to macOS (needs Accessibility permission), from the HID thread so a press costs no UI time.
+// What each stick button does, per profile, as the Buttons page shows it. trim-core decides when a binding
+// fires; CoreBridge's MacHost posts the keyboard and mouse events to macOS (needs Accessibility permission).
 
 import AppKit
 import CoreGraphics
@@ -95,7 +95,7 @@ enum Control {
 }
 
 struct Profile: Codable, Identifiable, Hashable {
-    var id = UUID()
+    var id = UUID().uuidString
     var name: String
     /// Apps this profile follows. Empty = the "Everywhere" profile.
     var apps: [String] = []
@@ -103,82 +103,13 @@ struct Profile: Codable, Identifiable, Hashable {
     var bindings: [Int: ButtonAction] = [:]
 }
 
-/// Runs on the HID thread. Holds its own copy of the active bindings so it never waits on the main thread.
-final class BindingEngine: @unchecked Sendable {
-    private let lock = NSLock()
-    private var bindings: [Int: ButtonAction] = [:]
-    private var previous = StickState()
-    private let macroQueue = DispatchQueue(label: "Trim macros", qos: .userInteractive)
-    private let source = CGEventSource(stateID: .hidSystemState)
-    var enabled = true
-
-    func use(_ b: [Int: ButtonAction]) { lock.withLock { bindings = b } }
-
+/// macOS's Accessibility permission, which posting key and mouse events needs.
+enum BindingEngine {
     static var hasPermission: Bool { AXIsProcessTrusted() }
 
     static func askPermission() {
         let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
-    }
-
-    /// Called with every new stick state.
-    func handle(_ s: StickState) {
-        let (b, on) = lock.withLock { (bindings, enabled) }
-        defer { previous = s }
-        guard on, !b.isEmpty else { return }
-        for id in b.keys {
-            let was = pressed(previous, id), now = pressed(s, id)
-            if was != now, let a = b[id] { fire(a, down: now) }
-        }
-    }
-
-    private func pressed(_ s: StickState, _ id: Int) -> Bool {
-        id >= Control.hatBase ? s.hat == id - Control.hatBase : s.isPressed(id)
-    }
-
-    private func fire(_ a: ButtonAction, down: Bool) {
-        switch a {
-        case .joystick:
-            return
-        case .key(let k):
-            post(k, down: down)   // held for as long as the button is
-        case .mouse(let m):
-            mouse(m, down: down)
-        case .macro(let steps):
-            guard down else { return }
-            macroQueue.async { [self] in
-                for st in steps {
-                    post(st.key, down: true)
-                    usleep(useconds_t(max(10, st.holdMS)) * 1000)
-                    post(st.key, down: false)
-                    usleep(useconds_t(max(0, st.gapMS)) * 1000)
-                }
-            }
-        }
-    }
-
-    private func post(_ k: KeyCombo, down: Bool) {
-        guard let e = CGEvent(keyboardEventSource: source, virtualKey: k.keyCode, keyDown: down) else { return }
-        e.flags = CGEventFlags(rawValue: k.modifiers)
-        e.post(tap: .cghidEventTap)
-    }
-
-    private func mouse(_ m: MouseAction, down: Bool) {
-        let loc = CGEvent(source: nil)?.location ?? .zero
-        switch m {
-        case .scrollUp, .scrollDown:
-            guard down else { return }
-            CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: m == .scrollUp ? 3 : -3, wheel2: 0, wheel3: 0)?
-                .post(tap: .cghidEventTap)
-        case .left, .right, .middle:
-            let (type, button): (CGEventType, CGMouseButton) = switch m {
-            case .left: (down ? .leftMouseDown : .leftMouseUp, .left)
-            case .right: (down ? .rightMouseDown : .rightMouseUp, .right)
-            default: (down ? .otherMouseDown : .otherMouseUp, .center)
-            }
-            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: loc, mouseButton: button)?
-                .post(tap: .cghidEventTap)
-        }
     }
 }
 

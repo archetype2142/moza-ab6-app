@@ -25,7 +25,7 @@ fn temp(name: &str) -> String {
 }
 
 fn config(dir: &str, mac: Option<&str>) -> CoreConfig {
-    CoreConfig { data_dir: dir.into(), log_dir: format!("{dir}/logs"), fake_base: true, link: LinkKind::None, mac_defaults_json: mac.map(String::from) }
+    CoreConfig { data_dir: dir.into(), log_dir: format!("{dir}/logs"), fake_base: true, link: LinkKind::Off, mac_defaults_json: mac.map(String::from) }
 }
 
 fn wait() {

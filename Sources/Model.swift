@@ -1,10 +1,12 @@
-// The app's state: the stick as the UI sees it (sampled at display rate from the HID thread), what has
-// been learned about it this session, the user's names for things, and the force-feedback feel.
+// The app's state as the screens see it. trim-core (core/) does the work: it reads the base, runs the force, the
+// buttons and the lights, and talks to the sims. CoreBridge copies its snapshot into these properties at display
+// rate; the methods and setters below send the screens' changes to it as commands.
 
+import AppKit
 import Foundation
 import Observation
-import AppKit
 import SwiftUI
+import TrimCore
 
 struct TrailPoint { let x: Double; let y: Double; let t: TimeInterval }
 
@@ -13,227 +15,166 @@ struct TrailPoint { let x: Double; let y: Double; let t: TimeInterval }
 final class AppModel {
     static let shared = AppModel()
 
-    let stick = HIDStick()
-    @ObservationIgnored lazy var ffb = ForceFeedback(stick: stick)
+    @ObservationIgnored let bridge = CoreBridge()
+    /// True while CoreBridge copies the core's state in (so the setters don't send it straight back).
+    @ObservationIgnored var applying = false
+    /// The core's clock at the last snapshot.
+    @ObservationIgnored var coreNow = 0.0
 
-    private(set) var state = StickState()
-    private(set) var connected = false
-    private(set) var productName = ""
-    private(set) var reportsPerSecond = 0
+    /// Sets a property only when it changed, so an unchanged value never redraws a screen.
+    func update<T: Equatable>(_ kp: ReferenceWritableKeyPath<AppModel, T>, _ v: T) {
+        if self[keyPath: kp] != v { self[keyPath: kp] = v }
+    }
+
+    // MARK: the stick
+    var state = StickState()
+    var connected = false
+    var productName = ""
+    var reportsPerSecond = 0
     /// Recent stick positions for the trail, newest last.
     private(set) var trail: [TrailPoint] = []
-    /// Buttons pressed at least once this session or named before, in the order found.
-    private(set) var knownButtons: [Int] = [] { didSet { if knownButtons != oldValue { save() } } }
+    var knownButtons: [Int] = []
     /// When each button was last pressed (for the strip's "just pressed" glow).
-    private(set) var lastPress: [Int: TimeInterval] = [:]
-    /// Where the base's wall sits in each direction; that point counts as full deflection (Model+Travel).
-    var travel = TravelLimits()
-    /// The travel finder while it runs.
-    var travelProbe: TravelProbe?
+    var lastPress: [Int: TimeInterval] = [:]
     /// Roll and pitch straight from the sensor, before usable-travel scaling (-1…1, + right and + back).
     @ObservationIgnored var rawXY = SIMD2<Double>(0, 0)
-    /// The base's travel-shaping settings, read once when its port opens (Model+Base, travel log).
-    @ObservationIgnored var travelSettings = ""
-    /// Lowest and highest value seen per axis this session.
-    private(set) var axisRange: [ClosedRange<UInt16>?] = Array(repeating: nil, count: 8)
+    var axisRange: [ClosedRange<UInt16>?] = Array(repeating: nil, count: 8)
+    var travel = TravelLimits()
+    var travelProgress: Double?
+    var canFindTravel = false
 
-    var buttonNames: [Int: String] = [:] { didSet { save() } }
-    var axisNames: [Int: String] = [:] { didSet { save() } }
+    var buttonNames: [Int: String] = [:] {
+        didSet {
+            guard !applying else { return }
+            for k in Set(buttonNames.keys).union(oldValue.keys) where buttonNames[k] != oldValue[k] {
+                bridge.send(.setButtonName(id: UInt32(k), name: buttonNames[k] ?? ""))
+            }
+        }
+    }
+    var axisNames: [Int: String] = [:] {
+        didSet {
+            guard !applying else { return }
+            for k in Set(axisNames.keys).union(oldValue.keys) where axisNames[k] != oldValue[k] {
+                bridge.send(.setAxisName(axis: UInt32(k), name: axisNames[k] ?? ""))
+            }
+        }
+    }
 
-    /// Trim's own effects (bump test now, sim telemetry later), sent as USB force-feedback effects.
-    /// How the flight demos (and later sim telemetry) turn flight into force.
-    var simFeel = SimFeel() { didSet { save(); aircraftFeelEdited() } }
-    /// The aircraft profile the sim's feel comes from (picked from MSFS's aircraft name, or by hand).
-    var aircraft: AircraftProfile.ID = AircraftProfile.other.id
-    @ObservationIgnored var aircraftPicked = false
-    var feel = FeelSettings() { didSet { save(); if forceOn { ffb.update(feel) } } }
-    private(set) var forceOn = false
-    @ObservationIgnored var hold = HoldState()
-    /// Added by the flight demos each tick (x: + right, y: + back), nil when no demo is flying.
-    @ObservationIgnored var simForce: SIMD2<Double>?
-    /// The force being sent right now, for display.
+    // MARK: feel
+    var simFeel = SimFeel() { didSet { if !applying && simFeel != oldValue { bridge.send(.setSimFeel(feel: simFeel.core)) } } }
+    var aircraft = "other"
+    var aircraftPicked = false
+    var aircraftTuned = false
+    var feel = FeelSettings() { didSet { if !applying && feel != oldValue { bridge.send(.setFeel(feel: feel.core)) } } }
+    var forceOn = false
+    var forceHaltedNow = false
     @ObservationIgnored var forceNow = SIMD2<Double>(0, 0)
-    /// Set when the shake guard cuts force; nothing is sent until this time passes.
-    @ObservationIgnored var shakeGuardUntil = 0.0
-    private(set) var forceError: String?
+    var shakeGuard = false
+    var forceError: String?
+    /// Live sim data is driving the stick (no demo flying).
+    var liveNow = false
+    /// The sim's autopilot has the stick.
+    var apFlying = false
+    var dcsActive = false
+    @ObservationIgnored var feelStatus = FeelStatus(liveNote: nil, ghostOn: false, speed: 0, load: 1, aoa: 0, stall: 0, turb: 0,
+                                                   buffet: 0, pitchWeight: 1, rollWeight: 1, envelope: 0, simForceX: 0,
+                                                   simForceY: 0, notes: [], notesSeq: 0)
 
     // MARK: stick layout
     /// Which HID button each physical input is ("data.up" → 12), learned by the teach pass.
-    var inputMap: [String: Int] = [:] { didSet { save() } }
-    /// Teach pass: the index in StickLayout.teachOrder being asked for, or nil when not teaching.
+    var inputMap: [String: Int] = [:]
     var teachIndex: Int?
     var teachNote: String?
-    /// Reteaching one input on its own (clicked on the drawing): its key.
     var teachOnly: String?
 
     // MARK: bindings
-    @ObservationIgnored let engine = BindingEngine()
-    var profiles: [Profile] = [Profile(name: "Everywhere")] { didSet { save(); pushBindings() } }
+    var profiles: [Profile] = [Profile(name: "Everywhere")]
     /// The profile in charge right now (follows the frontmost app).
-    private(set) var activeProfileID: UUID?
+    var activeProfileID: String?
     /// The profile shown on the Buttons page.
-    var editingProfileID: UUID?
+    var editingProfileID: String?
     /// The control selected on the Buttons page.
     var selectedControl: Int?
     var hasAccessibility = BindingEngine.hasPermission
-    @ObservationIgnored private var lastApp: (id: String, name: String)?
+    @ObservationIgnored var lastApp: (id: String, name: String)?
 
     var activeProfile: Profile { profiles.first { $0.id == activeProfileID } ?? profiles[0] }
     var editingIndex: Int { profiles.firstIndex { $0.id == editingProfileID } ?? 0 }
 
-    // MARK: base settings (serial)
-    @ObservationIgnored let serial = MozaSerial()
-    /// What the base holds right now (or what we just asked it to hold).
+    // MARK: the base's own settings
     var base: [BaseParam: Int] = [:]
-    /// The values the base had the first time Trim read it: "Restore" goes back to these.
     var baseOriginal: [BaseParam: Int] = [:]
     var baseInfo = BaseInfo()
     var serialReady = false
     var baseError: String?
-    /// Motor calibration: nil when not running, else 0…100.
     var calibrationProgress: Int?
     var calibrationNote: String?
-    var twistCal: TwistCal = .idle
+    var twistCal: TwistCal = .idle {
+        didSet { if !applying && twistCal == .idle && oldValue != .idle { bridge.send(.cancelTwistCal) } }
+    }
+    nonisolated static let twistMinSweep = 60
+    nonisolated static let centreTolerance = 12
 
-    // lights
+    // MARK: lights
     var keyColors: [RGB?] = Array(repeating: nil, count: 8)
     var gripLights: [GripLight?] = [nil, nil]
     var lightsReady = false
-    /// Per row (0 = buttons 1–4, 1 = 5–8): the base's effect (see `RowEffect`) and brightness 0–15.
     var rowEffects: [RowEffect?] = [nil, nil]
     var rowBrightness: [Int?] = [nil, nil]
-    /// Both rows share one effect and brightness, started together so they pulse in step.
-    var rowsLinked = true { didSet { save() } }
-    /// What a base button's light does when you press it (button 1–8), and which switched ones are on now.
-    var keyPressLights: [Int: KeyPressLight] = [:] { didSet { save() } }
+    var rowsLinked = true
+    var keyPressLights: [Int: KeyPressLight] = [:]
     var keyToggled: Set<Int> = []
     var lightNote: String?
-    @ObservationIgnored var pendingLightWrites: [String: DispatchWorkItem] = [:]
-    @ObservationIgnored var pendingWrites: [BaseParam: DispatchWorkItem] = [:]
-    @ObservationIgnored var infoTimer: Timer?
 
-    @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var rateTimer: Timer?
-
-    /// Live flight data from MSFS on the PC (Fly/SimLink.swift), and the flight model the Fly page and live
-    /// MSFS share. Owned here so live flying carries on when the Fly page isn't showing.
+    // MARK: the sim
+    /// Live flight data from the PC (through trim-core's link), and the Practice demo's flight model.
     let simLink = SimLink()
     let flight = FlightSim()
-    /// MSFS's flight data drives the stick whenever it's coming (the MSFS page's main switch).
-    var feelSim = UserDefaults.standard.object(forKey: "trim.feelSim") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(feelSim, forKey: "trim.feelSim") }
-    }
-    /// The stick goes to the PC as a joystick (through PC Viewer), so MSFS can fly with it.
-    var sendStick = UserDefaults.standard.object(forKey: "trim.sendStick") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(sendStick, forKey: "trim.sendStick"); if !sendStick { stickLink.release() } }
-    }
-    @ObservationIgnored let stickLink = StickLink()
-    /// DCS World's own force feedback, relayed from the PC (Fly/DCSForce.swift).
-    @ObservationIgnored let dcsForce = DCSForce()
-    /// With the sim's autopilot on, the stick moves itself to where the autopilot has the controls.
-    var apMovesStick = UserDefaults.standard.object(forKey: "trim.apMovesStick") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(apMovesStick, forKey: "trim.apMovesStick") }
+    var feelSim = true { didSet { flag(.feelSim, feelSim, oldValue) } }
+    var sendStick = true { didSet { flag(.sendStick, sendStick, oldValue) } }
+    var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
+    var leversToSim = true { didSet { flag(.leversToSim, leversToSim, oldValue) } }
+    var reverseSlider = false { didSet { flag(.reverseSlider, reverseSlider, oldValue) } }
+    var reverseDial = true { didSet { flag(.reverseDial, reverseDial, oldValue) } }
+
+    private func flag(_ f: Flag, _ on: Bool, _ old: Bool) {
+        if !applying && on != old { bridge.send(.setFlag(flag: f, on: on)) }
     }
 
+    /// Set by the Buttons page: a stick press selects its strip.
+    @ObservationIgnored var pressedNow: ((Int) -> Void)?
+    @ObservationIgnored private var rateTimer: Timer?
+
     private init() {
-        load()
-        loadAircraft()
-        EFBState.shared.send = { [weak self] name, value in self?.stickLink.event(name, value) }
-        let engine = self.engine
-        stick.onChange = { engine.handle($0) }
-        stick.start()
-        pushBindings()
+        EFBState.shared.send = { [weak self] name, value in self?.simEvent(name, value) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { self?.frontmostChanged(app) }
         }
+        bridge.start(self)
         frontmostChanged(NSWorkspace.shared.frontmostApplication)
-        simLink.onAutopilot = { [weak self] n, on in self?.simAutopilotLight(n, on: on) }
-        simLink.onAutopilotButtonMoved = { [weak self] old in if let old { self?.simAutopilotLight(old, on: false) } }
-        simLink.start()
-        dcsForce.start()
         flight.run(self)
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sample() }
-        }
         rateTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.reportsPerSecond = self.stick.takeReportCount()
                 if !self.hasAccessibility { self.hasAccessibility = BindingEngine.hasPermission }
             }
         }
     }
 
-    private func sample() {
-        let c = stick.isConnected
-        if c != connected {
-            connected = c
-            productName = stick.productName
-            if !c { forceOn = false; trail = []; closeBase() } else { openBase() }
-        }
-        var s = stick.state
-        s.axes[5] = Self.shapeTwist(s.axes[5], deadzone: twistDeadzone)   // twist deadzone from calibration (Model+Twist)
+    /// After each snapshot: the trail, and the Buttons page's press-to-select.
+    func afterSample(previous: StickState) {
         let now = Date.timeIntervalSinceReferenceDate
-        rawXY = SIMD2(s.normalized(0), s.normalized(1))
-        if c { tickTravel(now: now, raw: rawXY) }
-        if !travel.isFull {                                                // the wall counts as full deflection (Model+Travel)
-            s.axes[0] = travel.shape(s.axes[0], axis: 0)
-            s.axes[1] = travel.shape(s.axes[1], axis: 1)
-        }
-        if s != state {
-            var newly = s.pressed.filter { !state.isPressed($0) }
-            if let h = s.hat, h != state.hat { newly.append(Control.hatBase + h) }
-            for n in newly {
-                lastPress[n] = now
-                if !knownButtons.contains(n) { knownButtons.append(n); knownButtons.sort() }
-                pressedNow?(n)
-                if teachIndex != nil || teachOnly != nil { teach(n) } else { keyLightPressed(hid: n) }
-            }
-            for n in state.pressed where !s.isPressed(n) {
-                keyLightReleased(hid: n)
-            }
-            for i in 0..<8 where c {
-                let v = s.axes[i]
-                if let r = axisRange[i] { axisRange[i] = min(r.lowerBound, v)...max(r.upperBound, v) } else { axisRange[i] = v...v }
-            }
-            state = s
-        }
-        if c {
-            trail.append(TrailPoint(x: s.normalized(0), y: s.normalized(1), t: now))
+        if connected {
+            trail.append(TrailPoint(x: state.normalized(0), y: state.normalized(1), t: now))
             if let i = trail.firstIndex(where: { now - $0.t < 0.9 }), i > 0 { trail.removeFirst(i) }
+        } else if !trail.isEmpty {
+            trail = []
         }
-        tickForce(now: now)
-        if sendStick && c { stickLink.send(state, now: now, centreXY: flight.apFlying) }
-        if leversToSim && sendStick && c { sendLevers(now: now) }
-    }
-
-    /// The base's slider and dial work the aircraft's throttle and mixture in MSFS directly, without binding
-    /// anything in MSFS's controls. Only once each has moved this session, so a lever that isn't there never
-    /// slams the throttle shut; sent on a real change, at most 25 times a second.
-    var leversToSim = UserDefaults.standard.object(forKey: "trim.leversToSim") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(leversToSim, forKey: "trim.leversToSim") }
-    }
-    /// Which way round each lever works: the dial runs backwards for mixture out of the box.
-    var reverseSlider = UserDefaults.standard.object(forKey: "trim.reverseSlider") as? Bool ?? false {
-        didSet { UserDefaults.standard.set(reverseSlider, forKey: "trim.reverseSlider"); leverSent[6] = nil }
-    }
-    var reverseDial = UserDefaults.standard.object(forKey: "trim.reverseDial") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(reverseDial, forKey: "trim.reverseDial"); leverSent[7] = nil }
-    }
-    @ObservationIgnored private var leverSent: [Int: (value: Int, at: Double)] = [:]
-
-    private func sendLevers(now: Double) {
-        for (axis, event) in [(6, "THROTTLE_SET"), (7, "MIXTURE_SET")] where axisIsLive(axis) {
-            var f = max(0, min(1, (state.normalized(axis) + 1) / 2))
-            if axis == 6 ? reverseSlider : reverseDial { f = 1 - f }
-            let v = Int((f * 16383).rounded())
-            let last = leverSent[axis]
-            let moved = last.map { abs($0.value - v) > 60 || (v != $0.value && (v == 0 || v == 16383)) } ?? true
-            guard moved, now - (last?.at ?? 0) >= 0.04 else { continue }
-            leverSent[axis] = (v, now)
-            stickLink.event(event, v)
-        }
+        guard let pressedNow, state != previous else { return }
+        var newly = state.pressed.filter { !previous.isPressed($0) }
+        if let h = state.hat, h != previous.hat { newly.append(Control.hatBase + h) }
+        for n in newly { pressedNow(n) }
     }
 
     /// An axis counts as present once it has moved more than a sliver this session.
@@ -254,123 +195,8 @@ final class AppModel {
 
     func isInputPressed(_ key: String) -> Bool { inputMap[key].map(isPressed) ?? false }
 
-    // MARK: - teach pass
-
-    var teachTarget: PhysicalInput? {
-        if let k = teachOnly { return StickLayout.teachOrder.first { $0.key == k } }
-        return teachIndex.flatMap { $0 < StickLayout.teachOrder.count ? StickLayout.teachOrder[$0] : nil }
-    }
-
-    /// Learns just this input from the next press; the rest of the map stays.
-    func teachOne(_ key: String) {
-        guard connected else { return }
-        teachIndex = nil
-        teachNote = nil
-        teachOnly = key
-    }
-
-    func startTeaching() {
-        teachOnly = nil
-        inputMap = [:]
-        teachNote = nil
-        teachIndex = 0
-    }
-
-    func skipTeach() { advanceTeach() }
-
-    func backTeach() {
-        guard let i = teachIndex, i > 0 else { return }
-        teachIndex = i - 1
-        inputMap[StickLayout.teachOrder[i - 1].key] = nil
-        teachNote = nil
-    }
-
-    func stopTeaching() { teachIndex = nil; teachOnly = nil; teachNote = nil }
-
-    @ObservationIgnored private var lastTaught = Date.distantPast
-
-    private func teach(_ n: Int) {
-        // one input per press, even if two buttons go down in the same instant
-        guard let target = teachTarget, n < Control.hatBase, Date().timeIntervalSince(lastTaught) > 0.15 else { return }
-        if teachOnly != nil {
-            // a single reteach wins: whatever input had this button before gives it up
-            let previous = inputMap.first { $0.value == n && $0.key != target.key }?.key
-            if let previous { inputMap[previous] = nil }
-            inputMap[target.key] = n
-            lastTaught = Date()
-            if !knownButtons.contains(n) { knownButtons.append(n); knownButtons.sort() }
-            teachOnly = nil
-            let moved = previous.flatMap { k in StickLayout.teachOrder.first { $0.key == k } }.map { " (it was \(StickLayout.label($0)); that one is now unknown)" } ?? ""
-            teachNote = "\(StickLayout.label(target)) is B\(n + 1)\(moved)."
-            return
-        }
-        if let other = inputMap.first(where: { $0.value == n }), other.key != target.key {
-            let name = StickLayout.teachOrder.first { $0.key == other.key }.map(StickLayout.label) ?? other.key
-            teachNote = "B\(n + 1) is already \(name). Press \(StickLayout.label(target)), or skip it."
-            return
-        }
-        inputMap[target.key] = n
-        lastTaught = Date()
-        if !knownButtons.contains(n) { knownButtons.append(n); knownButtons.sort() }
-        teachNote = nil
-        advanceTeach()
-    }
-
-    private func advanceTeach() {
-        guard let i = teachIndex else { return }
-        teachIndex = i + 1 < StickLayout.teachOrder.count ? i + 1 : nil
-        if teachIndex == nil { teachNote = "Done. Your stick is mapped." }
-    }
-
-    /// Set by the Buttons page: a stick press selects its strip.
-    @ObservationIgnored var pressedNow: ((Int) -> Void)?
-
     func isPressed(_ id: Int) -> Bool {
         id >= Control.hatBase ? state.hat == id - Control.hatBase : state.isPressed(id)
-    }
-
-    // MARK: - profiles
-
-    private func frontmostChanged(_ app: NSRunningApplication?) {
-        guard let app, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier else { return }
-        lastApp = (id, app.localizedName ?? id)
-        let p = profiles.first { $0.apps.contains(id) } ?? profiles[0]
-        if p.id != activeProfileID { activeProfileID = p.id; pushBindings() }
-    }
-
-    /// The app that was in front before Trim, for "add this app to a profile".
-    var lastAppName: String? { lastApp?.name }
-    var lastAppID: String? { lastApp?.id }
-
-    private func pushBindings() {
-        // an app profile inherits Everywhere's bindings and overrides the ones it sets
-        engine.use(profiles[0].bindings.merging(activeProfile.bindings) { _, mine in mine })
-    }
-
-    func action(for id: Int, in profile: Profile? = nil) -> ButtonAction {
-        let p = profile ?? activeProfile
-        return p.bindings[id] ?? (p.apps.isEmpty ? .joystick : profiles[0].bindings[id] ?? .joystick)
-    }
-
-    func setAction(_ a: ButtonAction, for id: Int) {
-        let i = editingIndex
-        if a == .joystick { profiles[i].bindings[id] = nil } else { profiles[i].bindings[id] = a }
-        if !knownButtons.contains(id) { knownButtons.append(id); knownButtons.sort() }
-    }
-
-    func addProfile(forApp id: String, name: String) {
-        if let i = profiles.firstIndex(where: { $0.apps.contains(id) }) { editingProfileID = profiles[i].id; return }
-        let p = Profile(name: name, apps: [id], appNames: [name])
-        profiles.append(p)
-        editingProfileID = p.id
-        if lastApp?.id == id { activeProfileID = p.id; pushBindings() }
-    }
-
-    func deleteProfile(_ id: UUID) {
-        guard let i = profiles.firstIndex(where: { $0.id == id }), i > 0 else { return }
-        profiles.remove(at: i)
-        if editingProfileID == id { editingProfileID = profiles[0].id }
-        if activeProfileID == id { activeProfileID = profiles[0].id; pushBindings() }
     }
 
     func name(ofAxis i: Int) -> String {
@@ -378,66 +204,146 @@ final class AppModel {
         return ["Roll", "Pitch", "Z", "Thumb X", "Thumb Y", "Twist", "Slider", "Dial"][i]
     }
 
-    func forget(button n: Int) {
-        knownButtons.removeAll { $0 == n }
-        buttonNames[n] = nil
+    func forget(button n: Int) { bridge.send(.forgetButton(id: UInt32(n))) }
+
+    // MARK: - teach pass
+
+    var teachTarget: PhysicalInput? {
+        if let k = teachOnly { return StickLayout.teachOrder.first { $0.key == k } }
+        return teachIndex.flatMap { $0 < StickLayout.teachOrder.count ? StickLayout.teachOrder[$0] : nil }
+    }
+
+    func teachOne(_ key: String) { bridge.send(.teachOne(key: key)) }
+    func startTeaching() { bridge.send(.startTeaching) }
+    func skipTeach() { bridge.send(.skipTeach) }
+    func backTeach() { bridge.send(.backTeach) }
+    func stopTeaching() { bridge.send(.stopTeaching) }
+
+    // MARK: - profiles
+
+    private func frontmostChanged(_ app: NSRunningApplication?) {
+        guard let app, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier else { return }
+        bridge.send(.frontmostApp(id: id, name: app.localizedName ?? id))
+    }
+
+    /// The app that was in front before Trim, for "add this app to a profile".
+    var lastAppName: String? { lastApp?.name }
+    var lastAppID: String? { lastApp?.id }
+
+    func action(for id: Int, in profile: Profile? = nil) -> ButtonAction {
+        let p = profile ?? activeProfile
+        return p.bindings[id] ?? (p.apps.isEmpty ? .joystick : profiles[0].bindings[id] ?? .joystick)
+    }
+
+    func setAction(_ a: ButtonAction, for id: Int) {
+        let p = profiles[editingIndex]
+        // shown at once; the core confirms with its next config
+        if a == .joystick { profiles[editingIndex].bindings[id] = nil } else { profiles[editingIndex].bindings[id] = a }
+        bridge.send(.setAction(profile: p.id, id: UInt32(id), action: a.core))
+    }
+
+    func addProfile(forApp id: String, name: String) {
+        if let p = profiles.first(where: { $0.apps.contains(id) }) { editingProfileID = p.id; return }
+        bridge.send(.addProfile(appId: id, name: name))
+        // pick the new profile for editing once the core has it
+        editingProfileID = bridge.core.config().profiles.first { $0.apps.contains(id) }?.id
+    }
+
+    func deleteProfile(_ id: String) {
+        if editingProfileID == id { editingProfileID = profiles.first?.id }
+        bridge.send(.deleteProfile(id: id))
     }
 
     // MARK: - force
 
-    func setForce(_ on: Bool) {
-        guard connected || !on else { return }
-        if on { ffb.enable(feel) } else { ffb.stopAll() }
-        forceOn = on
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.forceError = self?.ffb.lastError }
+    var forceHalted: Bool { forceHaltedNow }
+
+    func setForce(_ on: Bool) { bridge.send(.setForce(on: on)) }
+    func stopForce() { bridge.send(.stopForce) }
+    /// The emergency stop: stops Trim's effects and closes the base's gate at once.
+    func haltForce() { bridge.send(.haltForce) }
+    func resumeForce() { bridge.send(.resumeForce) }
+    func pulse(x: Double, y: Double, ms: Int) { bridge.send(.pulse(x: x, y: y, ms: UInt16(clamping: ms))) }
+
+    var trimPoint: SIMD2<Double> { SIMD2(feel.centerX, feel.centerY) }
+    var isTrimmed: Bool { (abs(feel.centerX) > 0.01 || abs(feel.centerY) > 0.01) && !liveNow }
+
+    func setTrim(x: Double, y: Double) {
+        feel.centerX = max(-1, min(1, x))
+        feel.centerY = max(-1, min(1, y))
     }
 
-    func stopForce() {
-        ffb.stopAll()
-        forceOn = false
+    // MARK: - the base
+
+    func setBase(_ p: BaseParam, _ value: Int) {
+        base[p] = value
+        bridge.send(.setBase(param: p.core, value: Int32(value)))
     }
 
-    // MARK: - persistence
+    func restoreBase() { bridge.send(.restoreBase) }
+    func calibrateMotor() { bridge.send(.calibrateMotor) }
+    var baseChanged: Bool { baseOriginal.contains { $0.key != .forceGate && base[$0.key] != $0.value } }
 
-    private struct Saved: Codable {
-        var buttonNames: [Int: String]
-        var axisNames: [Int: String]
-        var feel: FeelSettings
-        var profiles: [Profile]?
-        var knownButtons: [Int]?
-        var inputMap: [String: Int]?
-        var keyPressLights: [Int: KeyPressLight]?
-        var rowsLinked: Bool?
-        var simFeel: SimFeel?
+    func startTwistCal() { bridge.send(.startTwistCal) }
+    func finishTwistCal() { bridge.send(.finishTwistCal) }
+    func cancelTwistCal() { bridge.send(.cancelTwistCal) }
+
+    func findTravel() { bridge.send(.findTravel) }
+    func cancelTravel() { bridge.send(.cancelTravel) }
+    func resetTravel() { bridge.send(.resetTravel) }
+
+    // MARK: - lights
+
+    func setKeyColor(_ n: Int, _ c: RGB) {
+        keyColors[n - 1] = c
+        bridge.send(.setKeyColor(button: UInt8(n), color: c.core))
     }
 
-    @ObservationIgnored private var loading = false
-
-    private func save() {
-        guard !loading else { return }
-        let s = Saved(buttonNames: buttonNames, axisNames: axisNames, feel: feel, profiles: profiles, knownButtons: knownButtons, inputMap: inputMap, keyPressLights: keyPressLights, rowsLinked: rowsLinked, simFeel: simFeel)
-        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "trim.v1") }
+    func setAllKeys(_ c: RGB) {
+        keyColors = Array(repeating: c, count: 8)
+        bridge.send(.setAllKeys(color: c.core))
     }
 
-    private func load() {
-        loadTravel()
-        loading = true
-        defer { loading = false }
-        guard let d = UserDefaults.standard.data(forKey: "trim.v1"), let s = try? JSONDecoder().decode(Saved.self, from: d) else { return }
-        buttonNames = s.buttonNames
-        axisNames = s.axisNames
-        feel = s.feel
-        // the trim point is for this session: a launch starts centred (a saved one far forward pinned the stick)
-        feel.centerX = 0
-        feel.centerY = 0
-        if let p = s.profiles, !p.isEmpty { profiles = p }
-        // drop inputs the drawing no longer has (CTL used to be drawn as up/down)
-        let valid = Set(StickLayout.teachOrder.map(\.key))
-        inputMap = (s.inputMap ?? [:]).filter { valid.contains($0.key) }
-        keyPressLights = s.keyPressLights ?? [:]
-        rowsLinked = s.rowsLinked ?? true
-        simFeel = s.simFeel ?? SimFeel()
-        let bound = profiles.flatMap { $0.bindings.keys }
-        knownButtons = Array(Set(s.buttonNames.keys).union(bound).union(s.knownButtons ?? [])).sorted()
+    func setRowEffect(_ row: Int, _ e: RowEffect) {
+        if rowsLinked { rowEffects = [e, e] } else { rowEffects[row] = e }
+        bridge.send(.setRowEffect(row: UInt8(row), effect: e.core))
     }
+
+    func setRowsLinked(_ on: Bool) {
+        rowsLinked = on
+        bridge.send(.setFlag(flag: .rowsLinked, on: on))
+    }
+
+    func setRowBrightness(_ row: Int, _ v: Int) {
+        if rowsLinked { rowBrightness = [v, v] } else { rowBrightness[row] = v }
+        bridge.send(.setRowBrightness(row: UInt8(row), value: Int32(v)))
+    }
+
+    func setPressLight(_ n: Int, _ l: KeyPressLight?) {
+        keyPressLights[n] = l
+        bridge.send(.setPressLight(button: UInt8(n), light: l?.core))
+    }
+
+    func setAllPressLights(mode: KeyPressLight.Mode?, color: RGB) {
+        for n in 1...8 { keyPressLights[n] = mode.map { KeyPressLight(mode: $0, color: color) } }
+        bridge.send(.setAllPressLights(mode: mode?.core, color: color.core))
+    }
+
+    func setGrip(_ part: Int, _ l: GripLight) {
+        guard part < gripLights.count, gripLights[part] != nil else { return }
+        gripLights[part] = l
+        bridge.send(.setGrip(part: UInt8(part), light: l.core))
+    }
+
+    // MARK: - aircraft
+
+    func pickAircraft(_ id: String) { bridge.send(.pickAircraft(id: id)) }
+    func resetAircraftFeel() { bridge.send(.resetAircraftFeel) }
+
+    // MARK: - the sim
+
+    /// A sim event to the PC (autopilot, gear, flaps, LAUNCH:<game>, AIRPORT:<icao>, …).
+    func simEvent(_ name: String, _ value: Int = 0) { bridge.send(.simEvent(name: name, value: Int64(value))) }
+
+    func setSimAutopilotButton(_ n: Int?) { bridge.send(.setSimApButton(button: n.map { UInt8(clamping: $0) })) }
 }

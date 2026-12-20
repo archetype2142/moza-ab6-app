@@ -150,7 +150,7 @@ impl Core {
 fn open_link(kind: LinkKind) -> Option<Box<dyn trim_link::Link>> {
     let r = std::panic::catch_unwind(|| -> Result<Box<dyn trim_link::Link>, String> {
         match kind {
-            LinkKind::None => Err("no link".into()),
+            LinkKind::Off => Err("no link".into()),
             LinkKind::Remote => trim_link::Remote::bind().map(|r| Box::new(r) as Box<dyn trim_link::Link>).map_err(|e| e.to_string()),
             LinkKind::Local => Ok(Box::new(trim_link::Local::new())),
         }
@@ -250,7 +250,7 @@ impl Core {
             format!("The PC says: {h}.")
         } else if sim.ever {
             format!("No flight data for {} s. Paused, or PC Viewer closed?", (now - sim.latest_at) as i64)
-        } else if self.link_kind == LinkKind::None {
+        } else if self.link_kind == LinkKind::Off {
             "No sim link in this build.".into()
         } else {
             "No flight data yet. It comes from the PC through PC Viewer: open the PC's screen there with MSFS running.".into()
@@ -283,6 +283,7 @@ impl Core {
             ap_flying: s.ap_flying,
             dcs_active: s.dcs_active,
             parts: s.parts.clone(),
+            feel: s.feel.clone(),
             serial_ready: s.serial_ready,
             base: base(&s.base),
             base_original: base(&original),

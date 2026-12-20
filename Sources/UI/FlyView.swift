@@ -249,11 +249,10 @@ struct HUDFrame {
         throttle = sim.throttle_
         afterburner = sim.afterburner
         manualThrottle = sim.throttleAxis != nil && (sim.demo == .free || sim.demo == .dogfight)
-        let ffb = model.ffb
         if !model.connected { forceNote = "no stick" }
         else if model.forceHalted { forceNote = "force stopped" }
         else if !model.forceOn { forceNote = "force off" }
-        else if ffb.streamFailures > 0 { forceNote = "base refused \(ffb.streamFailures)" }
+        else if model.forceError != nil { forceNote = "base refused" }
         else { forceNote = String(format: "force %.0f%%", simd_length(model.forceNow) * model.feel.strength * 100) }
         stick = sim.stick; force = model.forceNow; ghost = sim.ghostTarget
         gTarget = sim.gTarget

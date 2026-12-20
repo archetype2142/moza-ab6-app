@@ -89,7 +89,7 @@ struct ForceView: View {
     private var usableTravelRow: some View {
         let t = model.travel
         func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-        let detail = model.travelProbe != nil
+        let detail = model.travelProgress != nil
             ? "Hands off. The motors push the stick out forward, back, left and right in turn and note where it stops."
             : t.isFull
             ? "The base gets stiff about three quarters of the way out, so games only see full deflection if you force the stick through. Find travel measures that point and counts it as full deflection, in Trim and in MSFS."
@@ -393,7 +393,7 @@ private struct TrimPad: View {
     }
 
     private func bump(_ title: String, _ icon: String, _ x: Double, _ y: Double) -> some View {
-        Button { model.ffb.pulse(x: x * 0.5, y: y * 0.5, ms: 180) } label: {
+        Button { model.pulse(x: x * 0.5, y: y * 0.5, ms: 180) } label: {
             Label(title, systemImage: icon).labelStyle(.titleAndIcon).frame(maxWidth: .infinity)
         }
         .controlSize(.large)

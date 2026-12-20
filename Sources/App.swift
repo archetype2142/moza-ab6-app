@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             signal(sig, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             src.setEventHandler {
-                MainActor.assumeIsolated { AppModel.shared.ffb.stopAll() }
+                MainActor.assumeIsolated { AppModel.shared.bridge.shutdown() }
                 exit(0)
             }
             src.resume()
@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // never leave the motors holding a force with nothing in charge of them
-        MainActor.assumeIsolated { AppModel.shared.ffb.stopAll() }
+        MainActor.assumeIsolated { AppModel.shared.bridge.shutdown() }
     }
 }
 

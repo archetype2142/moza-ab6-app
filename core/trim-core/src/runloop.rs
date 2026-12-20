@@ -239,10 +239,8 @@ impl Loop {
             s.ap_flying = false;
             // the live sim's push comes from trim-feel's Feel::tick when it lands; until then only the demo pushes
             let live_push: Option<[f64; 2]> = None;
-            let sim = match (s.demo_force, live_push) {
-                (Some(a), Some(b)) => Some([a[0] + b[0], a[1] + b[1]]),
-                (a, b) => a.or(b),
-            };
+            // the demo's force comes from trim-feel's flight model (DemoInput) when it lands
+            let sim = live_push;
             let trim = s.trimmed().then(|| [s.settings.feel.center_x, s.settings.feel.center_y]);
             let pos = [s.stick.normalized(0), s.stick.normalized(1)];
             let input = HoldIn { now, pos, force_on: s.force_on, halted: s.halted(), connected: s.connected, trim, sim };

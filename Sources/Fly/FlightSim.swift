@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import TrimCore
 
 typealias V3 = SIMD3<Double>
 
@@ -166,54 +167,18 @@ final class FlightSim {
     var locked: Bool { lockProgress >= 1 && lockID != nil }
     @ObservationIgnored var ghostTarget: SIMD2<Double>?
     @ObservationIgnored var force = SIMD2<Double>(0, 0)
-    /// Live MSFS: what the forces read instead of the demo's own speed and stall maths (nil in the demos).
-    struct LiveFeel { var speed: Double; var onset: Double; var flutter: Double }
-    @ObservationIgnored var live: LiveFeel?
-    /// Live MSFS data is arriving (and fresh enough to put force on).
-    @ObservationIgnored private(set) var liveFresh = false
     @ObservationIgnored private var liveAltFt = 0.0
-    @ObservationIgnored private var accTrend = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var accPower = 0.0
-    @ObservationIgnored private var accPrimed = false
-    @ObservationIgnored private var lastTitle = ""
-    @ObservationIgnored private var frozenSince: Double?
-    @ObservationIgnored private var accFast = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var accHpTrend = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var chopNoise = SIMD2<Double>(0, 0)
-    /// What each part of the live force is right now (written to ~/Library/Logs/Trim/msfs-force.txt once a second).
-    @ObservationIgnored private var parts: [(String, SIMD2<Double>)] = []
-    @ObservationIgnored private var dumpAt = 0.0
-    @ObservationIgnored private var wasOnGround = true
-    @ObservationIgnored private var airVS = 0.0
     /// A page showing the flight (Fly, MSFS) is on screen.
     @ObservationIgnored private var viewers = 0
     private var viewing: Bool { viewers > 0 }
-    /// Live MSFS is driving the aircraft and the forces right now (no demo running, data fresh, "Feel the sim" on).
-    private(set) var liveNow = false
-    @ObservationIgnored private var liveData: SimData?
-    @ObservationIgnored private var lastGearPct = 0.0
-    @ObservationIgnored private var lastFlaps = 0.0
-    @ObservationIgnored private var gearMoving = 0.0
-    @ObservationIgnored private var flapsMoving = 0.0
-    @ObservationIgnored private var rumble = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var engineRough = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var tyreBuzz = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var jetRoar = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var airframe = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var seamKick = SIMD2<Double>(0, 0)
-    @ObservationIgnored private var rolled = 0.0          // metres rolled on the ground, for the paving seams
-    @ObservationIgnored private var nextSeam = 4.0
-    @ObservationIgnored private var mainsAt = 0.0
-    @ObservationIgnored private var groundLevel = 0.0
-    @ObservationIgnored private var enginePhase = 0.0
-    @ObservationIgnored private var engineLevel = 0.0     // last engine shake size, for the log
-    @ObservationIgnored private var liveHoldUntil = 0.0
+    /// Live MSFS is driving the aircraft and the forces right now (trim-core decides).
+    var liveNow: Bool { model?.liveNow ?? false }
     /// Why live force is held off, for the MSFS page (nil when it isn't).
-    private(set) var liveNote: String?
-    /// The sim's autopilot is moving the stick right now (the stick's pitch and roll go to the PC as centred then).
-    private(set) var apFlying = false
-    /// The pilot took the stick from the autopilot: it stays theirs until the autopilot is switched off and on.
-    @ObservationIgnored private var apTakenOver = false
+    var liveNote: String? { model?.feelStatus.liveNote }
+    /// The sim's autopilot is moving the stick right now.
+    var apFlying: Bool { model?.apFlying ?? false }
+    @ObservationIgnored private var demoSent = false
+    @ObservationIgnored private var coreGhost = false
     @ObservationIgnored var stick = SIMD2<Double>(0, 0)
     @ObservationIgnored var shakeView = SIMD2<Double>(0, 0)
 
@@ -251,8 +216,17 @@ final class FlightSim {
     @ObservationIgnored private var ghostI = SIMD2<Double>(0, 0)
     @ObservationIgnored private let audio = FlightAudio()
     @ObservationIgnored private var thunder = 0
-    var soundOn = UserDefaults.standard.object(forKey: "trim.flySound") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(soundOn, forKey: "trim.flySound") }
+    /// The demo's sound. Kept in trim-core's settings (`fly_sound`); the bridge copies it in.
+    var soundOn = true {
+        didSet { if soundOn != oldValue, !syncingSound { model?.bridge.send(.setFlag(flag: .flySound, on: soundOn)) } }
+    }
+    @ObservationIgnored private var syncingSound = false
+    /// The core's value, from the bridge (doesn't echo back as a command).
+    func syncSound(_ on: Bool) {
+        guard on != soundOn else { return }
+        syncingSound = true
+        soundOn = on
+        syncingSound = false
     }
 
     // MARK: - control
@@ -312,7 +286,7 @@ final class FlightSim {
         ghostTarget = nil
         gTarget = nil
         turbTarget = 0
-        model?.simForce = nil
+        if demoSent { model?.bridge.send(.demoForce(demo: nil)); demoSent = false }
         caption = demo.blurb
     }
 
@@ -339,44 +313,28 @@ final class FlightSim {
         guard let model else { return }
         stick = SIMD2(model.state.normalized(0), model.state.normalized(1))
 
-        // live MSFS whenever its data is coming and no demo is flying
-        let link = model.simLink
-        // MSFS 2024's menus (career map, mission briefings) and the pause screen still say "in flight", but every
-        // body acceleration reads exactly zero and G near zero, with made-up airspeeds (281 kt, overspeed on: the
-        // stick shook in the menu, 2026-12-20). Real flight never holds all three at 0.000, so that's "not flying".
-        let still = link.latest.map { $0.ax == 0 && $0.ay == 0 && $0.az == 0 && abs($0.g) < 0.3 } ?? false
-        if still { if frozenSince == nil { frozenSince = now } } else { frozenSince = nil }
-        let frozen = frozenSince.map { now - $0 > 0.4 } ?? false
-        let wantLive = !running && model.feelSim && link.fresh && link.latest?.flying != false && !frozen
-        if wantLive != liveNow {
-            liveNow = wantLive
-            if wantLive {
-                if model.connected && !model.forceOn && !model.forceHalted { model.setForce(true) }
-                live = nil; accPrimed = false; accPower = 0
-                wasOnGround = link.latest?.onGround ?? true
-                lastGearPct = link.latest?.gearPct ?? 0; lastFlaps = link.latest?.flaps ?? 0
-            } else {
-                live = nil; liveFresh = false; liveData = nil
-                if apFlying { apFlying = false; ghostOn = false; ghostTarget = nil }
-            }
-        }
         if running {
             elapsed += dt
             if let len = demo.length, elapsed >= len { finish() } else { direct() }
         }
         if liveNow { follow(dt, model) } else if viewing || running { fly(dt, model) }
-        if running && now < model.shakeGuardUntil {
-            stop()
-            note("Stopped: the stick started to oscillate, so Trim cut the force. Press Start to try again.")
+        // the ghost pilot let go in the core (the pilot took the stick): the demo says so
+        let fs = model.feelStatus
+        if running && ghostOn && coreGhost && !fs.ghostOn {
+            ghostOn = false
+            ghostTarget = nil
+            note("You have control. Fly it out from here.")
         }
-        // the shake guard cut a live session: hold off for 10 s rather than straight back into the same loop
-        if liveNow && now < model.shakeGuardUntil && liveHoldUntil < model.shakeGuardUntil {
-            liveHoldUntil = now + 10
+        coreGhost = fs.ghostOn
+        // the demo's flight goes to trim-core, which makes the force
+        if running {
+            model.bridge.send(.demoForce(demo: demoState(model)))
+            demoSent = true
+        } else if demoSent {
+            model.bridge.send(.demoForce(demo: nil))
+            demoSent = false
         }
-        let note: String? = liveNow && now < liveHoldUntil ? "The stick started to oscillate, so force is off for a few seconds." : nil
-        if note != liveNote { liveNote = note }
-        // live MSFS: force only while fresh data arrives; when it stops (paused, PC Viewer closed) the base ramps it out
-        if running || (liveNow && liveFresh && now >= liveHoldUntil) { model.simForce = forces(dt, model) } else { model.simForce = nil; force = .zero }
+        force = running || liveNow ? SIMD2(fs.simForceX, fs.simForceY) : .zero
         if !viewing { return }
 
         sceneBox.write(SceneSnap(camPos: camPos, camFwd: camFwd, camUp: camUp, pos: pos, fwd: fwd, up: up,
@@ -396,7 +354,8 @@ final class FlightSim {
 
         if now >= publishAt {
             publishAt = now + 1.0 / 12
-            let pw = 1 + springs().y * 2.2, rw = 1 + springs().x * 2.2
+            let pw = model.feelStatus.pitchWeight > 0 ? model.feelStatus.pitchWeight : 1
+            let rw = model.feelStatus.rollWeight > 0 ? model.feelStatus.rollWeight : 1
             let alt = liveNow ? liveAltFt : pos.y * 3.281
             let r = FlyReadout(speedKt: (speed * 1.944).rounded(), altFt: (alt / 10).rounded() * 10,
                                g: (load * 10).rounded() / 10, aoa: aoa.rounded(), heading: heading,
@@ -532,30 +491,21 @@ final class FlightSim {
 
     // MARK: - live MSFS
 
-    /// Live MSFS: the aircraft and the feel inputs come from the sim instead of the demo flight model. The
-    /// forces are the demos' own (`forces`), read through `live`: airspeed against the aircraft's cruise speed,
-    /// angle of attack against its stall angle, red-line flutter, and bumps from the body's accelerations.
+    /// Live MSFS: the aircraft on the Fly page follows the sim (attitude, speed, G). The forces are trim-core's.
     private func follow(_ dt: Double, _ model: AppModel) {
         let link = model.simLink
+        let fs = model.feelStatus
         guard let d = link.latest, link.fresh else {
-            // no data: everything settles, nothing is pushed
-            liveFresh = false
             turb += (0 - turb) * min(1, dt * 2)
             stall += (0 - stall) * min(1, dt * 2)
             gust *= exp(-dt / 0.3)
             shakeView = .zero
-            if let l = live { live = LiveFeel(speed: l.speed, onset: 0, flutter: 0) }
             updateCamera(dt)
             return
         }
-        liveFresh = true
-        liveData = d
-        if d.title != lastTitle { lastTitle = d.title; model.aircraftTitleChanged(d.title) }
-        func clamp01(_ v: Double) -> Double { max(0, min(1, v)) }
         let k = min(1, dt * 25)   // ~40 ms: smooths the steps between 30-60 Hz packets
 
-        // attitude. MSFS: pitch negative nose up, bank positive left wing down. If the HUD's horizon tilts the
-        // wrong way in a real turn, flip the sign of `b` here (and `p` for pitch).
+        // attitude. MSFS: pitch negative nose up, bank positive left wing down.
         let p = -d.pitch * .pi / 180, b = -d.bank * .pi / 180, h = d.heading * .pi / 180
         let f = V3(sin(h) * cos(p), sin(p), cos(h) * cos(p))
         let up0 = V3(-sin(h) * sin(p), cos(p), -cos(h) * sin(p))
@@ -574,362 +524,44 @@ final class FlightSim {
         pos.y = max(0, d.aglFt / 3.281)
         pos += V3(fwd.x, 0, fwd.z) * speed * dt
 
-        // feel: the aircraft's own numbers in the demos' scale
-        let vRef = d.vc > 30 ? d.vc : d.vs1 > 20 ? d.vs1 * 2.4 : 120
-        let feelSpeed = 160 * d.ias / vRef
-        var onset = 0.0, stalled = 0.0
-        if !d.onGround && d.ias > 25 {
-            if d.stallAoa > 2 {
-                // a fighter flies well past the wing's book stall angle (the F/A-18 pulls 20°+ happily), so the
-                // stick only goes light when the sim itself calls a stall; past the angle without it, a light buffet
-                let r = d.aoa / d.stallAoa
-                if model.simFeel.stallOnWarning {
-                    onset = clamp01((r - 0.9) / 0.4) * (d.stallWarning ? 1 : 0.4)
-                    stalled = d.stallWarning ? clamp01((r - 1) / 0.15) : 0
-                } else {
-                    onset = clamp01((r - 0.8) / 0.2)
-                    stalled = clamp01((r - 1) / 0.15)
-                }
-            } else {
-                onset = clamp01((d.aoa - 12) / 4)
-                stalled = clamp01((d.aoa - 16) / 3)
-            }
-            if d.stallWarning { onset = max(onset, 0.5) }
-        }
-        stall += (stalled - stall) * min(1, dt * 4)
-        var flutter = d.overspeed ? 0.6 : 0
-        if d.vne > 30 { flutter = max(flutter, clamp01((d.ias - d.vne) / (0.08 * d.vne))) }
-        let was = live ?? LiveFeel(speed: feelSpeed, onset: 0, flutter: 0)
-        live = LiveFeel(speed: was.speed + (feelSpeed - was.speed) * k,
-                        onset: was.onset + (onset - was.onset) * min(1, dt * 8),
-                        flutter: was.flutter + (flutter - was.flutter) * min(1, dt * 8))
-
-        // bumps: the body's lateral and vertical accelerations less their slow trend (1.5 s)
-        // Only quick jolts count (roughly 2-10 Hz). Two high-pass stages: the pilot's own pulls and rolls build
-        // over half a second or more and leave almost nothing, where the old 1.5 s trend called every manoeuvre
-        // turbulence and shoved the stick slowly and hard (2026-12-20, F/A-18 at 590 kt).
-        let a = SIMD2(d.ax, d.ay)
-        if !accPrimed { accTrend = a; accFast = a; accHpTrend = .zero; accPrimed = true }
-        accFast += (a - accFast) * min(1, dt / 0.025)           // smooths the steps between packets
-        accTrend += (accFast - accTrend) * min(1, dt / 0.1)
-        let hp1 = accFast - accTrend
-        accHpTrend += (hp1 - accHpTrend) * min(1, dt / 0.1)
-        let hp = hp1 - accHpTrend
-        accPower += (simd_length_squared(hp) - accPower) * min(1, dt / 0.4)
-        turb = clamp01((sqrt(accPower) - 2.5) / 8)               // ft/s²: below ~0.1 G of jolt, nothing
-        gust = simd_clamp(SIMD2(hp.x * 0.6, -hp.y) / 25, SIMD2(repeating: -1), SIMD2(repeating: 1))
-
-        // touchdown: one thump, sized by the sink rate just before (capped)
-        if !d.onGround { airVS = d.vs }
-        if d.onGround && !wasOnGround && airVS < -60 {
-            jolt += SIMD2(0, -min(0.2, -airVS / 2500)) * min(1, model.simFeel.ground * 1.5)
-        }
-        wasOnGround = d.onGround
-
-        followAutopilot(d, dt, model)
-
+        // the core's feel numbers drive the view's shake
+        stall += (fs.stall - stall) * min(1, dt * 4)
+        turb += (fs.turb - turb) * min(1, dt * 4)
         jolt *= exp(-dt / 0.12)
         let rattle = buffetLevel * 4 + turb * 3.5 + max(0, load - 4.5) * 0.7
-        shakeView = gust * turb * 16 + jolt * 34 + SIMD2(randn(), randn()) * rattle
+        shakeView = SIMD2(randn(), randn()) * rattle + jolt * 34
         updateStreaks()
         updateCamera(dt)
     }
 
-    /// With the sim's autopilot on, the stick flies itself: it glides to where the autopilot has the elevator and
-    /// ailerons (the demos' "Hands off" hold, soft and rate-limited). Grab it and it's yours until the autopilot is
-    /// cycled. Signs: elevator + (trailing edge up) is stick back, aileron + is stick right; if the stick moves the
-    /// wrong way on the first flight, flip them here.
-    private func followAutopilot(_ d: SimData, _ dt: Double, _ model: AppModel) {
-        if !d.autopilot { apTakenOver = false }
-        if apFlying && !ghostOn {
-            // forces() let go: the pilot took over
-            apTakenOver = true
-            apFlying = false
-            ghostTarget = nil
-        }
-        // on the ground too (2026-12-20: the user engaged the AP on the runway, MSFS swung the ailerons full
-        // over and the stick sat still). The ±0.5 clamp below keeps a ground AP's full deflection gentle.
-        let want = model.apMovesStick && d.autopilot && !apTakenOver
-        if want {
-            // "position" should be −1…1; if the sim sends ±16384 instead, scale it
-            func unit(_ v: Double) -> Double { abs(v) > 1.5 ? v / 16384 : v }
-            // The stick shows the AP's surfaces, as a real autopilot moves the yoke: in a steady turn it sits near
-            // neutral with small corrections. Doubled so those corrections can be felt and seen (a C172's AP works
-            // with 5–15% aileron); capped at half travel. Leaning with the bank was tried and turned down
-            // (2026-12-20): the user wanted it realistic.
-            apAil = unit(d.aileron); apElev = unit(d.elevator)
-            let g = 2.0
-            let goal = SIMD2(max(-0.5, min(0.5, apAil * g)), max(-0.5, min(0.5, apElev * g)))
-            apGoal = goal
-            if !apFlying {
-                ghostStick = stick; ghostPush = .zero; ghostI = .zero; takeover = 0; ghostVel = .zero
-                apFlying = true
-                ghostOn = true
-            }
-            let delta = goal - ghostStick, step = 1.0 * dt
-            ghostStick = simd_length(delta) <= step ? goal : ghostStick + delta / simd_length(delta) * step
-            ghostTarget = ghostStick
-        } else if apFlying {
-            apFlying = false
-            ghostOn = false
-            ghostTarget = nil
-        }
-    }
-
-    /// Once a second while live: the sim's numbers and each part of the force, for checking a flight afterwards.
-    private func dumpLive(_ model: AppModel) {
-        guard lastTick >= dumpAt, let d = liveData else { return }
-        dumpAt = lastTick + 1
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Trim")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        func v(_ x: SIMD2<Double>) -> String { String(format: "x %+.3f y %+.3f", x.x, x.y) }
-        var lines = [Date().description,
-                     String(format: "ias %.0f g %.2f aoa %.1f/%.1f stall %@ gnd %@ ap %@ elev %.3f ail %.3f yoke %.3f,%.3f",
-                            d.ias, d.g, d.aoa, d.stallAoa, d.stallWarning ? "Y" : "n", d.onGround ? "Y" : "n",
-                            d.autopilot ? "Y" : "n", d.elevator, d.aileron, d.yokeX, d.yokeY),
-                     String(format: "accel x %.2f y %.2f z %.2f  turb %.2f  stick %@  apFlying %@ ghost %@",
-                            d.ax, d.ay, d.az, turb, v(stick), apFlying ? "Y" : "n", ghostOn ? "Y" : "n"),
-                     String(format: "feel speed %.0f onset %.2f flutter %.2f stall %.2f", live?.speed ?? 0, live?.onset ?? 0, live?.flutter ?? 0, stall)]
-        lines.append(String(format: "ap: wants stick %@ taken over %@ takeover %.2f bank %.1f goal x %+.3f y %+.3f last let-go: %@",
-                            model.apMovesStick ? "Y" : "n", apTakenOver ? "Y" : "n", takeover, d.bank, apGoal.x, apGoal.y, takeoverNote))
-        lines.append(String(format: "G load %.2f", load))
-        lines.append("source \(d.source) title \(d.title)  DCS force relay: \(model.dcsForce.active ? "on" : "off") lines \(model.dcsForce.count) running \(model.dcsForce.runningEffects)")
-        lines.append(String(format: "ground gs %.1f kt rolled %.0f m rumble %.3f", d.groundKt, rolled, groundLevel))
-        lines.append(String(format: "engine rpm %.0f n1 %.1f thr %.2f starter %@ shake %.3f", d.rpm, d.n1, d.throttle,
-                            d.starter == true ? "Y" : "n", engineLevel))
-        lines += parts.map { "\($0.0): \(v($0.1))" }
-        lines.append("sent: \(v(model.forceNow))")
-        let ffb = model.ffb
-        lines.append("ffb: on \(model.forceOn) halted \(model.forceHalted) blocks \(String(describing: ffb.streamBlocks)) magnitudes \(ffb.lastSent) sends \(ffb.streamSends) failures \(ffb.streamFailures) error \(ffb.lastError ?? "none")")
-        lines.append("base: " + model.base.sorted { "\($0.key)" < "\($1.key)" }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
-        try? lines.joined(separator: "\n").appending("\n").write(to: dir.appendingPathComponent("msfs-force.txt"), atomically: true, encoding: .utf8)
-    }
-
-    /// The live-only effects: runway, engine, gear and flaps. Each is small and capped; the final clamp and the
-    /// base's envelope still apply.
-    private func liveEffects(_ d: SimData, _ dt: Double, _ f: SimFeel, _ t: Double) -> SIMD2<Double> {
-        var out = SIMD2<Double>(0, 0)
-        // runway. Was a faint 0.015–0.085 hum that the engine's idle buzz covered completely at taxi speed
-        // (2026-12-20). Now two parts, both with the "Runway and touchdown" slider:
-        //  - texture: a fine, quick rumble from the tyres, ~0.05 at a 10 kt taxi growing to ~0.15 on the takeoff roll
-        //  - seams: the thud-thud of the paving joints every 5–8 m, nose wheel then main wheels 1.7 m later, so the
-        //    beat speeds up as you roll faster (about one a second at a walking-pace taxi)
-        rumble += (-rumble / 0.025) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 9   // about unit size (gear and flaps)
-        tyreBuzz += (-tyreBuzz / 0.008) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 16
-        seamKick *= exp(-dt / 0.045)
-        var ground = SIMD2<Double>(0, 0)
-        if d.onGround && d.groundKt > 1 {
-            let s = min(1, d.groundKt / 60)
-            ground += SIMD2(tyreBuzz.x * 0.5, tyreBuzz.y) * (0.04 + 0.11 * s) * f.ground
-            rolled += d.groundKt * 0.5144 * dt
-            if rolled >= nextSeam {
-                seamKick += SIMD2(randn() * 0.3, -1) * (0.07 + 0.09 * s) * f.ground
-                mainsAt = rolled + 1.7
-                nextSeam = rolled + 5 + Double.random(in: 0...3)
-            }
-            if mainsAt > 0 && rolled >= mainsAt {
-                seamKick += SIMD2(randn() * 0.3, -0.7) * (0.06 + 0.08 * s) * f.ground
-                mainsAt = 0
-            }
-            ground += seamKick
-        } else {
-            seamKick = .zero; mainsAt = 0
-        }
-        groundLevel = simd_length(ground)
-        out += ground
-        // engine. Until 2026-12-20 this was about 0.002 of the base's torque at idle: nothing you could feel with
-        // the engine running on the runway. Now, at the default Engine setting (0.4):
-        //   piston: the firing beat (half the shaft rate, 3–22 Hz) ~0.09 at idle growing to ~0.16 at full
-        //   throttle, plus an uneven roughness; while cranking and catching (starter, or below ~650 rpm) a big
-        //   irregular shudder that settles once it runs. Turbine: a smooth fine hum.
-        let k = f.engine * 1.4      // the Engine slider at 100% gives ~0.22 at idle, ~0.39 at full power
-        engineRough += (-engineRough / 0.012) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 8
-        var eng = SIMD2<Double>(0, 0)
-        if d.n1 < 1 && (d.rpm > 30 || d.starter == true) {
-            let hz = max(3, min(22, d.rpm / 120))
-            enginePhase = (enginePhase + dt * 2 * .pi * hz).truncatingRemainder(dividingBy: 2 * .pi)
-            let spin = min(1, d.rpm / 300)
-            // Idle shook harder than full power (2026-12-20, C172 at 625 rpm): the slow idle beat (~5 Hz) moves
-            // the stick far more than the same force at 22 Hz, and the "catching" shudder ran up to 700 rpm, which is
-            // just a normal idle. Now the beat's force shrinks with its frequency so idle is a soft patter and full
-            // power the strongest buzz, and the big shudder is only for the starter and an engine spinning up or
-            // dying below ~450 rpm.
-            let catching: Double = d.starter == true ? 1 : max(0, min(1, (450 - d.rpm) / 300)) * spin
-            let freqScale: Double = max(0.12, min(1, pow(hz / 20, 1.5)))
-            let beat: Double = (0.16 + 0.12 * d.throttle) * spin * k * freqScale * sin(enginePhase)
-            let roughSize: Double = (0.02 + 0.22 * catching) * k
-            eng += SIMD2<Double>(0.45, 1) * beat
-            eng += SIMD2<Double>(engineRough.x * 0.6, engineRough.y) * roughSize
-        } else if d.n1 > 5 {
-            // turbine (2026-12-20, F/A-18 "feels like a toy": the jet gave ~0.01 of hum). A fine whine, a deep roar
-            // that builds from ~60% N1 to full power, and the afterburner (throttle past ~90%) as a heavy rumble.
-            jetRoar += (-jetRoar / 0.02) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 10
-            let p: Double = max(0, min(1, (d.n1 - 60) / 40))
-            let whine: Double = sin(t * 2 * .pi * 19) * 0.04 * (0.3 + d.n1 / 100) * k
-            let ab: Double = d.throttle > 0.9 ? min(1, (d.throttle - 0.9) / 0.08) * 0.16 : 0
-            let roarSize: Double = (0.10 * p + ab) * k
-            eng += SIMD2<Double>(0.3, 1) * whine
-            eng += SIMD2<Double>(jetRoar.x * 0.5, jetRoar.y) * roarSize
-        }
-        let engLen = simd_length(eng)
-        if engLen > 0.45 { eng *= 0.45 / engLen }
-        engineLevel = min(engLen, 0.45)
-        out += eng
-        // gear and flaps: a rumble while they move, a clunk as the gear locks, and buffet from gear hanging in the wind
-        let gearRate = abs(d.gearPct - lastGearPct) / max(dt, 0.001)
-        gearMoving += ((gearRate > 0.02 ? 1 : 0) - gearMoving) * min(1, dt * 6)
-        if (lastGearPct < 0.98 && d.gearPct >= 0.98) || (lastGearPct > 0.02 && d.gearPct <= 0.02) {
-            jolt += SIMD2(0, 0.07 * f.systems)
-        }
-        lastGearPct = d.gearPct
-        let flapRate = abs(d.flaps - lastFlaps) / max(dt, 0.001)
-        flapsMoving += ((flapRate > 0.01 ? 1 : 0) - flapsMoving) * min(1, dt * 6)
-        lastFlaps = d.flaps
-        let windy = d.onGround ? 0 : min(1, (live?.speed ?? 0) / 160)
-        let shake = gearMoving * 0.035 + flapsMoving * 0.02 + (d.gearPct > 0.5 ? 0.012 * windy : 0)
-        out += SIMD2(rumble.x * 0.5, rumble.y) * shake * f.systems
-        return out
-    }
-
     // MARK: - forces
 
-    /// Extra spring stiffness per axis (0…1+), from G and airspeed.
-    private func springs() -> SIMD2<Double> {
-        guard let model else { return .zero }
-        let f = model.simFeel
-        let s = live?.speed ?? speed
-        let q = min(2.2, (s / 160) * (s / 160))
-        let fromSpeed = f.speedWeight * max(0, q - 0.3) * 0.8
-        let fromG = f.gWeight * max(0, min(1.3, (load - 1) / 6.0)) * 1.2
-        let slack = 1 - 0.75 * stall
-        let k = SIMD2((fromSpeed * f.rollShare * 1.2) * slack, (fromSpeed + fromG) * slack)
-        // live MSFS: never less than a gentle centring, even parked (the airflow springs build on top of it)
-        if live != nil { return simd_max(k, SIMD2(repeating: 0.5 * f.centring)) }
-        return k
-    }
-
+    /// Stall buffet or overspeed flutter, 0…1: the core's while live, the demo model's otherwise.
     var buffetLevel: Double {
-        if let l = live { return max(l.onset, stall, l.flutter) }
+        if liveNow { return model?.feelStatus.buffet ?? 0 }
         let onset = max(0, min(1, (aoa - 11) / 5))
         let flutter = max(0, min(1, (speed - 275) / 40))
         return max(onset, stall, flutter)
     }
 
-    private func forces(_ dt: Double, _ model: AppModel) -> SIMD2<Double> {
-        let f = model.simFeel
-        let t = lastTick
-        var out = SIMD2<Double>(0, 0)
+    /// What the demo is doing, for trim-core's force engine (which turns it into force on the stick).
+    private func demoState(_ model: AppModel) -> DemoState {
+        let firing = running && weapon == .gun && (model.isInputPressed("trigger.1") || model.isInputPressed("trigger.2"))
+        return DemoState(speed: speed, load: load, aoa: aoa, stall: stall, turb: turb,
+                         gustX: gust.x * turb, gustY: gust.y * turb, joltX: jolt.x, joltY: jolt.y,
+                         afterburner: afterburner, gunsFiring: firing, ghost: ghostOn,
+                         ghostTarget: ghostTarget.map { GhostTarget(x: $0.x, y: $0.y) })
+    }
 
-        if ghostOn, let target = ghostTarget {
-            // the stick flies itself: a soft, well-damped hold toward where Trim wants it. The push is
-            // rate-limited too, so the loop can't wind itself up into a shake.
-            let err = target - stick
-            // the integral slowly finds whatever push the base's own spring needs, so the stick gets there
-            // without a stiff (shaky) gain
-            ghostI = simd_clamp(ghostI + err * dt * 1.1, SIMD2(repeating: -0.6), SIMD2(repeating: 0.6))
-            let want = target * 0.6 + err * 0.8 + ghostI - model.hold.vel * 0.18
-            let d = want - ghostPush, step = 1.6 * dt
-            ghostPush = simd_length(d) <= step ? want : ghostPush + d / simd_length(d) * step
-            out += ghostPush
-            // the pilot takes over by moving the stick away from where Trim is taking it (or holding it far off)
-            // (2026-12-20: with the stronger engine shake, the raw speed jittered enough to read as a grab and the
-            // stick let go of the autopilot within seconds; the smoothed speed doesn't)
-            ghostVel += (model.hold.vel - ghostVel) * min(1, dt / 0.15)
-            let fighting = simd_length(err) > 0.35 && simd_dot(ghostVel, err) < -0.4
-            let heldOff = simd_length(err) > 0.7
-            takeover = fighting ? takeover + dt : heldOff ? takeover + dt * 0.25 : max(0, takeover - dt)
-            if takeover > 0.4 {
-                takeoverNote = String(format: "%@ err %.2f,%.2f vel %.2f,%.2f", fighting ? "fighting" : "held off",
-                                      err.x, err.y, ghostVel.x, ghostVel.y)
-                ghostOn = false
-                ghostTarget = nil
-                note("You have control. Fly it out from here.")
-            }
-        } else if liveNow && model.dcsForce.active {
-            // DCS is driving the stick's feel itself (its own FFB, relayed): its springs, trim and forces replace
-            // Trim's spring and G model. Trim's effects below (runway, engine, airframe, turbulence) stay on top.
-        } else if liveNow, let l = live {
-            // live MSFS: the force builds over the whole travel instead of saturating a third of the way out,
-            // and pulling G loads the stick by itself (a fighter's force per G), so 7 G takes a real pull
-            let c = f.centring / 0.5
-            let sf = max(0, min(1, ((l.speed / 160) * (l.speed / 160) - 0.2) / 1.3))
-            let slack = 1 - 0.75 * stall
-            // G now stiffens the stick as well as pushing it back (2026-12-20: "as I pull harder Gs it's harder to
-            // pull", like the Fly demo). Before, G only added a steady forward push and the gradient never changed,
-            // so the jet felt the same at 1 G and 6 G. Now: stiffness = centring + speed + G, the spring is
-            // progressive (stiffer the further out), and a smaller per-G push stays on top. F/A-18 as tuned: ~0.15
-            // for a light pull at 1 G, ~0.75 holding 4 G, the 0.9 ceiling from ~5 G. Full travel is still reachable
-            // by hand: the ceiling is a firm push, not a wall.
-            let flying = liveData.map { !$0.onGround && $0.ias > 40 } ?? false
-            let gw = f.gWeight / 0.6
-            let gLoad = flying ? max(-0.25, min(1.3, (load - 1) / max(1, f.gRange))) : 0
-            let gStiff = 0.5 * gw * max(0, gLoad)
-            let kx = (0.15 * c + 0.3 * (f.speedWeight / 0.4) * (f.rollShare / 0.45) * sf + gStiff * (f.rollShare / 0.45) * 0.4) * slack
-            let ky = (0.2 * c + 0.3 * (f.speedWeight / 0.4) * sf + gStiff) * slack
-            let perG = 0.25 * gw * gLoad * slack
-            func prog(_ v: Double) -> Double { v * (1 + 0.9 * abs(v)) }
-            out += SIMD2(-kx * prog(stick.x), -ky * prog(stick.y) - perG)
-            // breakout: a fly-by-wire stick (and a heavy yoke) takes a definite push to leave centre, then the
-            // gradient takes over. Only profiles firmer than a light aircraft get it (F/A-18 ≈ 0.05).
-            let bo = max(0, f.centring - 0.35) * 0.2
-            if bo > 0 { out -= SIMD2(tanh(stick.x / 0.06), tanh(stick.y / 0.06)) * bo * slack }
-        } else {
-            // heavier controls: a spring on top of the base's own, scaled by G and speed
-            let k = springs()
-            out -= SIMD2(k.x * stick.x, k.y * stick.y) * 3.0
+    /// A note from trim-core's force engine (the shake guard, a takeover from the ghost pilot).
+    func coreNote(_ n: String) {
+        if running && n.lowercased().contains("oscillat") {
+            stop()
+            note("Stopped: the stick started to oscillate, so Trim cut the force. Press Start to try again.")
+            return
         }
-        let held = out
-
-        // turbulence: gusts push the stick around, chop taps it (live MSFS: never more than a third of the range)
-        let chop = sin(t * 2 * .pi * 11.3 + sin(t * 3.1) * 2) * 0.11
-        var bumps = (gust * 0.5 + SIMD2(chop * 0.7, chop * 1.3)) * turb * f.turbulence * 2.2
-        if liveNow {
-            // live: quick light taps that follow the jolts, never a slow shove
-            chopNoise += (-chopNoise / 0.03) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 8   // about unit size
-            bumps = (SIMD2(chopNoise.x * 0.5, chopNoise.y) * 0.08 + gust * 0.1) * turb * (f.turbulence / 0.7)
-            bumps = simd_clamp(bumps, SIMD2(repeating: -0.15), SIMD2(repeating: 0.15))
-        }
-        out += bumps
-
-        // buffet and flutter: a fast shudder, mostly in pitch
-        let b = buffetLevel
-        if b > 0 {
-            let s = sin(t * 2 * .pi * 14.5) * 0.7 + sin(t * 2 * .pi * 9.2) * 0.3
-            out += SIMD2(s * 0.4, s) * b * 0.5 * f.buffet
-        }
-
-        // guns: a rattle while the trigger is held
-        if afterburner {
-            let a = sin(t * 2 * .pi * 31) * 0.5 + sin(t * 2 * .pi * 17.5) * 0.5
-            out += SIMD2(a * 0.015, a * 0.03)
-        }
-        if running && weapon == .gun && (model.isInputPressed("trigger.1") || model.isInputPressed("trigger.2")) {
-            let r = sin(t * 2 * .pi * 18) > 0 ? 1.0 : -1.0
-            out += SIMD2(randn() * 0.03, r * 0.1 + 0.04) * f.guns * 1.4
-        }
-
-        var fx = SIMD2<Double>(0, 0)
-        if liveNow, let d = liveData { fx = simd_clamp(liveEffects(d, dt, f, t), SIMD2(repeating: -0.25), SIMD2(repeating: 0.25)) }
-        out += fx
-        if liveNow {
-            parts = [("hold/AP", held), ("bumps", bumps), ("effects", fx), ("jolt", jolt), ("total", out)]
-            dumpLive(model)
-        }
-
-        // the airframe: a faint hum that grows with speed, so the stick never feels dead
-        let hum = sin(t * 2 * .pi * 23) * 0.025 * min(1.5, (live?.speed ?? speed) / 220)
-        out += SIMD2(hum * 0.5, hum)
-        // live: air loads rattle the airframe as dynamic pressure builds (fast and low shakes; slow and high doesn't)
-        if liveNow, let d = liveData, !d.onGround {
-            airframe += (-airframe / 0.015) * dt + SIMD2(randn(), randn()) * sqrt(dt) * 11
-            let q = (d.ias / 350) * (d.ias / 350)
-            let size = 0.03 * min(2.5, max(0, q - 0.3)) * (f.turbulence / 0.5)
-            out += SIMD2(airframe.x * 0.5, airframe.y) * size
-        }
-
-        out += jolt
-        force = out
-        return out
+        guard viewing || running else { return }
+        note(n)
     }
 
     // MARK: - the demos

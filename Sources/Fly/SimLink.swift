@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 /// One packet of live flight data from Microsoft Flight Simulator on the PC. The PC's agent reads SimConnect
 /// (remote-desk host/src/sim_win.rs) and sends it on the stream's data channel; PC Viewer passes it on to
@@ -146,195 +145,72 @@ struct SimPlan: Equatable {
     var cruiseFt: Double?
 }
 
-/// Receives the PC's flight data on 127.0.0.1:47615 (UDP, JSON). Always listening: it costs nothing while quiet.
-/// `latest` is read at 100 Hz by the flight model; the published values below change a few times a second.
+/// Live flight data from the PC, as the screens read it. trim-core's link receives the packets (PC Viewer's UDP
+/// port, duplicates dropped, the route kept between packets); CoreBridge hands each new one here.
 @MainActor @Observable
 final class SimLink {
-    static let port: UInt16 = 47615
-
-    /// For the UI: a few times a second.
     private(set) var shown: SimData?
     private(set) var live = false
     private(set) var packetsPerSecond = 0
-    /// What the stick is on the PC, as the PC last said ("vjoy 1", "xbox", "none", "").
     private(set) var pcStick = ""
-    /// The games the PC has, from its agent every ~3 s while PC Viewer is connected (the Play page's shelf).
     private(set) var games: [PCGame] = []
     private(set) var gamesAt = 0.0
-    /// When each game was asked to start, so its card can say "Starting…" until the PC reports it running.
     var launching: [String: Double] = [:]
     private(set) var status = "No flight data yet. It comes from the PC through PC Viewer: open the PC's screen there with MSFS running."
 
-    /// Base button (1–8) that lights green while the sim's autopilot is on; nil for none.
-    var autopilotButton: Int? = {
-        let v = UserDefaults.standard.integer(forKey: "trim.simAPButton"); return v > 0 ? v : nil
-    }() {
-        didSet {
-            UserDefaults.standard.set(autopilotButton ?? 0, forKey: "trim.simAPButton")
-            if oldValue != autopilotButton { onAutopilotButtonMoved?(oldValue) }
-        }
+    /// The base button (1–8) that shows the sim's autopilot; trim-core drives the light.
+    var autopilotButton: Int? {
+        didSet { if !settingButton && oldValue != autopilotButton { AppModel.shared.setSimAutopilotButton(autopilotButton) } }
     }
-    /// Told when the autopilot light should change: (button, autopilot on). Off is also sent when data stops.
-    @ObservationIgnored var onAutopilot: ((Int, Bool) -> Void)?
-    @ObservationIgnored var onAutopilotButtonMoved: ((Int?) -> Void)?
+    @ObservationIgnored private var settingButton = false
 
     @ObservationIgnored private(set) var latest: SimData?
     @ObservationIgnored private(set) var latestAt = 0.0
-    @ObservationIgnored private var hostStatus: (text: String, at: Double)?
-    @ObservationIgnored private var session: Int?
-    @ObservationIgnored private var seq = 0
-    @ObservationIgnored private var count = 0
-    @ObservationIgnored private var countFrom = 0.0
-    @ObservationIgnored private var everData = false
-    @ObservationIgnored private var apShown: Bool?
-    @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var fd: Int32 = -1
+    @ObservationIgnored private var age: Double?
+    @ObservationIgnored private var publishAt = 0.0
 
-    /// Fresh enough to fly on: the last packet is under 0.6 s old.
-    var fresh: Bool { latest != nil && Date.timeIntervalSinceReferenceDate - latestAt < 0.6 }
+    var fresh: Bool { latest != nil && (age ?? .infinity) < 0.6 }
 
-    func start() {
-        guard fd < 0 else { return }
-        let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard s >= 0 else { status = "Couldn't open the flight data socket."; return }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = SimLink.port.bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let ok = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        guard ok == 0 else {
-            close(s)
-            status = "Port \(SimLink.port) is taken (another copy of Trim?), so flight data can't arrive."
-            return
-        }
-        fd = s
-        let thread = Thread { [weak self] in
-            var buf = [UInt8](repeating: 0, count: 65536)
-            // the main thread takes whatever is newest when it gets round to it, never a queue of stale packets;
-            // packets that carry a route are kept apart so a busy frame never drops one
-            let box = PacketBox()
-            while true {
-                let n = recv(s, &buf, buf.count, 0)
-                if n <= 0 { if n < 0 && errno == EINTR { continue }; break }
-                guard let obj = try? JSONSerialization.jsonObject(with: Data(buf[0..<n])) as? [String: Any] else { continue }
-                EFBState.receive(obj)   // the EFB packet comes once a second: read it before coalescing drops it
-                if box.put(obj) {
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { for o in box.take() { self?.ingest(o) } }
-                    }
-                }
-            }
-        }
-        thread.name = "Trim sim link"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.publish() }
-        }
+    func setAutopilotButton(_ n: Int?) {
+        guard n != autopilotButton else { return }
+        settingButton = true
+        autopilotButton = n
+        settingButton = false
     }
 
-    @ObservationIgnored private var keptRoute: [SimRoutePoint]?
-    @ObservationIgnored private var keptRouteVersion: Int?
-    @ObservationIgnored private var keptPlan: SimPlan?
-
-    private func ingest(_ obj: [String: Any]) {
-        let now = Date.timeIntervalSinceReferenceDate
-        if let list = obj["games"] as? [[String: Any]] {
-            let g = list.compactMap(PCGame.init)
-            if g != games { games = g }
-            gamesAt = now
-            for game in g where game.running { launching[game.id] = nil }
-        }
-        guard let sim = obj["sim"] as? [String: Any] else { return }
+    /// A new packet's "sim" object (nil: none yet).
+    func receive(_ sim: [String: Any]?) {
+        guard let sim else { latest = nil; return }
         if let j = sim["joy"] as? String, j != pcStick { pcStick = j }
-        if let st = sim["st"] as? String {
-            hostStatus = (st, now)
-            return
-        }
-        // several PC Viewer windows each pass the same packets on: keep each one once
-        let s = (obj["s"] as? NSNumber)?.intValue, n = (obj["n"] as? NSNumber)?.intValue ?? 0
-        if s == session && n <= seq && now - latestAt < 2 { return }
-        session = s
-        seq = n
-        hostStatus = nil
         var data = SimData(sim)
-        if let src = (obj["src"] as? String) ?? (sim["src"] as? String) { data.source = src }
-        // the route comes every few seconds; keep it between those packets until the plan changes
-        if let r = data.route {
-            keptRoute = r
-            keptRouteVersion = data.routeVersion
-            keptPlan = data.plan
-        } else if data.routeVersion != nil && data.routeVersion != keptRouteVersion {
-            keptRoute = nil
-            keptPlan = nil
-        }
-        if let p = data.plan { keptPlan = p }
-        data.plan = keptPlan
-        data.route = keptRoute
+        if let src = sim["src"] as? String { data.source = src }
         latest = data
-        latestAt = now
-        everData = true
-        count += 1
+        latestAt = Date.timeIntervalSinceReferenceDate
     }
 
-    private func publish() {
+    func receiveGames(_ obj: [String: Any]) {
+        guard let list = obj["games"] as? [[String: Any]] else { return }
+        let g = list.compactMap(PCGame.init)
+        if g != games { games = g }
+        gamesAt = Date.timeIntervalSinceReferenceDate
+        for game in g where game.running { launching[game.id] = nil }
+    }
+
+    /// Every snapshot: the packet's age and the link's status, published four times a second.
+    func tick(age: Double?, status s: String, perSecond: Double) {
+        self.age = age
         let now = Date.timeIntervalSinceReferenceDate
-        if now - countFrom >= 1 {
-            packetsPerSecond = count
-            count = 0
-            countFrom = now
-        }
         let isLive = fresh
         if live != isLive { live = isLive }
-        if isLive {
-            if shown != latest { shown = latest }
-            status = latest?.flying == false ? "MSFS is in the menus." : "Live from MSFS."
-        } else {
-            if let h = hostStatus, now - h.at < 6 {
-                status = "The PC says: \(h.text)."
-            } else if everData {
-                status = "No flight data for \(Int(now - latestAt)) s. Paused, or PC Viewer closed?"
-            }
-        }
-        // the autopilot light follows the sim while data comes in, and goes back to normal when it stops
-        let ap: Bool? = isLive ? latest?.autopilot : nil
-        if ap != apShown {
-            apShown = ap
-            if let b = autopilotButton { onAutopilot?(b, ap ?? false) }
-        }
+        guard now >= publishAt else { return }
+        publishAt = now + 0.25
+        if packetsPerSecond != Int(perSecond.rounded()) { packetsPerSecond = Int(perSecond.rounded()) }
+        if isLive, shown != latest { shown = latest }
+        let text = isLive ? (latest?.flying == false ? "MSFS is in the menus." : "Live from MSFS.") : s
+        if text != status { status = text }
     }
 }
 
-/// Hands packets from the receive thread to the main thread: the newest plain packet, plus any that carried
-/// something that must not be lost (the route, a status line). `put` says whether a hop needs scheduling.
-private final class PacketBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var newest: [String: Any]?
-    private var keep: [[String: Any]] = []
-    private var scheduled = false
-
-    func put(_ obj: [String: Any]) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        let sim = obj["sim"] as? [String: Any]
-        if sim?["route"] != nil || sim?["plan"] != nil || sim?["st"] != nil || obj["games"] != nil { keep.append(obj) } else { newest = obj }
-        if scheduled { return false }
-        scheduled = true
-        return true
-    }
-
-    func take() -> [[String: Any]] {
-        lock.lock(); defer { lock.unlock() }
-        var out = keep
-        if let n = newest { out.append(n) }
-        keep = []; newest = nil; scheduled = false
-        return out
-    }
-}
-
-/// One game on the PC (the agent's `games` packet).
 struct PCGame: Equatable, Identifiable {
     let id: String
     let name: String

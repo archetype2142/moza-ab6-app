@@ -22,7 +22,7 @@ struct SimView: View {
         Group {
             if showDeck {
                 DeckView(d: link.shown, fast: { [link] in link.fresh && link.latest?.menu != true ? link.latest : nil }, status: status, trail: DeckTrail.shared,
-                         send: { model.stickLink.event($0, $1) }, aircraft: model.aircraft,
+                         send: { model.simEvent($0, $1) }, aircraft: model.aircraft,
                          openWindow: inWindow ? nil : { openWindow(id: "deck") },
                          onGames: inWindow ? nil : { shelfChosen = true; deckChosen = false }) {
                     SimSettings(model: model)

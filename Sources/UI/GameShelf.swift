@@ -159,7 +159,7 @@ struct GameShelf: View {
         case .idle:
             Button {
                 model.simLink.launching[g.id] = Date.timeIntervalSinceReferenceDate
-                model.stickLink.event("LAUNCH:\(g.id)", 0)
+                model.simEvent("LAUNCH:\(g.id)", 0)
             } label: {
                 Label("Start", systemImage: "play.fill").font(.system(size: 13, weight: .semibold))
             }

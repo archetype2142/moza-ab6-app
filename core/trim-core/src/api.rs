@@ -23,11 +23,62 @@ record! {
         /// No real base: a fake one (TRIM_FAKE_BASE=1, tests). Never opens HID or serial.
         pub fake_base: bool,
         /// How the sims are reached: Remote (PC Viewer's UDP ports, the Mac), Local (sims on this machine, Windows),
-        /// or None (no ports at all: test builds).
+        /// or Off (no ports at all: test builds).
         pub link: LinkKind,
         /// The Mac app's UserDefaults keys (settings::MAC_KEYS) as one JSON object, imported once when there is no
         /// settings.json yet.
         pub mac_defaults_json: Option<String>,
+    }
+
+    /// The Practice demo's flight, for the force engine (trim-feel's DemoInput): the demo's own flight model stays
+    /// in the UI app and sends this every tick while it flies.
+    pub struct DemoState {
+        /// m/s
+        pub speed: f64,
+        /// G
+        pub load: f64,
+        /// degrees
+        pub aoa: f64,
+        /// 0…1
+        pub stall: f64,
+        /// 0…1
+        pub turb: f64,
+        pub gust_x: f64,
+        pub gust_y: f64,
+        pub jolt_x: f64,
+        pub jolt_y: f64,
+        pub afterburner: bool,
+        /// Guns selected and a trigger held.
+        pub guns_firing: bool,
+        /// The "Hands off" demo: Trim flies the stick to the ghost target.
+        pub ghost: bool,
+        pub ghost_target: Option<GhostTarget>,
+    }
+
+    pub struct GhostTarget { pub x: f64, pub y: f64 }
+
+    /// What the force engine is doing, for the Fly and MSFS pages (trim-feel's Status).
+    #[derive(Default)]
+    pub struct FeelStatus {
+        /// Why live force is held off (the shake guard), for the MSFS page.
+        pub live_note: Option<String>,
+        pub ghost_on: bool,
+        pub speed: f64,
+        pub load: f64,
+        pub aoa: f64,
+        pub stall: f64,
+        pub turb: f64,
+        pub buffet: f64,
+        pub pitch_weight: f64,
+        pub roll_weight: f64,
+        pub envelope: f64,
+        /// The flight force before the mixer, -1…1 (the demo's stick-force readout).
+        pub sim_force_x: f64,
+        pub sim_force_y: f64,
+        /// Things to tell the pilot ("You have control…"), each once.
+        pub notes: Vec<String>,
+        /// Counts up with each tick that brought notes, so a screen shows each note once.
+        pub notes_seq: u64,
     }
 
     /// One reading of the sim, for screens: the wire's "sim" object as JSON (Swift parses it into SimData as
@@ -82,6 +133,7 @@ record! {
         pub ap_flying: bool,
         pub dcs_active: bool,
         pub parts: Vec<ForcePart>,
+        pub feel: FeelStatus,
         // the base's own settings
         pub serial_ready: bool,
         pub base: Vec<BaseValue>,
@@ -141,7 +193,7 @@ record! {
 pub enum LinkKind {
     Remote,
     Local,
-    None,
+    Off,
 }
 
 /// On/off settings.
@@ -173,7 +225,8 @@ pub enum Command {
     SetTrim { x: f64, y: f64 },
     /// The Practice demo's push (the demo's flight model stays in the UI app), -1…1 + right and + back; None when no
     /// demo is flying. Goes through the same envelope, caps and gate as everything else.
-    DemoForce { x: f64, y: f64, active: bool },
+    /// None when no demo is flying.
+    DemoForce { demo: Option<DemoState> },
     /// A short push to feel the direction (the Force page's bump test), -1…1.
     Pulse { x: f64, y: f64, ms: u16 },
     // ---- aircraft ----
