@@ -851,6 +851,10 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
     // the system events: Pause_EX1's flags (0 = not paused), and Crashed until the next SimStart / FlightLoaded
     let mut pause_flags: u32 = 0;
     let mut crashed = false;
+    // whether a flight is running for "state": the Sim state poll, sped up by the Sim/SimStart/SimStop events.
+    // (`flying` stays the poll alone, as before, since it drives the "flying" key SimLink.swift reads)
+    let mut sim_running: Option<bool> = None;
+    let mut last_is_ac: Option<bool> = None;
     let mut last_state = "";
     let mut flying_since: Option<Instant> = None;
     let mut plan_meta: Option<Value> = None;
@@ -897,12 +901,12 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
                             }
                             pause_flags = data;
                         }
-                        SYS_SIM => flying = Some(data != 0),
+                        SYS_SIM => sim_running = Some(data != 0),
                         SYS_START => {
-                            flying = Some(true);
+                            sim_running = Some(true);
                             crashed = false;
                         }
-                        SYS_STOP => flying = Some(false),
+                        SYS_STOP => sim_running = Some(false),
                         SYS_CRASHED => {
                             log("sim: Crashed");
                             crashed = true;
@@ -948,6 +952,7 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
                 }
                 RECV_SYSTEM_STATE => {
                     let now = rd32(buf, 16).map(|v| v != 0);
+                    sim_running = now;
                     if now != flying {
                         flying = now;
                         log(&format!("sim: {}", if now == Some(true) { "in flight" } else { "not in flight" }));
@@ -1189,11 +1194,20 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
                 still_since = None;
             }
             let guess = nowhere || still_since.map_or(false, |t| t.elapsed() > Duration::from_millis(500));
-            // what the sim says (once it has said whether a flight is running): see trim-proto's SimState
-            let state = flying.map(|f| {
+            // IS AIRCRAFT: logged and sent as "is_ac", but not trusted for "state" until it has been seen reading 1
+            // in a real flight (a wrong menu would cut the force mid-flight)
+            let is_ac = num("is_ac").map(|v| v > 0.5);
+            if is_ac != last_is_ac {
+                log(&format!("sim: IS AIRCRAFT {}", is_ac.map_or("(not sent)", |b| if b { "1" } else { "0" })));
+                last_is_ac = is_ac;
+            }
+            // what the sim says (once it has said whether a flight is running): see trim-proto's SimState. Sent
+            // alongside, not folded into "menu"/"flying": those stay the stillness guess SimLink.swift has always
+            // read, and the Mac's trim-link holds a menu/paused state off for 1 s while the aircraft is clearly flying
+            let state = sim_running.map(|f| {
                 if crashed {
                     "crashed"
-                } else if !f || num("is_ac").map_or(false, |v| v < 0.5) {
+                } else if !f {
                     "menu"
                 } else if pause_flags != 0 {
                     "paused"
@@ -1212,8 +1226,7 @@ fn session_loop(a: &Api, h: Handle, session: u64, seq: &mut u64, status: &dyn Fn
                 m.insert("pause".into(), json!(pause_flags));
             }
             let was_menu = in_menu;
-            // MSFS 2024's career and mission screens can say the sim is running: the stillness guess stays
-            in_menu = guess || state.map_or(false, |st| st != "flying");
+            in_menu = guess;
             if in_menu != was_menu {
                 log(if in_menu { "sim: menus or paused (no motion)" } else { "sim: flying again" });
             }

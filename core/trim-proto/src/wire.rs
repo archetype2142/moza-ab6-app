@@ -427,6 +427,15 @@ pub(crate) fn encode_packet(msgs: &[Message]) -> Vec<u8> {
 // ---------------------------------------------------------------------------------------------------------------
 // SimData
 
+/// SimLink.swift's menu rule: `menu` > 0.5, or `flying` false, or all three accelerations exactly 0 with |g| < 0.3.
+pub(crate) fn menu_without_state(d: &Map<String, Value>) -> bool {
+    let r = R(d);
+    let g = if r.has("g") { r.n("g") } else { 1.0 };
+    r.b("menu")
+        || d.get("flying").and_then(as_strict_bool) == Some(false)
+        || (r.n("ax") == 0.0 && r.n("ay") == 0.0 && r.n("az") == 0.0 && g.abs() < 0.3 && r.has("ax"))
+}
+
 pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimData {
     let r = R(d);
     let mut s = SimData::default();
@@ -576,10 +585,7 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
     s.gear_retractable = r.ob("gear_retract");
     s.engine_type = r.o("eng_type").map(|x| x as i64);
     s.bus_volts = r.o("volts");
-    s.menu = r.b("menu")
-        || d.get("flying").and_then(as_strict_bool) == Some(false)
-        || (s.ax == 0.0 && s.ay == 0.0 && s.az == 0.0 && s.g.abs() < 0.3 && r.has("ax"))
-        || r.s("state").and_then(SimState::from_name).is_some_and(|st| st != SimState::Flying);
+    s.menu = menu_without_state(d) || r.s("state").and_then(SimState::from_name).is_some_and(|st| st != SimState::Flying);
     s.joy = r.string("joy");
     s.flying = r.o("flying").map(|x| x != 0.0);
     s.brake_left = r.o("brake_l");

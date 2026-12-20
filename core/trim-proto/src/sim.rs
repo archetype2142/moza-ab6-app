@@ -21,7 +21,8 @@ pub enum Source {
     Dcs,
 }
 
-/// `state` on the wire. Precedence when several hold: crashed, menu, paused, cinematic, flying.
+/// `state` on the wire. Precedence when several hold: crashed, menu, paused, cinematic, flying. trim-link's Ingest
+/// holds menu/paused off (as flying) for 1 s while the aircraft is clearly flying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SimState {
@@ -29,8 +30,9 @@ pub enum SimState {
     Flying,
     /// Pause_EX1 reports any pause (full, active or sim pause).
     Paused,
-    /// No flight running: the Sim system event / state says stopped (SimStop), or IS AIRCRAFT is false. MSFS 2024's
-    /// career and mission screens can still report a running sim, so the agent keeps its stillness check in `menu`.
+    /// No flight running: the Sim system event / state says stopped (SimStop). (IS AIRCRAFT is sent as `is_ac` but
+    /// not used until it has been seen reading 1 in a real flight.) MSFS 2024's career and mission screens can still
+    /// report a running sim, so the agent keeps its stillness check in `menu`.
     Menu,
     /// IS IN RTC: one of the sim's real-time cinematics (intro or outro camera); the aircraft isn't flown.
     Cinematic,
@@ -245,14 +247,14 @@ pub struct SimData {
     /// `brake_r`: BRAKE RIGHT POSITION, 0–1 (percent over 100).
     pub brake_right: Option<f64>,
     /// `rot_x`: pitch rate, degrees per second, signed like the wire's `pitch`: + = nose going down.
-    /// MSFS: ROTATION VELOCITY BODY X (the agent flips it if MSFS's raw sign differs). DCS: d(pitch)/dt.
+    /// Body-axis rates in both sims: MSFS ROTATION VELOCITY BODY X, DCS LoGetAngularVelocity (each agent maps
+    /// axes and flips signs to this contract; both mappings still await their live "rate check").
     pub rot_x: Option<f64>,
     /// `rot_y`: yaw rate, degrees per second, signed like `hdg`: + = yawing right.
-    /// MSFS: ROTATION VELOCITY BODY Y. DCS: d(hdg)/dt.
+    /// MSFS: ROTATION VELOCITY BODY Y.
     pub rot_y: Option<f64>,
     /// `rot_z`: roll rate, degrees per second, signed like `bank`: + = rolling left wing down.
-    /// MSFS: ROTATION VELOCITY BODY Z. DCS: d(bank)/dt.
-    /// MSFS's are body-axis rates and DCS's are rates of the Euler angles: the same wings level, apart in a banked turn.
+    /// MSFS: ROTATION VELOCITY BODY Z.
     pub rot_z: Option<f64>,
     /// `nose_gnd`: GEAR IS ON GROUND:0, the centre gear. On a tricycle that's the nosewheel; on a taildragger
     /// it should be the tailwheel (not yet checked live).
@@ -470,6 +472,13 @@ impl Default for SimData {
 impl SimData {
     pub fn is_dcs(&self) -> bool {
         self.source == Source::Dcs
+    }
+
+    /// `menu` as it would read without the `state` term: the received object's own `menu` and `flying` keys and
+    /// the stillness rule. For trim-link's guard, which holds a menu/paused `state` off while the aircraft is
+    /// clearly flying. False for a SimData built in code (nothing was received).
+    pub fn menu_without_state(&self) -> bool {
+        crate::wire::menu_without_state(&self.extra)
     }
 
     /// Reads the wire's `"sim"` object exactly as SimLink.swift's `SimData.init` does. `src` is the packet's

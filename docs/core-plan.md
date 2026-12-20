@@ -65,14 +65,18 @@ How it runs:
   (`spoil_h/l/r`, 0–1), `prop_thrust` (`prop_thr`, lbf, engine 1), `prop_rpm`, `contact_compress_0..2`
   (`comp0..2`, 0–1). `brake_l`/`brake_r` now come from BRAKE … POSITION EX1 where the sim has it.
 - `state: Option<SimState>` (`"state"`: flying | paused | menu | cinematic | crashed) is what the sim says: the
-  Pause_EX1 / Sim / SimStart / SimStop / Crashed / FlightLoaded system events plus IS IN RTC and IS AIRCRAFT;
-  precedence crashed > menu > paused > cinematic > flying. `menu` stays as Swift reads it, and is also true for any
-  state but flying; the agent keeps its stillness check in `menu` because MSFS 2024's career and mission screens
-  can report a running sim. Raw helpers on the wire, not modelled: `rtc`, `is_ac`, `pause` (Pause_EX1's flags).
+  Pause_EX1 / Sim / SimStart / SimStop / Crashed / FlightLoaded system events plus IS IN RTC; precedence crashed >
+  menu > paused > cinematic > flying. IS AIRCRAFT is sent (`is_ac`) and logged but kept out of the precedence until
+  it has been seen reading 1 in a real flight. The agent does not fold `state` into its `menu`/`flying` keys (they
+  stay the stillness guess SimLink.swift reads); trim-proto's `menu` adds the state term, and trim-link's `Ingest`
+  guards it: menu/paused while clearly flying (IAS > 40 kt, off the ground, body accelerations not all zero) reads
+  as flying until it has lasted 1 s (`STATE_GUARD_S`), logged on hold, release and acceptance. The stillness check
+  stays because MSFS 2024's career and mission screens can report a running sim. Raw helpers on the wire, not modelled: `rtc`, `is_ac`, `pause` (Pause_EX1's flags).
 - `rot_x/y/z` contract (2026-12-20, from the DCS relay's proposal): deg/s signed like the wire's own angles:
   `rot_x` + = nose going down (as `pitch`), `rot_y` + = yawing right (as `hdg`), `rot_z` + = rolling left wing
   down (as `bank`). Whoever produces them flips to match (the agents, not trim-feel). MSFS sends body-axis rates;
-  DCS sends d(angle)/dt, the same wings level but apart in a banked turn.
+  DCS sends body-axis rates too (TrimExport.lua uses LoGetAngularVelocity); each sim's axis/sign mapping still awaits
+  its live "rate check".
 - Added for DCS (remote-desk 71cc741): `beta` (sideslip, degrees), `speedbrake` (`spdbrk`, 0–1), `canopy` (0–1),
   and the counts `gun_rounds`, `stores`, `chaff`, `flares` (i64). DCS also sends `mach`, `rot_*` and `eng[].n1`.
 - One field per quantity across sims: MSFS also sends `canopy` (CANOPY OPEN) and `rotor_rpm` (ROTOR RPM:1; DCS has
