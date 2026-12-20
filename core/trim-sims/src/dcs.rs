@@ -100,6 +100,7 @@ impl Dcs {
             session: Some(self.session),
             seq: self.seq,
             sim: SimData::from_json(&m, Some("dcs")),
+            extra: Default::default(),
         }))
     }
 

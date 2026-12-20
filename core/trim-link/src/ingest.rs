@@ -52,10 +52,9 @@ impl Ingest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trim_proto::SimData;
 
     fn t(session: Option<i64>, seq: i64) -> Telemetry {
-        Telemetry { session, seq, sim: SimData::default() }
+        Telemetry { session, seq, ..Default::default() }
     }
 
     #[test]
