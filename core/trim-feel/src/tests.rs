@@ -1016,18 +1016,18 @@ fn trim_follow_is_msfs_only_and_not_for_fly_by_wire() {
 fn droop_rests_the_stick_aft_until_airflow_lifts_it() {
     let parked = SimData { on_ground: true, ias: 0.0, ground_kt: 0.0, rpm: 0.0, throttle: 0.0, vs1: 48.0, ..cruise() };
     // engine off, no airflow: the whole droop, 0.15 × the knob, pushing back
-    assert!(near(flight::droop_push(&parked, 0.6), 0.09, 1e-12));
+    assert!(near(flight::droop_push(&parked, 0.6, 0.0), 0.09, 1e-12));
     // idle: a little prop wash
     let idle = SimData { rpm: 700.0, throttle: 0.1, ..parked.clone() };
-    assert!(near(flight::droop_push(&idle, 0.6), 0.09 * (1.0 - 0.08f64.powi(2)), 1e-12));
+    assert!(near(flight::droop_push(&idle, 0.6, 0.0), 0.09 * (1.0 - 0.08f64.powi(2)), 1e-12));
     // full power on the brakes: prop wash lifts most of it
     let runup = SimData { rpm: 2300.0, throttle: 1.0, ..parked.clone() };
-    assert!(near(flight::droop_push(&runup, 0.6), 0.09 * (1.0 - 0.64), 1e-12));
+    assert!(near(flight::droop_push(&runup, 0.6, 0.0), 0.09 * (1.0 - 0.64), 1e-12));
     // flying at the stall speed or faster: gone
-    assert_eq!(flight::droop_push(&SimData { ias: 48.0, ..parked.clone() }, 0.6), 0.0);
-    assert_eq!(flight::droop_push(&SimData { ias: 120.0, rpm: 2300.0, ..parked.clone() }, 0.6), 0.0);
+    assert_eq!(flight::droop_push(&SimData { ias: 48.0, ..parked.clone() }, 0.6, 0.0), 0.0);
+    assert_eq!(flight::droop_push(&SimData { ias: 120.0, rpm: 2300.0, ..parked.clone() }, 0.6, 0.0), 0.0);
     // without VS1 the stall speed is taken as 50 kt
-    assert!(near(flight::droop_push(&SimData { vs1: 0.0, ias: 25.0, ..parked.clone() }, 1.0), 0.15 * 0.75, 1e-12));
+    assert!(near(flight::droop_push(&SimData { vs1: 0.0, ias: 25.0, ..parked.clone() }, 1.0, 0.0), 0.15 * 0.75, 1e-12));
 
     // through the engine: smoothed into the "controls" part
     let mut r = Run::new(parked.clone(), c172_msfs());
@@ -1294,3 +1294,87 @@ fn helicopter_rotor_translational_lift_vrs_and_blade_slap() {
 
 const PROFILES_WITHOUT_ROTOR: &[&str] = &["fa18", "f16", "a10", "f14", "su25", "warbird", "c172", "sf50", "c408", "pc12", "da40",
                                           "piston", "turboprop", "jet", "other"];
+
+#[test]
+fn the_sims_own_state_ends_live_at_once() {
+    use trim_proto::sim::SimState;
+    for st in [SimState::Paused, SimState::Menu, SimState::Cinematic, SimState::Crashed] {
+        let mut r = Run::new(cruise(), quiet());
+        assert!(r.step().status.live_now);
+        r.sim().state = Some(st);
+        let o = r.step();
+        assert!(!o.status.live_now && o.notes.contains(&Note::Live(false)), "{st:?}");
+    }
+    // flying: live, and the guesses stay as the fallback (still for 0.4 s, 0°/0°)
+    let mut r = Run::new(SimData { state: Some(SimState::Flying), ..cruise() }, quiet());
+    assert!(r.step().status.live_now);
+    r.sim().lat = Some(0.0);
+    r.sim().lon = Some(0.0);
+    assert!(!r.step().status.live_now);
+    assert!(in_menu(&SimData { state: Some(SimState::Paused), ..cruise() }));
+    assert!(!in_menu(&SimData { state: Some(SimState::Flying), ..cruise() }));
+}
+
+#[test]
+fn dynamic_pressure_sets_the_speed_feel_when_the_sim_sends_it() {
+    // q at the reference speed: 0.5 × 0.0023769 × (120 kt in ft/s)² ≈ 48.8 psf
+    assert!(near(flight::q_at_kt(120.0), 0.5 * 0.002_376_9 * (120.0f64 * 1.687_81).powi(2), 1e-9));
+    let base = SimData { ias: 120.0, vc: 120.0, ..cruise() };
+    let speed = |sim: SimData, dyn_q: bool| {
+        let mut r = Run::new(sim, quiet());
+        r.i.options.dyn_pressure = dyn_q;
+        r.steps(300).status.live.unwrap().speed
+    };
+    // the same q as the IAS says: the same feel as today
+    let q120 = flight::q_at_kt(120.0);
+    assert!(near(speed(SimData { dyn_pressure: Some(q120), ..base.clone() }, true), 160.0, 1e-6));
+    // high and fast (IAS 120 but q of 150 kt, e.g. compressibility): stiffer, by q
+    let q150 = flight::q_at_kt(150.0);
+    assert!(near(speed(SimData { dyn_pressure: Some(q150), ..base.clone() }, true), 200.0, 1e-6));
+    // option off, or no q in the packet: today's (IAS/Vref)
+    assert!(near(speed(SimData { dyn_pressure: Some(q150), ..base.clone() }, false), 160.0, 1e-6));
+    assert!(near(speed(base, true), 160.0, 1e-6));
+    assert!(FeelOptions::default().dyn_pressure && !FeelOptions::default().travel_shrink);
+}
+
+#[test]
+fn travel_shrinks_with_speed_when_asked() {
+    let fast = SimData { ias: 1.57 * 120.0, vc: 120.0, ..cruise() };
+    let held = |stick: [f64; 2], shrink: bool, sim: SimData| {
+        let mut r = Run::new(sim, quiet());
+        r.i.options.travel_shrink = shrink;
+        r.i.stick = stick;
+        r.steps(300).parts.held
+    };
+    // at 1.57 × Vref the pitch wall is at 0.58: past it, a stiff push back (3 per travel)
+    let off = held([0.0, 0.8], false, fast.clone());
+    let on = held([0.0, 0.8], true, fast.clone());
+    assert!(near(on.y - off.y, -3.0 * (0.8 - 0.58), 1e-9), "{on:?} {off:?}");
+    // roll to 0.79
+    let off = held([-0.9, 0.0], false, fast.clone());
+    let on = held([-0.9, 0.0], true, fast.clone());
+    assert!(near(on.x - off.x, 3.0 * (0.9 - 0.79), 1e-9), "{on:?} {off:?}");
+    // inside the walls, or at Vref and below: nothing
+    assert_eq!(held([0.0, 0.5], true, fast.clone()), held([0.0, 0.5], false, fast));
+    let slow = SimData { ias: 110.0, vc: 120.0, ..cruise() };
+    assert_eq!(held([0.0, 0.95], true, slow.clone()), held([0.0, 0.95], false, slow));
+}
+
+#[test]
+fn prop_wash_from_thrust_lifts_the_droop() {
+    let parked = SimData { on_ground: true, ias: 0.0, ground_kt: 0.0, rpm: 2300.0, throttle: 1.0, vs1: 48.0, ..cruise() };
+    // a C172's ~600 lbf static thrust through its 1.905 m propeller: a wake of ~76 kt, more than the stall speed
+    let w = flight::prop_wash_kt2(&SimData { prop_thrust: Some(600.0), ..parked.clone() }, 1.905).unwrap();
+    assert!((70.0..80.0).contains(&w.sqrt()), "{}", w.sqrt());
+    assert_eq!(flight::droop_push(&SimData { prop_thrust: Some(600.0), ..parked.clone() }, 0.6, 1.905), 0.0);
+    // idle thrust (~60 lbf): ~24 kt of wash, most of the droop stays
+    let idle = flight::droop_push(&SimData { prop_thrust: Some(60.0), ..parked.clone() }, 0.6, 1.905);
+    assert!(idle > 0.06 && idle < 0.09, "{idle}");
+    // thinner air, less wash
+    let high = flight::prop_wash_kt2(&SimData { prop_thrust: Some(600.0), density: Some(0.9), ..parked.clone() }, 1.905).unwrap();
+    assert!(near(high / w, 1.225 / 0.9, 1e-9));
+    // no thrust in the packet, or no diameter: the throttle as before
+    assert!(near(flight::droop_push(&parked, 0.6, 1.905), 0.09 * (1.0 - 0.64), 1e-12));
+    assert!(near(flight::droop_push(&SimData { prop_thrust: Some(600.0), ..parked }, 0.6, 0.0), 0.09 * (1.0 - 0.64), 1e-12));
+    assert_eq!(find("c172").feel.prop_diameter, 1.905);
+}

@@ -53,6 +53,8 @@ pub struct SimFeel {
     pub stall_aoa: f64,
     /// Helicopters: the rotor's effects (0…1): translational-lift shudder, vortex ring state, blade slap.
     pub rotor: f64,
+    /// The propeller's diameter, metres, for its wash over the tail from PROP THRUST (0 = from the throttle).
+    pub prop_diameter: f64,
 }
 
 impl Default for SimFeel {
@@ -82,6 +84,7 @@ impl Default for SimFeel {
             onset_aoa: 0.0,
             stall_aoa: 0.0,
             rotor: 0.0,
+            prop_diameter: 0.0,
         }
     }
 }
@@ -123,7 +126,7 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
               g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
               rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0,
-              onset_aoa: 0.0, stall_aoa: 0.0, rotor: 0.0 }
+              onset_aoa: 0.0, stall_aoa: 0.0, rotor: 0.0, prop_diameter: 0.0 }
 }
 
 impl SimFeel {
@@ -147,6 +150,11 @@ impl SimFeel {
     /// Helicopters: the rotor effects' size (0…1).
     pub const fn rotor(self, rotor: f64) -> SimFeel {
         SimFeel { rotor, ..self }
+    }
+
+    /// The propeller's diameter, metres (its wash over the tail).
+    pub const fn prop(self, prop_diameter: f64) -> SimFeel {
+        SimFeel { prop_diameter, ..self }
     }
 }
 
@@ -178,7 +186,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "warbird", name: "Warbird (P-51, Spitfire, Bf 109, Fw 190…)",
         detail: "Cable-driven fighter: light centre, very heavy at speed, a strong stall buffet, the big piston engine pounding through the stick.",
         matches: &["p-51", "tf-51", "spitfire", "bf-109", "fw-190", "p-47", "mosquito", "i-16"],
-        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6).aoa(14.0, 20.0) },
+        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6).aoa(14.0, 20.0).prop(3.4) },
     AircraftProfile { id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
         detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the rotor's beat through everything.",
         matches: &["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
@@ -186,7 +194,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "c172", name: "Cessna 172 Skyhawk",
         detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, the engine's beat and a bumpy fixed-gear roll.",
         matches: &["172", "skyhawk"],
-        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.6, 0.5).aoa(12.0, 17.0) },
+        feel: make(0.35, 0.6, 2.8, 0.7, 0.4, 0.8, 0.8, 0.8, 0.6, 0.4, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.6, 0.5).aoa(12.0, 17.0).prop(1.905) },
     AircraftProfile { id: "sf50", name: "Cirrus Vision Jet G2",
         detail: "Personal jet: medium weight, firm at speed, smooth turbine, gear that rumbles and clunks.",
         matches: &["vision", "sf50"],
@@ -194,15 +202,15 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "c408", name: "Cessna 408 SkyCourier",
         detail: "Big twin turboprop: heavy yoke, heavy ailerons, loads up quickly with G and speed.",
         matches: &["408", "skycourier", "sky courier"],
-        feel: make(0.6, 0.7, 2.0, 0.8, 0.6, 0.6, 0.7, 0.7, 0.35, 0.5, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.5, 0.6) },
+        feel: make(0.6, 0.7, 2.0, 0.8, 0.6, 0.6, 0.7, 0.7, 0.35, 0.5, false).msfs(1.0, 1.0, 0.6, 0.0, 0.6, 0.5, 0.6).prop(2.79) },
     AircraftProfile { id: "pc12", name: "Pilatus PC-12",
         detail: "Big single turboprop: solid yoke that firms up with speed and G, a strong shudder at the stall warning (its stick shaker), the turbine's hum, gear that rumbles and clunks.",
         matches: &["pc-12", "pc12", "pc 12", "pilatus"],
-        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.8, 0.6, 0.5, 0.6).shaker_at(0.0, 24.0) },
+        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.8, 0.6, 0.5, 0.6).shaker_at(0.0, 24.0).prop(2.67) },
     AircraftProfile { id: "da40", name: "Diamond DA40",
         detail: "Stick-flown and crisp: light centre, light roll, a clear stall buffet, the engine's beat.",
         matches: &["da40", "da 40", "da-40"],
-        feel: make(0.3, 0.5, 2.8, 0.6, 0.35, 0.75, 0.7, 0.7, 0.5, 0.4, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.45) },
+        feel: make(0.3, 0.5, 2.8, 0.6, 0.35, 0.75, 0.7, 0.7, 0.5, 0.4, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.45).prop(1.88) },
 ];
 
 /// Profiles picked by engine class when no title matches (trim-core's table: 0 piston, 5 turboprop, 1 jet). Not in
@@ -211,11 +219,11 @@ pub static CLASSES: &[AircraftProfile] = &[
     AircraftProfile { id: "piston", name: "Light piston (any)",
         detail: "Any piston aircraft without its own profile: light centre that firms with speed, the engine's beat, a clear stall buffet.",
         matches: &[],
-        feel: make(0.35, 0.55, 3.0, 0.65, 0.4, 0.75, 0.75, 0.7, 0.5, 0.5, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.5) },
+        feel: make(0.35, 0.55, 3.0, 0.65, 0.4, 0.75, 0.75, 0.7, 0.5, 0.5, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.6, 0.5).prop(1.9) },
     AircraftProfile { id: "turboprop", name: "Turboprop (any)",
         detail: "Any turboprop without its own profile: a solid yoke, the turbine's hum, gear that rumbles and clunks.",
         matches: &[],
-        feel: make(0.5, 0.65, 2.4, 0.7, 0.5, 0.65, 0.8, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.5, 0.55) },
+        feel: make(0.5, 0.65, 2.4, 0.7, 0.5, 0.65, 0.8, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.0, 0.6, 0.5, 0.55).prop(2.5) },
     AircraftProfile { id: "jet", name: "Jet (any)",
         detail: "Any jet without its own profile: a firm, airliner-like gradient, little G range, smooth engines, a stick shaker at the stall warning.",
         matches: &[],

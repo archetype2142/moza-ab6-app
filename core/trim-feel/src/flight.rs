@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use crate::v2::{clamp01, glide, V2, ZERO};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
-use trim_proto::{SimData, Source};
+use trim_proto::{SimData, SimState, Source};
 
 /// `FlightSim.LiveFeel`: what the forces read instead of the demo's own speed and stall maths.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -114,6 +114,26 @@ pub struct FlightIn<'a> {
     /// Trim follow's ratio: 1 = the centre moves 1:1 with ELEVATOR/AILERON TRIM PCT in full-travel units (as MOZA's
     /// firmware does on the AB6), 0.2 = a fifth of that. "Full" is 1, "Custom" any 0…1, "Off" is `trim_follow` false.
     pub trim_follow_ratio: f64,
+    pub options: FeelOptions,
+}
+
+/// Trim's own MSFS options beyond the Swift (settings; `Default` is the behaviour before them, except where a
+/// default is noted: the sim's own numbers replacing a guess).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeelOptions {
+    /// Speed stiffness from DYNAMIC PRESSURE (against the pressure at the aircraft's reference speed) instead of
+    /// (IAS/Vref)², when the sim sends it. On by default; without the value it is today's formula.
+    pub dyn_pressure: bool,
+    /// The stick's travel shrinks with speed (a stiff wall closing in from ~Vref to 1.57 × Vref, pitch to 0.58 of
+    /// travel, roll to 0.79). Off by default.
+    pub travel_shrink: bool,
+}
+
+impl Default for FeelOptions {
+    fn default() -> FeelOptions {
+        FeelOptions { dyn_pressure: true, travel_shrink: false }
+    }
 }
 
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
@@ -132,10 +152,14 @@ pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 /// - or the position is within 0.5° of 0°, 0° in both latitude and longitude, as the PC agent's own check
 ///   (trim-sims msfs.rs, "nowhere"); an agent that doesn't send `menu` yet is caught this way. Only a position that
 ///   is present counts: DCS and older packets without `lat`/`lon` are never "nowhere".
+/// - or the sim itself says it isn't flying (`state`: paused, menu, a cinematic, crashed), at once. Without `state`
+///   (DCS, older agents) the guesses above are all there is; with it they stay as the fallback for MSFS 2024's
+///   screens that still report a running sim.
 pub fn in_menu(d: &SimData) -> bool {
     let still = d.ax == 0.0 && d.ay == 0.0 && d.az == 0.0 && d.g.abs() < 0.3;
     let nowhere = d.lat.is_some_and(|v| v.abs() < 0.5) && d.lon.is_some_and(|v| v.abs() < 0.5);
-    (d.menu && !still) || nowhere
+    let not_flying = d.state.is_some_and(|s| s != SimState::Flying);
+    (d.menu && !still) || nowhere || not_flying
 }
 
 pub const LIVE_HELD_NOTE: &str = "The stick started to oscillate, so force is off for a few seconds.";
@@ -386,7 +410,11 @@ impl Flight {
 
         // feel: the aircraft's own numbers in the demos' scale
         let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
-        let feel_speed = 160.0 * d.ias / v_ref;
+        let mut feel_speed = 160.0 * d.ias / v_ref;
+        // Trim's own option (not in the Swift): the sim's dynamic pressure against the pressure at v_ref
+        if let (true, Some(q)) = (i.options.dyn_pressure, d.dyn_pressure) {
+            feel_speed = 160.0 * (q.max(0.0) / q_at_kt(v_ref)).sqrt();
+        }
         let (mut onset, mut stalled) = (0.0, 0.0);
         if !d.on_ground && d.ias > 25.0 {
             if d.stall_aoa > 2.0 {
@@ -476,7 +504,7 @@ impl Flight {
         self.trim_centre = glide(self.trim_centre, goal, TRIM_FOLLOW_RATE * dt);
         // droop: the elevator's weight pulls the stick aft until airflow over the tail holds it up; prop wash
         // (throttle, with the engine running) counts like airspeed. Gone by the stall speed.
-        let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop) } else { 0.0 };
+        let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop, f.prop_diameter) } else { 0.0 };
         self.droop += (droop - self.droop) * k;
         // rate damping: the stick resists the aircraft's own pitch and roll rate, as air loads do (scaled by
         // dynamic pressure against the aircraft's reference speed)
@@ -711,6 +739,12 @@ impl Flight {
                 out -= V2::new((rel.x / 0.06).tanh(), (rel.y / 0.06).tanh()) * bo * slack;
             }
             live_spring = true;
+            // Trim's own option: the travel shrinks with speed (a stiff wall), pitch to 0.58, roll to 0.79
+            if i.options.travel_shrink {
+                let shrink = clamp01((l.speed / 160.0 - 1.0) / 0.57);
+                let wall = |v: f64, limit: f64| -3.0 * (v.abs() - limit).max(0.0) * v.signum();
+                out += V2::new(wall(stick.x, 1.0 - 0.21 * shrink), wall(stick.y, 1.0 - 0.42 * shrink));
+            }
         } else {
             // heavier controls: a spring on top of the base's own, scaled by G and speed
             let k = self.springs(f);
@@ -922,14 +956,37 @@ pub fn decel_push(d: &SimData, size: f64) -> f64 {
     -0.12 * size * clamp01((decel - 1.5) / 8.5)
 }
 
+/// Dynamic pressure, pounds per square foot, at `kt` equivalent airspeed (sea-level density).
+pub fn q_at_kt(kt: f64) -> f64 {
+    let fps = kt * 1.687_81;
+    0.5 * 0.002_376_9 * fps * fps
+}
+
+/// The propeller's wash over the tail, as an airspeed² (kt²): momentum theory's far-wake gain 2T/(ρA) from PROP
+/// THRUST and the profile's diameter (and AMBIENT DENSITY, else sea level). None without both.
+pub fn prop_wash_kt2(d: &SimData, diameter: f64) -> Option<f64> {
+    let thrust = d.prop_thrust?;
+    if diameter <= 0.0 {
+        return None;
+    }
+    let rho = d.density.filter(|r| *r > 0.1).unwrap_or(1.225);
+    let area = PI * (diameter / 2.0) * (diameter / 2.0);
+    let ms2 = 2.0 * thrust.max(0.0) * 4.448_22 / (rho * area);
+    Some(ms2 * 1.943_84 * 1.943_84)
+}
+
 /// Elevator droop's push (+ back): `size` × the share of the tail not yet held up by airflow. Airflow is airspeed
-/// plus prop wash (up to 0.8 of the stall speed's worth at full throttle, with the engine running), against the
-/// stall speed (VS1, else 50 kt).
-pub fn droop_push(d: &SimData, size: f64) -> f64 {
+/// plus prop wash, against the stall speed (VS1, else 50 kt). The wash comes from PROP THRUST and the propeller's
+/// diameter when the sim sends it; otherwise up to 0.8 of the stall speed's worth at full throttle, with the engine
+/// running.
+pub fn droop_push(d: &SimData, size: f64, prop_diameter: f64) -> f64 {
     let v_fly = if d.vs1 > 20.0 { d.vs1 } else { 50.0 };
     let running = d.rpm > 300.0 || d.n1 > 20.0;
-    let wash = if running { 0.8 * clamp01(d.throttle) * v_fly } else { 0.0 };
-    let v2 = d.ias.max(0.0) * d.ias.max(0.0) + wash * wash;
+    let wash2 = prop_wash_kt2(d, prop_diameter).unwrap_or_else(|| {
+        let wash = if running { 0.8 * clamp01(d.throttle) * v_fly } else { 0.0 };
+        wash * wash
+    });
+    let v2 = d.ias.max(0.0) * d.ias.max(0.0) + wash2;
     let held = clamp01(v2 / (v_fly * v_fly));
     0.15 * size * (1.0 - held)
 }
