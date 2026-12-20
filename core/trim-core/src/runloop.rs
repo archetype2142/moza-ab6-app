@@ -20,6 +20,8 @@ struct Loop {
     engine: BindingEngine,
     bound: (u64, String),
     feel: Feel,
+    /// "Mini stick acts as a hat": its held direction between frames.
+    thumb: crate::thumbhat::ThumbHat,
     /// Each Start of a demo is a new run for trim-feel (the demo goes from none to some).
     demo_run: u32,
     demo_was: bool,
@@ -40,6 +42,7 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         engine: BindingEngine::default(),
         bound: (0, String::new()),
         feel: Feel::new(0x5452_494d),
+        thumb: Default::default(),
         demo_run: 0,
         demo_was: false,
         prev_raw: StickState::default(),
@@ -371,7 +374,8 @@ impl Loop {
                 record_tick(&mut s, &input, &out);
             }
             want_force &= !s.force_on && !s.halted() && s.connected;
-            s.connected.then(|| frame_of(&s.stick, s.ap_flying))
+            // only while sending, as the Swift: the mini stick's held hat direction lives with the sender
+            (s.connected && s.settings.send_stick).then(|| frame_of(&s.stick, s.ap_flying, &mut self.thumb, s.settings.thumb_as_hat))
         };
         if want_force {
             crate::log("force: on (live sim)");
@@ -447,7 +451,7 @@ fn sim_json(d: &trim_proto::SimData) -> Option<String> {
     r.ok().and_then(|r| r.ok())
 }
 
-fn frame_of(s: &StickState, centre_xy: bool) -> StickFrame {
+fn frame_of(s: &StickState, centre_xy: bool, thumb: &mut crate::thumbhat::ThumbHat, thumb_as_hat: bool) -> StickFrame {
     let mut axes = s.axes.map(|a| a as u32);
     if centre_xy {
         axes[0] = 32768;
@@ -457,7 +461,7 @@ fn frame_of(s: &StickState, centre_xy: bool) -> StickFrame {
     StickFrame {
         axes,
         buttons: [b as u32, (b >> 32) as u32, (b >> 64) as u32, (b >> 96) as u32],
-        hat: s.hat.map_or(-1, |h| h as i32),
+        hat: thumb.frame_hat(s.hat, s.axes[3], s.axes[4], thumb_as_hat),
     }
 }
 

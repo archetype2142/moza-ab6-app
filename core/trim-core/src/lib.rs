@@ -20,6 +20,7 @@ pub mod recorder;
 pub mod settings;
 mod state;
 pub mod teach;
+pub mod thumbhat;
 pub mod travel;
 pub mod twist;
 pub mod types;
@@ -240,6 +241,7 @@ impl Core {
             key_press_lights: st.key_press_lights.clone(),
             rows_linked: st.rows_linked,
             fly_sound: st.fly_sound,
+            thumb_as_hat: st.thumb_as_hat,
             teach_order: teach::teach_order(),
             sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),

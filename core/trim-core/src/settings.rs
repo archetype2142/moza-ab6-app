@@ -44,6 +44,8 @@ pub struct Settings {
     pub rows_linked: bool,
     /// The Practice demo's sound (the demo itself stays in the Mac app).
     pub fly_sound: bool,
+    /// "Mini stick acts as a hat" (thumbhat.rs), `trim.thumbAsHat` on the Mac.
+    pub thumb_as_hat: bool,
 }
 
 impl Default for Settings {
@@ -73,6 +75,7 @@ impl Default for Settings {
             key_press_lights: HashMap::new(),
             rows_linked: true,
             fly_sound: true,
+            thumb_as_hat: true,
         }
     }
 }
@@ -144,6 +147,7 @@ pub const MAC_KEYS: &[&str] = &[
     "trim.travel",
     "trim.baseOriginal",
     "trim.flySound",
+    "trim.thumbAsHat",
     "twistDeadzone",
 ];
 
@@ -283,6 +287,7 @@ pub fn import_mac(defaults: &Value) -> Settings {
         ("trim.reverseSlider", &mut s.reverse_slider),
         ("trim.reverseDial", &mut s.reverse_dial),
         ("trim.flySound", &mut s.fly_sound),
+        ("trim.thumbAsHat", &mut s.thumb_as_hat),
     ] {
         if let Some(b) = boolean(get(key)) {
             *field = b;
@@ -477,6 +482,7 @@ pub fn export_mac(s: &Settings) -> Value {
         "trim.reverseSlider": s.reverse_slider,
         "trim.reverseDial": s.reverse_dial,
         "trim.flySound": s.fly_sound,
+        "trim.thumbAsHat": s.thumb_as_hat,
         "trim.simAPButton": s.sim_ap_button.unwrap_or(0),
         "twistDeadzone": s.twist_deadzone,
         "trim.travel": serde_json::to_string(&s.travel).unwrap_or_else(|_| "{}".into()),

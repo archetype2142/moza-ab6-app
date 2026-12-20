@@ -145,6 +145,8 @@ final class AppModel {
     let flight = FlightSim()
     var feelSim = true { didSet { flag(.feelSim, feelSim, oldValue) } }
     var sendStick = true { didSet { flag(.sendStick, sendStick, oldValue) } }
+    /// The POV mini stick also works the hat the PC sees (DCS's hat trims, MSFS's hat view). trim-core thumbhat.rs.
+    var thumbAsHat = true { didSet { flag(.thumbAsHat, thumbAsHat, oldValue) } }
     var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
     var leversToSim = true { didSet { flag(.leversToSim, leversToSim, oldValue) } }
     var reverseSlider = false { didSet { flag(.reverseSlider, reverseSlider, oldValue) } }

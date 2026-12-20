@@ -194,6 +194,8 @@ record! {
         pub key_press_lights: HashMap<u8, KeyPressLight>,
         pub rows_linked: bool,
         pub fly_sound: bool,
+        /// The POV mini stick also works the hat the PC sees (thumbhat.rs). On by default.
+        pub thumb_as_hat: bool,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -220,6 +222,7 @@ pub enum Flag {
     ReverseSlider,
     ReverseDial,
     FlySound,
+    ThumbAsHat,
     BindingsOn,
     RowsLinked,
 }

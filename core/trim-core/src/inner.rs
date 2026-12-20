@@ -124,6 +124,7 @@ impl Inner {
                     Flag::ReverseSlider => st.reverse_slider = on,
                     Flag::ReverseDial => st.reverse_dial = on,
                     Flag::FlySound => st.fly_sound = on,
+                    Flag::ThumbAsHat => st.thumb_as_hat = on,
                     Flag::BindingsOn => st.bindings_on = on,
                     Flag::RowsLinked => {
                         drop(s);
