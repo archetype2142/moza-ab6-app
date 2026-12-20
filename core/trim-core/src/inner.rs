@@ -91,6 +91,20 @@ impl Inner {
             Command::DemoForce { demo } => {
                 self.lock().demo = demo;
             }
+            Command::Drive { controls } => {
+                let mut s = self.lock();
+                if controls.is_none() {
+                    s.drive_status = None;
+                }
+                s.drive = controls;
+            }
+            Command::ForgetGate { layout } => {
+                let mut s = self.lock();
+                if let Some(name) = crate::shifter::LAYOUT_NAMES.get(layout.clamp(0, 9) as usize) {
+                    s.settings.shifter_gates.remove(*name);
+                    s.changed();
+                }
+            }
             Command::Pulse { x, y, ms } => {
                 let ok = { let s = self.lock(); s.connected && !s.halted() };
                 if ok {

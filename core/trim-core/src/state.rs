@@ -45,6 +45,15 @@ pub struct Lights {
     pub note: Option<String>,
 }
 
+#[derive(Default)]
+pub struct ShifterState {
+    pub gear: i8,
+    pub seq_gear: i8,
+    pub seq_held: (bool, bool),
+    pub learner: crate::shifter::Learner,
+    pub logged: u128,
+}
+
 pub struct State {
     pub settings: Settings,
     pub config_rev: u64,
@@ -78,6 +87,11 @@ pub struct State {
     /// "Record this flight" (recorder.rs): written by the loop under this lock.
     pub recorder: Option<crate::recorder::Recorder>,
     pub demo: Option<crate::api::DemoState>,
+    /// Drive's controls while it runs, and the car's last status.
+    pub drive: Option<crate::api::DriveControls>,
+    pub drive_status: Option<trim_feel::DriveStatus>,
+    /// The base as a shifter: the gear the lever is in, the sequential gear, and the slot learner.
+    pub shifter: ShifterState,
     pub feel: crate::api::FeelStatus,
     /// trim-feel's own status, for the force log.
     pub feel_raw: trim_feel::Status,
@@ -128,6 +142,9 @@ impl State {
             ffb: Default::default(),
             recorder: None,
             demo: None,
+            drive: None,
+            drive_status: None,
+            shifter: ShifterState::default(),
             feel: Default::default(),
             feel_raw: Default::default(),
             live_now: false,
@@ -156,6 +173,11 @@ impl State {
     }
 
     /// Stop force is in effect: nothing switches force on until the pilot resumes.
+    /// The base's work mode is the gear shifter, and its layout (0–9).
+    pub fn shifter_layout(&self) -> Option<i32> {
+        (self.base.get(&BaseParam::WorkMode) == Some(&1)).then(|| self.base.get(&BaseParam::ShifterLayout).copied().unwrap_or(0))
+    }
+
     pub fn halted(&self) -> bool {
         self.halt
     }

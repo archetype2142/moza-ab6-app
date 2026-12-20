@@ -191,6 +191,8 @@ final class CoreBridge {
         m.update(\.rowBrightness, s.rowBrightness.map { $0.map(Int.init) })
         m.update(\.keyToggled, Set(s.keyToggled.map(Int.init)))
         m.update(\.lightNote, s.lightNote)
+        m.update(\.shifter, s.shifter)
+        m.update(\.drive, s.drive)
         m.update(\.travelProgress, s.travelProgress)
         m.update(\.canFindTravel, s.canFindTravel)
         applySim(s.sim, now: s.now, to: m)

@@ -109,6 +109,7 @@ struct FlyView: View {
     private var rail: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                PracticeSwitch(model: model).padding(.bottom, 20)
                 SectionLabel(text: "Demos").padding(.bottom, 8)
                 VStack(spacing: 2) {
                     ForEach(Demo.allCases) { d in demoRow(d) }

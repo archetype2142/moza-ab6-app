@@ -1,0 +1,209 @@
+//! The base as a gear shifter (MOZA's work mode 1): which gear is in, where each gear sits in the gate, and the
+//! gate drawn for each layout.
+//!
+//! From giantorth/AZOM `docs/protocol/devices/ab9-shifter.md` (verified by owners on AB9s, "the same" on the AB6):
+//! the gear is a held HID button, B00 = reverse, B01…B08 = gears 1…8, B12 = sequential push (down), B13 = pull
+//! (up); no gear button held is neutral, and the button map doesn't change with the layout. The layout only
+//! decides where each gear sits. The doc gives one gate drawing, 5+R layout 2 on firmware 1.1.6.2 and later (R 2 4
+//! over 1 3 5); every other drawing here is the usual pattern for its name, marked as such until the driver's own
+//! shifting fills in where each gear really is.
+
+use crate::types::StickState;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const LAYOUT_NAMES: [&str; 10] =
+    ["5+R, layout 1", "5+R, layout 2", "R+5", "R+6", "6+R, layout 1", "6+R, layout 2", "7+R, layout 1", "7+R, layout 2", "R+8", "Sequential"];
+
+pub const SEQUENTIAL: i32 = 9;
+
+/// Forward gears in a layout.
+pub fn gears(layout: i32) -> u8 {
+    match layout {
+        0..=2 => 5,
+        3..=5 | SEQUENTIAL => 6,
+        6 | 7 => 7,
+        _ => 8,
+    }
+}
+
+/// The gear the base's buttons say is in (H-pattern layouts): -1 reverse, 0 neutral, 1…8.
+pub fn gear_from_buttons(st: &StickState, layout: i32) -> i8 {
+    if st.is_pressed(0) {
+        return -1;
+    }
+    let top = gears(layout).min(8);
+    (1..=top).find(|g| st.is_pressed(*g as u32)).map(|g| g as i8).unwrap_or(0)
+}
+
+/// Sequential: B12 push = down, B13 pull = up.
+pub const SEQ_DOWN: u32 = 12;
+pub const SEQ_UP: u32 = 13;
+
+/// One slot of the gate (stick units, + right, + back: forward is negative y).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Slot {
+    pub gear: i8,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// The usual pattern for a layout's name, and whether a source vouches for it (only 5+R layout 2 on newer
+/// firmware does).
+pub fn nominal(layout: i32, firmware: &str) -> (Vec<Slot>, bool) {
+    // columns of (top, bottom): Some(gear)
+    type Col = (Option<i8>, Option<i8>);
+    let r = Some(-1);
+    let g = |n: i8| Some(n);
+    let new_fw = firmware_at_least(firmware, [1, 1, 6, 2]);
+    let (cols, vouched): (Vec<Col>, bool) = match layout {
+        0 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), r)], false),
+        1 if new_fw => (vec![(r, g(1)), (g(2), g(3)), (g(4), g(5))], true),
+        1 => (vec![(g(1), g(2)), (g(3), g(4)), (r, g(5))], true),
+        2 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), None)], false),
+        3 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6))], false),
+        4 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (r, None)], false),
+        5 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (None, r)], false),
+        6 => (vec![(g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), r)], false),
+        7 => (vec![(r, g(1)), (g(2), g(3)), (g(4), g(5)), (g(6), g(7))], false),
+        8 => (vec![(r, None), (g(1), g(2)), (g(3), g(4)), (g(5), g(6)), (g(7), g(8))], false),
+        _ => {
+            // sequential: pull (back) for up, push (forward) for down
+            return (vec![Slot { gear: 1, x: 0.0, y: 0.6 }, Slot { gear: -1, x: 0.0, y: -0.6 }], false);
+        }
+    };
+    let n = cols.len() as f64;
+    let mut out = vec![];
+    for (c, (top, bottom)) in cols.iter().enumerate() {
+        let x = if n > 1.0 { -0.6 + 1.2 * c as f64 / (n - 1.0) } else { 0.0 };
+        if let Some(gr) = top {
+            out.push(Slot { gear: *gr, x, y: -0.7 });
+        }
+        if let Some(gr) = bottom {
+            out.push(Slot { gear: *gr, x, y: 0.7 });
+        }
+    }
+    (out, vouched)
+}
+
+fn firmware_at_least(fw: &str, min: [u32; 4]) -> bool {
+    let parts: Vec<u32> = fw.split('.').filter_map(|p| p.trim().parse().ok()).collect();
+    if parts.is_empty() {
+        return true; // unknown: assume a current base
+    }
+    for (i, m) in min.iter().enumerate() {
+        let p = parts.get(i).copied().unwrap_or(0);
+        if p != *m {
+            return p > *m;
+        }
+    }
+    true
+}
+
+/// Where the driver's own shifting has found each gear, per layout ("5+R, layout 2" → gear → [x, y]).
+pub type Learned = BTreeMap<String, BTreeMap<String, [f64; 2]>>;
+
+/// Learns a gear's slot from where the lever rests while its button is held.
+#[derive(Clone, Debug, Default)]
+pub struct Learner {
+    gear: i8,
+    since: f64,
+    prev: [f64; 2],
+    prev_t: f64,
+}
+
+impl Learner {
+    /// Returns a slot to store when the lever has sat still in a gear for a moment.
+    pub fn step(&mut self, gear: i8, pos: [f64; 2], now: f64) -> Option<(i8, [f64; 2])> {
+        let dt = (now - self.prev_t).max(1e-3);
+        let speed = ((pos[0] - self.prev[0]).powi(2) + (pos[1] - self.prev[1]).powi(2)).sqrt() / dt;
+        self.prev = pos;
+        self.prev_t = now;
+        if gear != self.gear {
+            self.gear = gear;
+            self.since = now;
+            return None;
+        }
+        if gear == 0 || now - self.since < 0.25 || speed > 0.4 || !pos.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some((gear, pos))
+    }
+}
+
+/// Folds a resting position into the learned slot; true when it moved enough to be worth saving.
+pub fn learn(learned: &mut Learned, layout: i32, gear: i8, pos: [f64; 2]) -> bool {
+    let name = LAYOUT_NAMES.get(layout as usize).copied().unwrap_or("?").to_string();
+    let slots = learned.entry(name).or_default();
+    let key = gear.to_string();
+    match slots.get_mut(&key) {
+        None => {
+            slots.insert(key, pos);
+            true
+        }
+        Some(s) => {
+            let next = [s[0] + (pos[0] - s[0]) * 0.1, s[1] + (pos[1] - s[1]) * 0.1];
+            let moved = ((next[0] - s[0]).powi(2) + (next[1] - s[1]).powi(2)).sqrt() > 0.01;
+            *s = next;
+            moved
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn st(buttons: &[u32]) -> StickState {
+        let mut s = StickState::default();
+        for b in buttons {
+            s.buttons |= 1u128 << b;
+        }
+        s
+    }
+
+    #[test]
+    fn buttons_name_the_gear() {
+        assert_eq!(gear_from_buttons(&st(&[]), 1), 0);
+        assert_eq!(gear_from_buttons(&st(&[0]), 1), -1);
+        assert_eq!(gear_from_buttons(&st(&[3]), 1), 3);
+        assert_eq!(gear_from_buttons(&st(&[6]), 1), 0, "no 6th in a 5-speed");
+        assert_eq!(gear_from_buttons(&st(&[8]), 8), 8);
+    }
+
+    #[test]
+    fn every_layout_has_every_gear_once() {
+        for l in 0..9 {
+            let (slots, _) = nominal(l, "1.1.10.2");
+            let mut want: Vec<i8> = (1..=gears(l) as i8).collect();
+            want.push(-1);
+            let mut got: Vec<i8> = slots.iter().map(|s| s.gear).collect();
+            got.sort();
+            want.sort();
+            assert_eq!(got, want, "layout {l}");
+        }
+    }
+
+    #[test]
+    fn firmware_redraw_of_5r_layout_2() {
+        let (new, v) = nominal(1, "1.1.10.2");
+        assert!(v);
+        let r = new.iter().find(|s| s.gear == -1).unwrap();
+        assert!(r.y < 0.0 && r.x < 0.0, "R top left on new firmware");
+        let (old, _) = nominal(1, "1.1.5.2");
+        let r = old.iter().find(|s| s.gear == -1).unwrap();
+        assert!(r.y < 0.0 && r.x > 0.0, "R top right before 1.1.6.2");
+    }
+
+    #[test]
+    fn learns_only_a_settled_lever() {
+        let mut l = Learner::default();
+        assert!(l.step(2, [0.1, 0.7], 0.0).is_none());
+        assert!(l.step(2, [0.1, 0.7], 0.1).is_none(), "not yet a quarter second");
+        assert_eq!(l.step(2, [0.1, 0.7], 0.3), Some((2, [0.1, 0.7])));
+        assert!(l.step(2, [0.5, 0.7], 0.31).is_none(), "moving");
+        let mut m = Learned::new();
+        assert!(learn(&mut m, 1, 2, [0.1, 0.7]));
+        assert!(!learn(&mut m, 1, 2, [0.1, 0.7]));
+    }
+}

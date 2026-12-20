@@ -17,6 +17,7 @@
 #![allow(clippy::manual_clamp)] // Swift's max(lo, min(hi, v)), kept as written
 
 pub mod dcs;
+pub mod drive;
 pub mod flight;
 pub mod guard;
 pub mod hold;
@@ -26,6 +27,7 @@ pub mod travel;
 pub mod v2;
 
 pub use dcs::DcsFfb;
+pub use drive::{Drive, DriveInput, DriveStatus};
 pub use flight::{in_menu, DemoInput, FeelOptions, LiveFeel, Note, Parts};
 pub use hold::{magnitudes, mix, HoldState, StreamMagnitudes};
 pub use profile::{FeelSettings, SimFeel};
@@ -78,6 +80,9 @@ pub struct FeelInput {
     pub trim_follow_ratio: f64,
     /// Trim's own MSFS options (dynamic pressure, travel shrinking with speed).
     pub options: FeelOptions,
+    /// Drive (the base as a gear shifter): the car's controls. While it's Some, the car makes the force and nothing
+    /// flies, live or demo.
+    pub drive: Option<DriveInput>,
 }
 
 impl Default for FeelInput {
@@ -89,6 +94,7 @@ impl Default for FeelInput {
             trim_follow: false,
             trim_follow_ratio: 1.0,
             options: FeelOptions::default(),
+            drive: None,
         }
     }
 }
@@ -129,6 +135,8 @@ pub struct Status {
     /// Elevator droop's push and the stick shaker's level, for the MSFS page.
     pub droop: f64,
     pub shaker: f64,
+    /// The Drive car, while it drives.
+    pub drive: Option<DriveStatus>,
 }
 
 /// One tick's result.
@@ -172,6 +180,7 @@ pub struct MixFixed {
 pub struct Feel {
     rng: Rng,
     flight: Flight,
+    drive: Drive,
     hold: HoldState,
     dcs: DcsFfb,
     shake_guard_until: f64,
@@ -189,6 +198,7 @@ impl Feel {
         Feel {
             rng: Rng::new(seed),
             flight: Flight::default(),
+            drive: Drive::default(),
             hold: HoldState::default(),
             dcs: DcsFfb::new(),
             shake_guard_until: 0.0,
@@ -245,6 +255,14 @@ impl Feel {
             }
             None => i,
         };
+        if let Some(d) = &i.drive {
+            // the car drives the lever: nothing flies, live or demo
+            if self.flight.live_now || self.flight.ghost_on {
+                self.flight = Flight::default();
+            }
+            self.sim_force = Some(self.drive.step(d, i.dt, &mut self.rng));
+            return;
+        }
         let fi = FlightIn {
             t: i.t,
             dt: i.dt,
@@ -375,6 +393,7 @@ impl Feel {
             trim_centre: f.trim_centre,
             droop: f.droop,
             shaker: f.shaker_level,
+            drive: i.drive.is_some().then(|| self.drive.status().clone()),
         };
         let mut out = FeelOutput {
             stream: o.stream.arr(),

@@ -1,6 +1,7 @@
 //! The loop: reads the stick at ~1 kHz (trim-base's own HID thread keeps the latest), fires buttons and press lights
 //! on every change, runs the feel tick at most every 4 ms, and talks to the sims through the link.
 
+use crate::shifter;
 use crate::bindings::{merged, BindingEngine, Output};
 use crate::inner::Inner;
 use crate::types::*;
@@ -287,6 +288,54 @@ impl Loop {
                 ghost: d.ghost,
                 ghost_target: d.ghost_target.as_ref().map(|g| V2::from([g.x, g.y])),
             });
+            // the base as a gear shifter: the gear in, and where each gear sits (learned from the driver's shifting)
+            let layout = s.shifter_layout();
+            if let Some(layout) = layout {
+                let st = s.stick;
+                let gear = if layout == shifter::SEQUENTIAL {
+                    let (down, up) = (st.is_pressed(shifter::SEQ_DOWN), st.is_pressed(shifter::SEQ_UP));
+                    let top = shifter::gears(layout) as i8;
+                    let sh = &mut s.shifter;
+                    if up && !sh.seq_held.1 {
+                        sh.seq_gear = (sh.seq_gear + 1).min(top);
+                    }
+                    if down && !sh.seq_held.0 {
+                        sh.seq_gear = (sh.seq_gear - 1).max(-1);
+                    }
+                    sh.seq_held = (down, up);
+                    sh.seq_gear
+                } else {
+                    shifter::gear_from_buttons(&st, layout)
+                };
+                s.shifter.gear = gear;
+                // what the base reports as the lever moves, for checking the button map on this base
+                let mask = st.buttons & 0x3fff;
+                if mask != s.shifter.logged {
+                    s.shifter.logged = mask;
+                    let held: Vec<u32> = st.pressed().into_iter().filter(|b| *b < 14).collect();
+                    crate::log(&format!("shifter: buttons {held:?} → gear {gear} at {:+.2},{:+.2}", s.raw_xy[0], s.raw_xy[1]));
+                }
+                if layout != shifter::SEQUENTIAL {
+                    let raw = s.raw_xy;
+                    if let Some((g, pos)) = s.shifter.learner.step(gear, raw, now) {
+                        if shifter::learn(&mut s.settings.shifter_gates, layout, g, pos) {
+                            s.changed();
+                        }
+                    }
+                }
+            }
+            let drive = s.drive.as_ref().map(|c| trim_feel::DriveInput {
+                throttle: c.throttle,
+                brake: c.brake,
+                clutch: c.clutch,
+                auto_clutch: c.auto_clutch,
+                lever: if layout.is_some() { s.shifter.gear } else { 0 },
+                gears: shifter::gears(layout.unwrap_or(1)),
+                ignition: c.ignition,
+                reset: c.reset,
+                stick: s.raw_xy,
+            });
+            let demo = if drive.is_some() { None } else { demo };
             let profile = crate::aircraft::feel_for(&s.settings, &s.settings.aircraft);
             let f = &s.settings.feel;
             let input = FeelInput {
@@ -298,7 +347,8 @@ impl Loop {
                 sim_fresh: fresh,
                 settings: f.into(),
                 profile: (&profile).into(),
-                trim_point: [f.center_x, f.center_y],
+                // Drive: the base's gates place the lever, so Trim holds nothing
+                trim_point: if drive.is_some() { [0.0; 2] } else { [f.center_x, f.center_y] },
                 force_on: s.force_on,
                 // Stop force, and the motor calibration: nothing from Trim
                 halted: s.halted() || s.calibrating(),
@@ -312,6 +362,7 @@ impl Loop {
                 trim_follow: s.settings.follow_sim_trim,
                 trim_follow_ratio: s.settings.follow_sim_trim_ratio,
                 options: s.settings.feel_options(),
+                drive,
             };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);
@@ -407,6 +458,18 @@ impl Loop {
                 notes_seq: seq,
             };
             s.feel_raw = out.status.clone();
+            if let Some(d) = &out.status.drive {
+                let better = |best: Option<f64>, t: Option<f64>| t.filter(|t| best.is_none_or(|b| *t < b - 1e-6));
+                if let Some(t) = better(s.settings.drive_best_0_100, d.best_0_100) {
+                    s.settings.drive_best_0_100 = Some(t);
+                    s.changed();
+                }
+                if let Some(t) = better(s.settings.drive_best_quarter, d.best_quarter) {
+                    s.settings.drive_best_quarter = Some(t);
+                    s.changed();
+                }
+            }
+            s.drive_status = if s.drive.is_some() { out.status.drive.clone() } else { None };
             if s.recorder.is_some() {
                 record_tick(&mut s, &input, &out);
             }

@@ -55,6 +55,11 @@ pub struct Settings {
     pub dyn_pressure: bool,
     /// The stick's travel shrinks with speed (`FeelOptions::travel_shrink`), `trim.travelShrink`. Off by default.
     pub travel_shrink: bool,
+    /// Where the driver's own shifting found each gear, per shifter layout.
+    pub shifter_gates: crate::shifter::Learned,
+    /// Drive's best runs (seconds).
+    pub drive_best_0_100: Option<f64>,
+    pub drive_best_quarter: Option<f64>,
 }
 
 impl Default for Settings {
@@ -89,6 +94,9 @@ impl Default for Settings {
             follow_sim_trim_ratio: 1.0,
             dyn_pressure: true,
             travel_shrink: false,
+            shifter_gates: Default::default(),
+            drive_best_0_100: None,
+            drive_best_quarter: None,
         }
     }
 }

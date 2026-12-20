@@ -26,6 +26,19 @@ final class AppModel {
         if self[keyPath: kp] != v { self[keyPath: kp] = v }
     }
 
+    // MARK: the base as a gear shifter, and Drive
+    /// The gate and the gear while the base is a gear shifter (None as a flight stick).
+    var shifter: TrimCore.ShifterView?
+    /// The Drive car while it runs.
+    var drive: TrimCore.DriveView?
+    /// Practice shows Fly or Drive.
+    var practiceMode: PracticeMode = .fly
+    /// Bumped to send the sidebar to Practice (from the Force page's "Try it in Drive").
+    var openPractice = 0
+    @ObservationIgnored lazy var driver = DriveController(model: self)
+
+    func forgetGate(_ layout: Int) { bridge.send(.forgetGate(layout: Int32(layout))) }
+
     // MARK: the stick
     var state = StickState()
     var connected = false
@@ -370,4 +383,9 @@ final class AppModel {
     func simEvent(_ name: String, _ value: Int = 0) { bridge.send(.simEvent(name: name, value: Int64(value))) }
 
     func setSimAutopilotButton(_ n: Int?) { bridge.send(.setSimApButton(button: n.map { UInt8(clamping: $0) })) }
+}
+
+enum PracticeMode: String, CaseIterable, Identifiable {
+    case fly = "Fly", drive = "Drive"
+    var id: String { rawValue }
 }

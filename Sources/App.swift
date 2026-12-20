@@ -107,7 +107,23 @@ struct MainView: View {
                 case .force: ForceView(model: model)
                 case .lights: LightsView(model: model)
                 case .sim: SimView(model: model)
-                case .fly: FlyView(model: model)
+                case .fly:
+                    switch model.practiceMode {
+                    case .fly: FlyView(model: model)
+                    case .drive: DrivePage(model: model)
+                    }
+                }
+            }
+            .onChange(of: model.openPractice) { section = .fly }
+            .onAppear {
+                // for screenshots of a test copy: TRIM_PAGE=drive opens Drive (TRIM_DRIVE_START=1 starts it)
+                let env = ProcessInfo.processInfo.environment
+                if env["TRIM_PAGE"] == "drive" {
+                    model.practiceMode = .drive
+                    section = .fly
+                    if env["TRIM_DRIVE_START"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { model.driver.start() }
+                    }
                 }
             }
             .toolbar {

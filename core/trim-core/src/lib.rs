@@ -18,6 +18,7 @@ mod inner;
 mod runloop;
 pub mod recorder;
 pub mod settings;
+pub mod shifter;
 mod state;
 pub mod teach;
 pub mod thumbhat;
@@ -341,6 +342,36 @@ impl Core {
             light_note: s.lights.note.clone(),
             travel_progress: travel::progress(&s),
             can_find_travel: travel::can_find(&s),
+            shifter: s.shifter_layout().map(|layout| shifter_view(&s, layout)),
+            drive: s.drive_status.as_ref().map(|d| DriveView {
+                rpm: d.rpm,
+                idle_rpm: d.idle_rpm,
+                redline_rpm: d.redline_rpm,
+                max_rpm: d.max_rpm,
+                speed_kmh: d.speed_kmh,
+                gear: d.gear as i32,
+                lever: d.lever as i32,
+                gears: d.gears as i32,
+                engine_on: d.engine_on,
+                cranking: d.cranking,
+                limiter: d.limiter,
+                grinding: d.grinding,
+                clutch: d.clutch,
+                throttle: d.throttle,
+                shift_light: d.shift_light,
+                distance_m: d.distance_m,
+                run_time: d.run_time,
+                last_0_100: d.last_0_100,
+                best_0_100: s.settings.drive_best_0_100,
+                last_quarter: d.last_quarter,
+                best_quarter: s.settings.drive_best_quarter,
+                shift_quality: d.shift_quality,
+                shift_note: d.shift_note.clone(),
+                shift_seq: d.shift_seq,
+                event: d.event.clone(),
+                event_seq: d.event_seq,
+                shake: d.shake,
+            }),
             sim: SimView {
                 json: sim.latest_json.clone(),
                 age: sim.latest.as_ref().map(|_| now - sim.latest_at),
@@ -400,5 +431,29 @@ mod wire {
 
     pub fn airports(m: &std::collections::HashMap<String, EfbAirport>) -> String {
         Value::Object(m.iter().map(|(k, a)| (k.clone(), airport(a))).collect()).to_string()
+    }
+}
+
+/// The gate for the Force page and Drive: learned slots where the driver's shifting found them, the layout's usual
+/// pattern for the rest.
+fn shifter_view(s: &state::State, layout: i32) -> ShifterView {
+    let (nominal, vouched) = shifter::nominal(layout, &s.base_info.firmware);
+    let name = shifter::LAYOUT_NAMES.get(layout.clamp(0, 9) as usize).copied().unwrap_or("?");
+    let learned = s.settings.shifter_gates.get(name);
+    let slots = nominal
+        .iter()
+        .map(|n| match learned.and_then(|m| m.get(&n.gear.to_string())) {
+            Some(p) => GateSlot { gear: n.gear as i32, x: p[0], y: p[1], learned: true },
+            None => GateSlot { gear: n.gear as i32, x: n.x, y: n.y, learned: false },
+        })
+        .collect();
+    ShifterView {
+        layout,
+        layout_name: name.to_string(),
+        sequential: layout == shifter::SEQUENTIAL,
+        gear: s.shifter.gear as i32,
+        gears: shifter::gears(layout) as i32,
+        slots,
+        pattern_vouched: vouched,
     }
 }

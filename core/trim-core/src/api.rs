@@ -172,6 +172,79 @@ record! {
         pub travel_progress: Option<f64>,
         pub can_find_travel: bool,
         pub sim: SimView,
+        /// The base as a gear shifter (work mode 1): the gear and the gate. None in flight-stick mode.
+        pub shifter: Option<ShifterView>,
+        /// The Drive car, while Drive runs.
+        pub drive: Option<DriveView>,
+    }
+
+    /// The base as a gear shifter.
+    pub struct ShifterView {
+        /// The base's layout setting (0–9) and its name.
+        pub layout: i32,
+        pub layout_name: String,
+        pub sequential: bool,
+        /// The gear the lever is in: -1 reverse, 0 neutral, 1…8.
+        pub gear: i32,
+        pub gears: i32,
+        /// Every slot of the gate: learned from the driver's own shifting where it has been, else the usual
+        /// pattern for the layout's name.
+        pub slots: Vec<GateSlot>,
+        /// A source vouches for the drawn pattern (only 5+R layout 2 on newer firmware does).
+        pub pattern_vouched: bool,
+    }
+
+    /// One gear's place in the gate (stick units, + right, + back).
+    pub struct GateSlot {
+        pub gear: i32,
+        pub x: f64,
+        pub y: f64,
+        /// Found by shifting into it, not drawn from the layout's name.
+        pub learned: bool,
+    }
+
+    /// The Drive car's controls, from the screen.
+    pub struct DriveControls {
+        /// 0…1 each.
+        pub throttle: f64,
+        pub brake: f64,
+        /// The clutch pedal, 0 up … 1 down.
+        pub clutch: f64,
+        pub auto_clutch: bool,
+        /// Count up to turn the key, and to put the car back at rest.
+        pub ignition: u32,
+        pub reset: u32,
+    }
+
+    /// The Drive car, for the screen.
+    pub struct DriveView {
+        pub rpm: f64,
+        pub idle_rpm: f64,
+        pub redline_rpm: f64,
+        pub max_rpm: f64,
+        pub speed_kmh: f64,
+        pub gear: i32,
+        pub lever: i32,
+        pub gears: i32,
+        pub engine_on: bool,
+        pub cranking: bool,
+        pub limiter: bool,
+        pub grinding: bool,
+        pub clutch: f64,
+        pub throttle: f64,
+        pub shift_light: f64,
+        pub distance_m: f64,
+        pub run_time: Option<f64>,
+        pub last_0_100: Option<f64>,
+        pub best_0_100: Option<f64>,
+        pub last_quarter: Option<f64>,
+        pub best_quarter: Option<f64>,
+        pub shift_quality: f64,
+        pub shift_note: String,
+        pub shift_seq: u32,
+        pub event: String,
+        pub event_seq: u32,
+        pub shake: f64,
     }
 
     /// What the user set (settings.json).
@@ -259,6 +332,10 @@ pub enum Command {
     /// demo is flying. Goes through the same envelope, caps and gate as everything else.
     /// None when no demo is flying.
     DemoForce { demo: Option<DemoState> },
+    /// Drive: the car's controls while it runs; None stops it.
+    Drive { controls: Option<DriveControls> },
+    /// Forget where the driver's shifting found each gear for a layout (0–9), so the gate redraws from its name.
+    ForgetGate { layout: i32 },
     /// A short push to feel the direction (the Force page's bump test), -1…1.
     Pulse { x: f64, y: f64, ms: u16 },
     // ---- aircraft ----

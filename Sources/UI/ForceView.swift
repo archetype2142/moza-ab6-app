@@ -10,6 +10,8 @@ struct ForceView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     header
+                    // as a shifter, the shifter comes first
+                    if model.base[.workMode] == 1 { modeGroup }
                     group("Stick feel", trailing: restoreButton) {
                         row("Overall strength", "Scales every force the base makes, its own and the game's.", .overall)
                         row("Centre spring", "How hard the stick pulls back to where it rests.", .spring)
@@ -23,7 +25,7 @@ struct ForceView: View {
                         row("Pitch strength", "Force forward and back, relative to the rest.", .strengthPitch)
                         toggleRow("Adaptive centring", "The base adds centring force when you let go of the stick.", .adaptiveCentering)
                     }
-                    if model.base[.workMode] != nil { modeGroup }
+                    if let m = model.base[.workMode], m != 1 { modeGroup }
                     group("Game and Trim effects") {
                         row("Game force", "How strongly force effects from games come through.", .gameGain)
                         effectsRow
@@ -52,8 +54,14 @@ struct ForceView: View {
 
             Rectangle().fill(Theme.ruleSoft).frame(width: 1)
 
-            TrimPad(model: model)
-                .frame(width: 380)
+            Group {
+                if let sh = model.shifter {
+                    ShifterPanel(model: model, shifter: sh)
+                } else {
+                    TrimPad(model: model)
+                }
+            }
+            .frame(width: 380)
         }
         .background(Theme.ground)
         .disabled(!model.connected)
@@ -186,7 +194,7 @@ struct ForceView: View {
             }
             if shifter {
                 HStack(spacing: 18) {
-                    RowText(title: "Layout", detail: "Names from MOZA's PitHouse, as recorded on an AB9; only the AB9 is verified, so try them and watch the Live page to see which button each gear sends.")
+                    RowText(title: "Layout", detail: "Where each gear sits in the gate. Pick one and its gate draws on the right; shift through it and the drawing follows where your lever really goes. Names from MOZA's PitHouse.")
                     Spacer()
                     Picker("Layout", selection: Binding(get: { model.base[.shifterLayout] ?? 0 }, set: { model.setBase(.shifterLayout, $0) })) {
                         ForEach(Array(Self.shifterLayouts.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
