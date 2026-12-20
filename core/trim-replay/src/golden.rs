@@ -2,7 +2,8 @@
 //!
 //! - Deterministic outputs (no random draw anywhere in their history) must match within `det` (1e-6):
 //!   `hold`, `dcs`, whether `sim_force` is null, and the parts `held`, `buffet`, `hum`, `jolt`.
-//! - Outputs with random noise in them are compared by RMS per window (1 s), within `rms` (5%) of the larger:
+//! - Outputs with random noise in them are compared by RMS per window (1 s), within `rms` (5%) of the larger
+//!   (`Tolerance::default`, for a replay with the same RNG; see `independent_noise` for Swift against Rust):
 //!   `stream`, `sim_force`, and the parts `bumps`, `effects`, `airframe`, `rattle`, `log_total`, `total`.
 
 use crate::format::{Out, Recording};
@@ -24,28 +25,33 @@ pub struct Tolerance {
     pub rms_floor: f64,
     /// Windows with fewer samples are skipped (the ragged end of a recording).
     pub min_samples: usize,
+    /// Windows per comparison: their RMS ratios are averaged (geometric mean) before the `rms` test. 1 = each
+    /// window on its own.
+    pub group: usize,
 }
 
 impl Default for Tolerance {
     /// The plan's numbers: 1e-6, and 5% RMS per 1 s window.
     fn default() -> Tolerance {
-        Tolerance { det: 1e-6, window: 1.0, rms: 0.05, rms_floor: 1e-4, min_samples: 10 }
+        Tolerance { det: 1e-6, window: 1.0, rms: 0.05, rms_floor: 1e-4, min_samples: 10, group: 1 }
     }
 }
 
 impl Tolerance {
-    /// For noise from two different random sources (Swift's `Double.random` against trim-feel's seeded RNG): the
-    /// noise processes here are short-correlated (8–30 ms), so two independent draws of the same process differ by
-    /// ~20% RMS in a 1 s window (up to 50% where the noise is faint) and ~8–15% over 5–10 s, measured over the
-    /// synthetic recordings with several seeds. 5 s windows within 20% pass every seed tried while still catching a
-    /// wrong scale (a 1.5× gain fails every window). The deterministic outputs keep 1e-6.
+    /// For noise from two different random sources (Swift's `Double.random` against trim-feel's seeded RNG). The
+    /// noise processes are short-correlated (8–30 ms), so two independent draws of the same process differ by ~20%
+    /// RMS in a 1 s window (up to 50% where the noise is faint), and a window that straddles a change of level (the
+    /// DCS relay starting, the wheels leaving the runway) is decided by its short loud part. So: RMS per 1 s window
+    /// as planned, then the geometric mean of the ratios over 5 windows, within 30%. Measured on the synthetic
+    /// recordings: no failure in 30 seeds each, and 1.5× the noise still fails nearly every group. The
+    /// deterministic outputs keep 1e-6.
     pub fn independent_noise() -> Tolerance {
-        Tolerance { det: 1e-6, window: 5.0, rms: 0.20, rms_floor: 1e-4, min_samples: 10 }
+        Tolerance { det: 1e-6, window: 1.0, rms: 0.30, rms_floor: 1e-4, min_samples: 10, group: 5 }
     }
 
     /// Same seed, same engine: everything must match (the synthetic goldens).
     pub fn exact() -> Tolerance {
-        Tolerance { det: 1e-9, window: 1.0, rms: 1e-9, rms_floor: 0.0, min_samples: 1 }
+        Tolerance { det: 1e-9, window: 1.0, rms: 1e-9, rms_floor: 0.0, min_samples: 1, group: 1 }
     }
 }
 
@@ -65,15 +71,9 @@ pub struct WindowResult {
     pub samples: usize,
     pub recorded: f64,
     pub replayed: f64,
+    /// How far apart, as a fraction of the larger: 1 − e^−|mean ln(replayed/recorded)| over the group's windows.
+    pub rel: f64,
     pub pass: bool,
-}
-
-impl WindowResult {
-    /// |a − b| / max(a, b), 0 when both are under the floor.
-    pub fn rel(&self) -> f64 {
-        let m = self.recorded.max(self.replayed);
-        if m == 0.0 { 0.0 } else { (self.recorded - self.replayed).abs() / m }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,7 +103,7 @@ impl Report {
             let e = by_key.entry(&w.key).or_default();
             e.0 += 1;
             e.1 += (!w.pass) as usize;
-            e.2 = e.2.max(w.rel());
+            e.2 = e.2.max(w.rel);
         }
         for (k, (n, bad, worst)) in by_key {
             s += &format!("  {k:<10} {n} windows, {bad} over, worst {:.1}%\n", worst * 100.0);
@@ -156,7 +156,8 @@ fn random_values(o: &Out) -> Vec<(String, [f64; 2])> {
 pub fn compare(rec: &Recording, steps: &[Step], tol: Tolerance) -> Report {
     let mut r = Report::default();
     // key → (recorded, replayed) samples per window
-    let mut sums: BTreeMap<(String, i64), (usize, f64, f64)> = BTreeMap::new();
+    // (samples, recorded Σv², replayed Σv², samples where either side is non-zero)
+    let mut sums: BTreeMap<(String, i64), (usize, f64, f64, usize)> = BTreeMap::new();
     let t0 = rec.lines.first().map(|l| l.t).unwrap_or(0.0);
     for s in steps {
         let Some(want) = rec.lines[s.index].out.as_ref() else { continue };
@@ -189,16 +190,58 @@ pub fn compare(rec: &Recording, steps: &[Step], tol: Tolerance) -> Report {
             e.0 += 1;
             e.1 += w[0] * w[0] + w[1] * w[1];
             e.2 += g[0] * g[0] + g[1] * g[1];
+            e.3 += (w != [0.0, 0.0] || *g != [0.0, 0.0]) as usize;
         }
     }
-    for ((key, win), (n, a, b)) in sums {
-        if n < tol.min_samples {
+    // a key's fullest window, to skip the ragged ends (a window half the length has twice the spread)
+    let mut fullest: BTreeMap<String, usize> = BTreeMap::new();
+    for ((key, _), (n, ..)) in &sums {
+        let e = fullest.entry(key.clone()).or_default();
+        *e = (*e).max(*n);
+    }
+    // per window: RMS each side; then per group of windows, the geometric mean of their RMS ratios, so each
+    // window counts the same however loud (a level change inside a long window would let its loud part decide)
+    struct Group {
+        start: f64,
+        n: usize,
+        a2: f64,
+        b2: f64,
+        logs: Vec<f64>,
+        lopsided: bool,
+    }
+    let mut groups: BTreeMap<(String, i64), Group> = BTreeMap::new();
+    let per = tol.group.max(1) as i64;
+    for ((key, win), (n, a, b, active)) in sums {
+        // the ragged ends, too few samples, or noise on for under half the window (too little of it for an RMS;
+        // a window silent on both sides still counts, and passes)
+        if n * 2 < fullest[&key] || n < tol.min_samples || (active > 0 && active * 2 < n) {
             continue;
         }
         let (ra, rb) = ((a / n as f64).sqrt(), (b / n as f64).sqrt());
-        let m = ra.max(rb);
-        let pass = m < tol.rms_floor || (ra - rb).abs() <= tol.rms * m;
-        r.windows.push(WindowResult { key, start: t0 + win as f64 * tol.window, samples: n, recorded: ra, replayed: rb, pass });
+        let g = groups.entry((key, win.div_euclid(per))).or_insert(Group {
+            start: t0 + (win.div_euclid(per) * per) as f64 * tol.window, n: 0, a2: 0.0, b2: 0.0, logs: vec![], lopsided: false,
+        });
+        g.n += n;
+        g.a2 += a;
+        g.b2 += b;
+        if ra.max(rb) >= tol.rms_floor && ra.max(rb) > 0.0 {
+            if ra == 0.0 || rb == 0.0 {
+                g.lopsided = true;
+            } else {
+                g.logs.push((rb / ra).ln());
+            }
+        }
+    }
+    for ((key, _), g) in groups {
+        let rel = if g.lopsided {
+            1.0
+        } else if g.logs.is_empty() {
+            0.0
+        } else {
+            1.0 - (-(g.logs.iter().sum::<f64>() / g.logs.len() as f64).abs()).exp()
+        };
+        let (ra, rb) = ((g.a2 / g.n as f64).sqrt(), (g.b2 / g.n as f64).sqrt());
+        r.windows.push(WindowResult { key, start: g.start, samples: g.n, recorded: ra, replayed: rb, rel, pass: rel <= tol.rms });
     }
     r
 }

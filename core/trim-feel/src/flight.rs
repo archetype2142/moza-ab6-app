@@ -145,6 +145,8 @@ pub struct Flight {
     pub(crate) tyre_buzz: V2,
     pub(crate) jet_roar: V2,
     pub(crate) airframe: V2,
+    /// DCS is sending its own force feedback: Trim's own shakes step back (see `forces`).
+    pub dcs_driving: bool,
     pub(crate) seam_kick: V2,
     pub rolled: f64, // metres rolled on the ground, for the paving seams
     pub(crate) next_seam: f64,
@@ -178,7 +180,7 @@ impl Default for Flight {
             acc_trend: ZERO, acc_power: 0.0, acc_primed: false, last_title: String::new(), frozen_since: None,
             acc_fast: ZERO, acc_hp_trend: ZERO, chop_noise: ZERO, parts: Parts::default(), was_on_ground: true,
             air_vs: 0.0, last_gear_pct: 0.0, last_flaps: 0.0, gear_moving: 0.0, flaps_moving: 0.0, rumble: ZERO,
-            engine_rough: ZERO, tyre_buzz: ZERO, jet_roar: ZERO, airframe: ZERO, seam_kick: ZERO, rolled: 0.0,
+            engine_rough: ZERO, tyre_buzz: ZERO, jet_roar: ZERO, airframe: ZERO, dcs_driving: false, seam_kick: ZERO, rolled: 0.0,
             next_seam: 4.0, mains_at: 0.0, ground_level: 0.0, engine_phase: 0.0, engine_level: 0.0,
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
@@ -465,6 +467,9 @@ impl Flight {
             self.seam_kick = ZERO;
             self.mains_at = 0.0;
         }
+        if self.dcs_driving {
+            ground *= 0.6;
+        }
         self.ground_level = ground.length();
         out += ground;
         // engine, at the default Engine setting (0.4): piston: the firing beat (half the shaft rate, 3–22 Hz), soft
@@ -492,6 +497,10 @@ impl Flight {
             let roar_size = (0.10 * p + ab) * k;
             eng += V2::new(0.3, 1.0) * whine;
             eng += V2::new(self.jet_roar.x * 0.5, self.jet_roar.y) * roar_size;
+        }
+        // DCS: its modules shake the stick themselves (engine, guns, stall), so Trim's engine is only a trace
+        if self.dcs_driving {
+            eng *= 0.15;
         }
         let eng_len = eng.length();
         if eng_len > 0.45 {
@@ -542,6 +551,7 @@ impl Flight {
 
     /// `forces(dt, model)`: the flight force. x: + pushes right, y: + pushes back.
     fn forces(&mut self, dt: f64, i: &FlightIn, rng: &mut Rng, notes: &mut Vec<Note>) -> V2 {
+        self.dcs_driving = self.live_now && i.dcs_active;
         let f = i.profile;
         let t = i.t;
         let stick = i.stick;
@@ -568,9 +578,11 @@ impl Flight {
                 self.ghost_target = None;
                 notes.push(Note::TookControl);
             }
-        } else if self.live_now && i.dcs_active {
+        } else if self.dcs_driving {
             // DCS is driving the stick's feel itself (its own FFB, relayed): its springs, trim and forces replace
-            // Trim's spring and G model. Trim's effects below stay on top.
+            // Trim's spring and G model. Trim's own shakes below step back so the two don't pile up (2026-12-20: the
+            // Su-25T shook constantly): engine to 15%, turbulence to 30%, buffet and the airframe hum and rattle off.
+            // The runway stays at 60%: DCS has none.
         } else if let (true, Some(l)) = (self.live_now, self.live) {
             // live: the force builds over the whole travel, and G stiffens the stick as well as pushing it back:
             // stiffness = centring + speed + G, the spring progressive, a smaller per-G push on top. F/A-18 as tuned:
@@ -607,11 +619,14 @@ impl Flight {
             self.chop_noise += (-self.chop_noise / 0.03) * dt + rng.randn2() * dt.sqrt() * 8.0; // about unit size
             bumps = (V2::new(self.chop_noise.x * 0.5, self.chop_noise.y) * 0.08 + self.gust * 0.1) * self.turb * (f.turbulence / 0.7);
             bumps = bumps.clamp(-0.15, 0.15);
+            if self.dcs_driving {
+                bumps *= 0.3;
+            }
         }
         out += bumps;
 
         // buffet and flutter: a fast shudder, mostly in pitch
-        let b = self.buffet_level();
+        let b = if self.dcs_driving { 0.0 } else { self.buffet_level() };
         let mut buffet = ZERO;
         if b > 0.0 {
             let s = (t * 2.0 * PI * 14.5).sin() * 0.7 + (t * 2.0 * PI * 9.2).sin() * 0.3;
@@ -642,12 +657,12 @@ impl Flight {
         let mid_total = out;
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
-        let hum = (t * 2.0 * PI * 23.0).sin() * 0.025 * 1.5f64.min(self.live.map(|l| l.speed).unwrap_or(self.speed) / 220.0);
+        let hum = if self.dcs_driving { 0.0 } else { (t * 2.0 * PI * 23.0).sin() * 0.025 * 1.5f64.min(self.live.map(|l| l.speed).unwrap_or(self.speed) / 220.0) };
         let hum_v = V2::new(hum * 0.5, hum);
         out += hum_v;
         // live: air loads rattle the airframe as dynamic pressure builds (fast and low shakes; slow and high doesn't)
         let mut airframe = ZERO;
-        if self.live_now {
+        if self.live_now && !self.dcs_driving {
             if let Some(d) = self.live_data.as_ref().filter(|d| !d.on_ground) {
                 let ias = d.ias;
                 self.airframe += (-self.airframe / 0.015) * dt + rng.randn2() * dt.sqrt() * 11.0;

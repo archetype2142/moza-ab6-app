@@ -134,6 +134,16 @@ pub struct FeelOutput {
     pub status: Status,
 }
 
+/// What a recorded mixer sample fixes (see `Feel::hold_step_with`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MixFixed {
+    pub dt: Option<f64>,
+    pub sim_force: Option<[f64; 2]>,
+    pub live_now: bool,
+    /// Mix this DCS force (Some(None) = none) instead of the engine's own.
+    pub dcs: Option<Option<[f64; 2]>>,
+}
+
 /// All filter and phase state.
 #[derive(Clone, Debug)]
 pub struct Feel {
@@ -173,6 +183,17 @@ impl Feel {
         (self.sim_force.map(V2::arr), if self.sim_force.is_some() { self.flight.parts } else { Parts::default() })
     }
 
+    /// The mixer's state, to start a replay from the middle of a session (a recording starts wherever the user
+    /// switched it on).
+    pub fn hold_state_mut(&mut self) -> &mut HoldState {
+        &mut self.hold
+    }
+
+    /// Live MSFS/DCS is driving the force (FlightSim.liveNow).
+    pub fn live_now(&self) -> bool {
+        self.flight.live_now
+    }
+
     pub fn shake_guard_until(&self) -> f64 {
         self.shake_guard_until
     }
@@ -208,8 +229,17 @@ impl Feel {
     /// The input loop's `tickForce`: the trim hold, the envelope, the shake guard and DCS, mixed with the last
     /// `simForce`.
     pub fn hold_step(&mut self, i: &FeelInput) -> FeelOutput {
+        self.hold_step_with(i, None)
+    }
+
+    /// `hold_step` with what a Swift recording's tick line fixes from outside: its dt, the `simForce` the Swift
+    /// FlightSim had made (from its own timer), and whether it was live. For replaying the mixer exactly.
+    pub fn hold_step_with(&mut self, i: &FeelInput, fixed: Option<MixFixed>) -> FeelOutput {
+        if let Some(m) = fixed {
+            self.sim_force = m.sim_force.map(V2::from);
+        }
         // FlightSim calls model.setForce(true) as live begins, and the mixer sees it on the same sample
-        let force_on = i.force_on || (i.connected && !i.halted && self.notes.contains(&Note::WantForceOn));
+        let force_on = i.force_on || (fixed.is_none() && i.connected && !i.halted && self.notes.contains(&Note::WantForceOn));
         let o = self.hold.tick(
             HoldIn {
                 now: i.t,
@@ -218,9 +248,11 @@ impl Feel {
                 halted: i.halted,
                 connected: i.connected,
                 trim_point: i.trim_point.into(),
-                live_now: self.flight.live_now,
+                live_now: fixed.map(|m| m.live_now).unwrap_or(self.flight.live_now),
                 sim_force: self.sim_force,
                 dcs: &mut self.dcs,
+                dt: fixed.and_then(|m| m.dt),
+                dcs_fixed: fixed.and_then(|m| m.dcs).map(|d| d.map(V2::from)),
             },
             &mut self.shake_guard_until,
         );

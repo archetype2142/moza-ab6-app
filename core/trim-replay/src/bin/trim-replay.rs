@@ -12,6 +12,16 @@ fn main() -> ExitCode {
                 Ok(t) => t,
                 Err(e) => { eprintln!("{}: {e}", args[1]); return ExitCode::FAILURE; }
             };
+            if trim_replay::is_swift_recording(&text) {
+                let rec = match trim_replay::read_swift(&text) {
+                    Ok(r) => r,
+                    Err(e) => { eprintln!("{}: {e}", args[1]); return ExitCode::FAILURE; }
+                };
+                let seed = args.iter().position(|a| a == "--seed").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(1);
+                let report = trim_replay::check_swift(&rec, seed, trim_replay::SwiftTolerance::default());
+                print!("{} (Mac app recording)\n{}", args[1], report.summary());
+                return if report.passed() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+            }
             let rec = match read_recording(&text) {
                 Ok(r) => r,
                 Err(e) => { eprintln!("{}: {e}", args[1]); return ExitCode::FAILURE; }

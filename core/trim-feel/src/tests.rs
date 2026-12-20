@@ -761,3 +761,46 @@ fn trim_hold_off_while_live() {
     let o = r.steps(50);
     assert!(o.hold[0] > 0.0);
 }
+
+#[test]
+fn dcs_relay_steps_trims_own_shakes_back() {
+    // FlightSim 457bc76: while DCS drives, engine ×0.15 (before the cap), bumps ×0.3, buffet, hum and rattle off,
+    // runway ×0.6. Two identical runs; on the same tick one of them hears from the relay.
+    let p = SimFeel { turbulence: 1.0, buffet: 0.8, engine: 0.5, ..quiet() };
+    let sim = SimData { n1: 90.0, throttle: 0.8, ias: 450.0, overspeed: true, source: trim_proto::Source::Dcs, ..cruise() };
+    let mut a = Run::new(sim.clone(), p);
+    let mut b = Run::new(sim, p);
+    a.i.stick = [0.2, 0.2];
+    b.i.stick = [0.2, 0.2];
+    for n in 0..200 {
+        let ay = 40.0 * (n as f64 * DT * 2.0 * PI * 6.0).sin();
+        a.sim().ay = ay;
+        b.sim().ay = ay;
+        a.step();
+        b.step();
+    }
+    let t = b.i.t + DT;
+    b.feel.apply_ffb(t, &FfbOp::Heartbeat);
+    let (x, y) = (a.step(), b.step());
+    assert!(!x.parts.held.length().eq(&0.0) && y.parts.held == V2::new(0.0, 0.0));
+    assert!(x.parts.buffet.length() > 0.0 && y.parts.buffet == V2::new(0.0, 0.0));
+    assert!(x.parts.hum.length() > 0.0 && y.parts.hum == V2::new(0.0, 0.0));
+    assert!(x.parts.airframe.length() > 0.0 && y.parts.airframe == V2::new(0.0, 0.0));
+    assert!(x.parts.bumps.length() > 0.0);
+    assert!(near(y.parts.bumps.x, x.parts.bumps.x * 0.3, 1e-15) && near(y.parts.bumps.y, x.parts.bumps.y * 0.3, 1e-15));
+    assert!(x.parts.effects.length() < 0.25 * 0.15 * 6.0, "no clamp in play");
+    assert!(near(y.parts.effects.x, x.parts.effects.x * 0.15, 1e-15) && near(y.parts.effects.y, x.parts.effects.y * 0.15, 1e-15));
+    assert!(b.f().dcs_driving && !a.f().dcs_driving);
+
+    // the runway at 60%
+    let g = SimFeel { ground: 0.8, ..quiet() };
+    let taxi = SimData { on_ground: true, ground_kt: 20.0, ias: 20.0, source: trim_proto::Source::Dcs, ..cruise() };
+    let (mut a, mut b) = (Run::new(taxi.clone(), g), Run::new(taxi, g));
+    a.steps(100);
+    b.steps(100);
+    let t = b.i.t + DT;
+    b.feel.apply_ffb(t, &FfbOp::Heartbeat);
+    let (x, y) = (a.step(), b.step());
+    assert!(near(y.status.ground_level, x.status.ground_level * 0.6, 1e-15));
+    assert!(near(y.parts.effects.y, x.parts.effects.y * 0.6, 1e-15));
+}

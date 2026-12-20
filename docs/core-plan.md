@@ -118,13 +118,15 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   `command(Command)`. UniFFI exports both for Swift.
 
 ### trim-replay
-- A recording format (JSONL, one line per tick: t, stick, sim, settings, profile, output; see
-  core/trim-replay/FORMAT.md, which also has `flight`/`hold` lines for the Mac app's two timers) written by the Mac app
+- A recording format (JSONL: the Mac app's `Sources/Model+Record.swift` writes `cfg`, `sim`, `ffb` and `tick`
+  lines; core/trim-replay/FORMAT.md §1, read by `trim_replay::swift`) written by the Mac app
   today (a small `Record` switch in Swift) and by trim-core later.
 - Golden tests: replay a recording through trim-feel and compare each tick's output to what Swift produced, within
   1e-6 for the deterministic parts; for the random parts compare RMS per 1 s window within 5%. (core-feel,
   2026-12-20: 1 s / 5% holds only for the same RNG. Two independent noise sources differ by ~20% per 1 s window, so
-  Swift against Rust uses 5 s windows within 20%: `Tolerance::independent_noise()`.)
+  Swift against Rust compares the geometric mean of the 1 s RMS ratios over 5 s within 30%. A Mac recording carries
+  FlightSim's whole force, not its parts, and FlightSim runs on its own timer, so the mixer is replayed exactly and
+  FlightSim's force statistically: see FORMAT.md §1.)
 - Recordings to collect: C172 start, taxi, takeoff, AP turn, landing; F/A-18 high-G turns and high speed; a DCS
   flight with relayed FFB. Synthetic recordings are fine for unit tests but are labelled synthetic and never sent to
   Trim's live ports.

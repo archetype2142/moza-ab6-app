@@ -37,6 +37,11 @@ pub struct HoldIn<'a> {
     /// The flight side's force (`simForce`), None when nothing flies.
     pub sim_force: Option<V2>,
     pub dcs: &'a mut DcsFfb,
+    /// The sample's dt when it is known already (a Swift recording's `dt`); None = from `now` as tickForce does.
+    pub dt: Option<f64>,
+    /// Mix this DCS force instead of the one computed here (a Swift recording's `dcs`, which may come from effects
+    /// created before the recording began). The DcsFfb still runs, and `HoldOut::dcs` is still its own.
+    pub dcs_fixed: Option<Option<V2>>,
 }
 
 /// What the mixer decided.
@@ -76,7 +81,7 @@ impl HoldState {
         let now = i.now;
         let mut out = HoldOut::default();
         let h = self;
-        let dt = if h.last_time == 0.0 { 1.0 / 120.0 } else { (now - h.last_time).min(0.05) };
+        let dt = i.dt.unwrap_or(if h.last_time == 0.0 { 1.0 / 120.0 } else { (now - h.last_time).min(0.05) });
         h.last_time = now;
         let pos = i.pos;
         h.vel = h.vel * 0.8 + (pos - h.last_pos) / dt.max(0.001) * 0.2;
@@ -117,6 +122,7 @@ impl HoldState {
             i.dcs.clear();
         }
         out.dcs = dcs;
+        let dcs = i.dcs_fixed.unwrap_or(dcs);
         let mut sim = i.sim_force;
         if let Some(d) = dcs {
             sim = Some(sim.unwrap_or(ZERO) + d);
@@ -206,7 +212,7 @@ mod tests {
         }
         fn step(&mut self, now: f64, pos: V2, trim: V2, sim: Option<V2>) -> HoldOut {
             self.h.tick(HoldIn { now, pos, force_on: true, halted: false, connected: true, trim_point: trim,
-                                 live_now: false, sim_force: sim, dcs: &mut self.dcs }, &mut self.until)
+                                 live_now: false, sim_force: sim, dcs: &mut self.dcs, dt: None, dcs_fixed: None }, &mut self.until)
         }
     }
 
@@ -318,7 +324,7 @@ mod tests {
         r.dcs.apply(9.9, &FfbOp::Start { id: 1, loops: None, solo: false });
         let o = r.h.tick(HoldIn { now: 10.0, pos: ZERO, force_on: false, halted: false, connected: true,
                                   trim_point: ZERO, live_now: true, sim_force: Some(V2::new(0.1, 0.0)),
-                                  dcs: &mut r.dcs }, &mut r.until);
+                                  dcs: &mut r.dcs, dt: None, dcs_fixed: None }, &mut r.until);
         assert!(o.want_force_on);
         assert_eq!(o.dcs, Some(V2::new(0.0, 0.5)));
         assert!(o.streaming);
@@ -326,7 +332,7 @@ mod tests {
         assert!((o.stream.x - 0.1 * e).abs() < 1e-12 && (o.stream.y - 0.5 * e).abs() < 1e-12);
         // Stop force clears the relay's effects
         r.h.tick(HoldIn { now: 10.01, pos: ZERO, force_on: true, halted: true, connected: true, trim_point: ZERO,
-                          live_now: true, sim_force: None, dcs: &mut r.dcs }, &mut r.until);
+                          live_now: true, sim_force: None, dcs: &mut r.dcs, dt: None, dcs_fixed: None }, &mut r.until);
         assert_eq!(r.dcs.running_effects(), 0);
     }
 

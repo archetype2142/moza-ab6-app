@@ -167,6 +167,7 @@ dependencies = [
  "serde",
  "serde_json",
  "trim-feel",
+ "trim-link",
  "trim-proto",
 ]
 

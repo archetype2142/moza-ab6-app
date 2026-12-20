@@ -9,5 +9,6 @@ publish.workspace = true
 [dependencies]
 trim-proto.workspace = true
 trim-feel.workspace = true
+trim-link.workspace = true
 serde.workspace = true
 serde_json.workspace = true
