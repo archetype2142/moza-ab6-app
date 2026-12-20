@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-20T17:34:29.795Z",
+        "reason": "Faithful port of the Mac Trim app, whose UI font is the system SF Pro; Inter is the closest self-hostable stand-in on Windows"
+      }
+    ]
+  }
+}
