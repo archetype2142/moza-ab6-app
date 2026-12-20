@@ -55,6 +55,12 @@ pub struct SimFeel {
     pub rotor: f64,
     /// The propeller's diameter, metres, for its wash over the tail from PROP THRUST (0 = from the throttle).
     pub prop_diameter: f64,
+    /// Transonic buffet (0…1) and the Mach it starts at (0 = MACH MAX OPERATE − 0.05, else 0.8).
+    pub transonic: f64,
+    pub transonic_mach: f64,
+    /// Weapons (DCS): a kick on each store released and each flare or chaff dropped, and the gun's rattle when
+    /// DCS's own force feedback doesn't carry it (0…1).
+    pub weapons: f64,
 }
 
 impl Default for SimFeel {
@@ -85,6 +91,9 @@ impl Default for SimFeel {
             stall_aoa: 0.0,
             rotor: 0.0,
             prop_diameter: 0.0,
+            transonic: 0.0,
+            transonic_mach: 0.0,
+            weapons: 0.0,
         }
     }
 }
@@ -126,7 +135,8 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
               g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
               rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0,
-              onset_aoa: 0.0, stall_aoa: 0.0, rotor: 0.0, prop_diameter: 0.0 }
+              onset_aoa: 0.0, stall_aoa: 0.0, rotor: 0.0, prop_diameter: 0.0,
+              transonic: 0.0, transonic_mach: 0.0, weapons: 0.0 }
 }
 
 impl SimFeel {
@@ -156,6 +166,16 @@ impl SimFeel {
     pub const fn prop(self, prop_diameter: f64) -> SimFeel {
         SimFeel { prop_diameter, ..self }
     }
+
+    /// Transonic buffet's size and starting Mach (0 = from MACH MAX OPERATE).
+    pub const fn transonic(self, transonic: f64, transonic_mach: f64) -> SimFeel {
+        SimFeel { transonic, transonic_mach, ..self }
+    }
+
+    /// Weapon and countermeasure kicks (DCS).
+    pub const fn weapons(self, weapons: f64) -> SimFeel {
+        SimFeel { weapons, ..self }
+    }
 }
 
 /// `AircraftProfile.all`, in the Swift's order (the first match wins).
@@ -163,34 +183,34 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "fa18", name: "F/A-18 Super Hornet",
         detail: "Fly-by-wire fighter: firm centre, about 1/7 of the force per G up to 7.5 G, light on speed, only goes light when the sim calls a stall.",
         matches: &["f/a-18", "fa-18", "fa18", "f-18", "hornet"],
-        feel: make(0.6, 0.8, 6.5, 0.25, 0.5, 0.6, 0.7, 0.7, 0.5, 0.7, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.2) },
+        feel: make(0.6, 0.8, 6.5, 0.25, 0.5, 0.6, 0.7, 0.7, 0.5, 0.7, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.2).transonic(0.5, 0.85).weapons(0.7) },
     // DCS World modules (matched on DCS's unit type, e.g. "F-16C_50", "A-10C_2"). When DCS's own force feedback is
     // relayed these only shape Trim's extra effects; without it they're the whole feel.
     AircraftProfile { id: "f16", name: "F-16C Viper",
         detail: "Fly-by-wire side stick: very firm centre that barely gives, heavy per G up to 9 G, light with speed.",
         matches: &["f-16", "f16"],
-        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.15).aoa(18.0, 24.0) },
+        feel: make(0.75, 0.9, 8.0, 0.2, 0.6, 0.5, 0.6, 0.6, 0.45, 0.6, true).msfs(0.0, 0.0, 0.0, 0.0, 0.5, 0.3, 0.15).aoa(18.0, 24.0).transonic(0.5, 0.85).weapons(0.7) },
     AircraftProfile { id: "a10", name: "A-10C Warthog",
         detail: "Hydraulic, conventional stick: solid centre, stiffens with speed, a big buffet before the stall, two fans humming behind you.",
         matches: &["a-10", "a10"],
-        feel: make(0.5, 0.7, 5.0, 0.6, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5) },
+        feel: make(0.5, 0.7, 5.0, 0.6, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5).transonic(0.6, 0.65).weapons(0.8) },
     AircraftProfile { id: "f14", name: "F-14 Tomcat",
         detail: "Heavy mechanical stick: firm, loads up with G and speed, wing rock and buffet at high AoA.",
         matches: &["f-14", "f14"],
-        feel: make(0.55, 0.85, 6.5, 0.65, 0.5, 0.6, 0.9, 0.75, 0.5, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5) },
+        feel: make(0.55, 0.85, 6.5, 0.65, 0.5, 0.6, 0.9, 0.75, 0.5, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5).transonic(0.5, 0.85).weapons(0.7) },
     // The user's main DCS aircraft. No MOZA preset exists for it: MOZA's default AoA numbers (12/18).
     AircraftProfile { id: "su25", name: "Su-25T Frogfoot",
         detail: "Armoured attack jet: a heavy mechanical elevator, boosted ailerons, firm with speed and G up to 6.5 G, a deep buffet before the stall.",
         matches: &["su-25", "su25"],
-        feel: make(0.5, 0.75, 5.5, 0.65, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5).aoa(12.0, 18.0) },
+        feel: make(0.5, 0.75, 5.5, 0.65, 0.5, 0.7, 0.85, 0.8, 0.45, 0.7, false).msfs(1.0, 1.0, 0.0, 0.0, 0.6, 0.4, 0.5).aoa(12.0, 18.0).transonic(0.6, 0.7).weapons(0.8) },
     AircraftProfile { id: "warbird", name: "Warbird (P-51, Spitfire, Bf 109, Fw 190…)",
         detail: "Cable-driven fighter: light centre, very heavy at speed, a strong stall buffet, the big piston engine pounding through the stick.",
         matches: &["p-51", "tf-51", "spitfire", "bf-109", "fw-190", "p-47", "mosquito", "i-16"],
-        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6).aoa(14.0, 20.0).prop(3.4) },
+        feel: make(0.3, 0.7, 5.0, 0.9, 0.5, 0.8, 0.9, 0.9, 0.8, 0.5, false).msfs(1.0, 1.0, 0.8, 0.0, 0.6, 0.2, 0.6).aoa(14.0, 20.0).prop(3.4).transonic(0.6, 0.7).weapons(0.6) },
     AircraftProfile { id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
         detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the rotor's beat through everything.",
         matches: &["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
-        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3).aoa(10.0, 15.0).rotor(0.8) },
+        feel: make(0.15, 0.2, 3.0, 0.15, 0.9, 0.9, 0.6, 0.6, 0.8, 0.6, false).msfs(1.0, 1.0, 0.0, 0.0, 0.2, 0.0, 0.3).aoa(10.0, 15.0).rotor(0.8).weapons(0.5) },
     AircraftProfile { id: "c172", name: "Cessna 172 Skyhawk",
         detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, the engine's beat and a bumpy fixed-gear roll.",
         matches: &["172", "skyhawk"],
@@ -198,7 +218,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "sf50", name: "Cirrus Vision Jet G2",
         detail: "Personal jet: medium weight, firm at speed, smooth turbine, gear that rumbles and clunks.",
         matches: &["vision", "sf50"],
-        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.5, 0.4).shaker_at(0.0, 26.0) },
+        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.5, 0.4).shaker_at(0.0, 26.0).transonic(0.4, 0.0) },
     AircraftProfile { id: "c408", name: "Cessna 408 SkyCourier",
         detail: "Big twin turboprop: heavy yoke, heavy ailerons, loads up quickly with G and speed.",
         matches: &["408", "skycourier", "sky courier"],
@@ -227,7 +247,7 @@ pub static CLASSES: &[AircraftProfile] = &[
     AircraftProfile { id: "jet", name: "Jet (any)",
         detail: "Any jet without its own profile: a firm, airliner-like gradient, little G range, smooth engines, a stick shaker at the stall warning.",
         matches: &[],
-        feel: make(0.55, 0.7, 1.8, 0.6, 0.5, 0.6, 0.7, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.4, 0.4).shaker_at(17.0, 28.0) },
+        feel: make(0.55, 0.7, 1.8, 0.6, 0.5, 0.6, 0.7, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.4, 0.4).shaker_at(17.0, 28.0).transonic(0.5, 0.0) },
 ];
 
 /// `AircraftProfile.other`: the user's own settings for anything without a profile (SimFeel's defaults).

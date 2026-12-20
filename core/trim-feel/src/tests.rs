@@ -1378,3 +1378,140 @@ fn prop_wash_from_thrust_lifts_the_droop() {
     assert!(near(flight::droop_push(&SimData { prop_thrust: Some(600.0), ..parked }, 0.6, 0.0), 0.09 * (1.0 - 0.64), 1e-12));
     assert_eq!(find("c172").feel.prop_diameter, 1.905);
 }
+
+#[test]
+fn transonic_buffet_from_mach() {
+    let jet = SimFeel { transonic: 0.5, transonic_mach: 0.85, ..quiet() };
+    let peak = |sim: SimData, f: SimFeel| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.aero.y).1
+    };
+    let at = |m: f64| SimData { mach: Some(m), ias: 300.0, vc: 300.0, ..cruise() };
+    assert_eq!(peak(at(0.84), jet), 0.0);
+    let half = peak(at(0.925), jet);
+    let full = peak(at(0.98), jet);
+    assert!(full > 0.03 && full <= 0.08 * 0.5 + 1e-9 && near(half, full / 2.0, 0.004), "{half} {full}");
+    assert_eq!(peak(at(1.12), jet), 0.0, "smooth again past Mach 1.1");
+    // the start from MACH MAX OPERATE when the profile has none
+    let jet_mmo = SimFeel { transonic_mach: 0.0, ..jet };
+    assert_eq!(peak(SimData { mmo: Some(0.82), ..at(0.76) }, jet_mmo), 0.0);
+    assert!(peak(SimData { mmo: Some(0.82), ..at(0.9) }, jet_mmo) > 0.03);
+    // no Mach in the packet, or the knob off: nothing
+    assert_eq!(peak(SimData { mach: None, ..at(0.95) }, jet), 0.0);
+    assert_eq!(peak(at(0.95), quiet()), 0.0);
+}
+
+#[test]
+fn spoiler_speedbrake_and_canopy_buffet() {
+    let f = SimFeel { systems: 0.6, ..quiet() };
+    let peak = |sim: SimData| {
+        let mut r = Run::new(sim, f);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.aero.y).1
+    };
+    let fast = SimData { ias: 120.0, vc: 120.0, ..cruise() };
+    assert_eq!(peak(fast.clone()), 0.0);
+    // full speedbrake at q = 1: up to 0.05 × systems
+    let sb = peak(SimData { speedbrake: Some(1.0), ..fast.clone() });
+    assert!(sb > 0.02 && sb <= 0.05 * 0.6 + 1e-9, "{sb}");
+    // MSFS spoilers: the handle, else the larger surface
+    assert!(near(peak(SimData { spoiler_handle: Some(1.0), ..fast.clone() }), sb, 1e-9));
+    assert!(near(peak(SimData { spoiler_left: Some(0.2), spoiler_right: Some(1.0), ..fast.clone() }), sb, 1e-9));
+    // slower, less (q)
+    assert!(peak(SimData { speedbrake: Some(1.0), ias: 60.0, ..fast.clone() }) < sb / 3.0);
+    // the canopy open at 120 kt
+    let c = peak(SimData { canopy: Some(1.0), ..fast.clone() });
+    assert!(c > 0.01 && c <= 0.04 * 0.6 + 1e-9, "{c}");
+    assert_eq!(peak(SimData { canopy: Some(0.0), ..fast }), 0.0);
+}
+
+#[test]
+fn each_leg_thumps_as_it_touches() {
+    let f = SimFeel { ground: 0.6, ..quiet() };
+    let air = SimData { on_ground: false, vs: -500.0, ias: 60.0, ..cruise() };
+    let size = 0.2f64.min(500.0 / 2500.0) * 0.9;
+    // the left main first, then the right, then the nose
+    let mut r = Run::new(SimData { contact_compress_0: Some(0.0), contact_compress_1: Some(0.0), contact_compress_2: Some(0.0), ..air }, f);
+    r.steps(20);
+    r.sim().on_ground = true;
+    r.sim().contact_compress_1 = Some(0.3);
+    let j1 = r.step().parts.jolt;
+    assert!(j1.x < 0.0 && near(j1.x / j1.y, 0.3 / 0.5, 1e-9), "{j1:?}");
+    let decayed = r.f().jolt;
+    r.sim().contact_compress_2 = Some(0.3);
+    let j2 = r.step().parts.jolt - decayed * (-DT / 0.12f64).exp();
+    assert!(near(j2.x, size * 0.3 * (-DT / 0.12f64).exp(), 1e-6), "{j2:?}");
+    // no single Swift thump on top: the first leg's jolt is exactly its own share
+    assert!(near(j1.y, -size * 0.5 * (-DT / 0.12f64).exp(), 1e-6), "{j1:?}");
+    // without compression data: the Swift's one thump as before
+    let mut r = Run::new(SimData { on_ground: false, vs: -500.0, ias: 60.0, ..cruise() }, f);
+    r.steps(20);
+    r.sim().on_ground = true;
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, -size * (-DT / 0.12f64).exp(), 1e-6) && j.x == 0.0, "{j:?}");
+}
+
+#[test]
+fn weapon_releases_and_countermeasures_kick_and_the_gun_rattles() {
+    let f = SimFeel { weapons: 0.8, ..quiet() };
+    let armed = SimData { gun_rounds: Some(250), stores: Some(6), chaff: Some(64), flares: Some(64), source: trim_proto::sim::Source::Dcs, ..cruise() };
+    let mut r = Run::new(armed, f);
+    r.steps(10);
+    assert_eq!(r.step().parts.jolt, V2::default());
+    // a store released: a kick up
+    r.sim().stores = Some(5);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.10 * 0.8 * (-DT / 0.12f64).exp(), 1e-9) && j.x == 0.0, "{j:?}");
+    r.steps(100);
+    // a flare: a small tap
+    r.sim().flares = Some(62);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.03 * 0.8 * (-DT / 0.12f64).exp(), 1e-4) && j.x > 0.0, "{j:?}"); // the store's kick has ~gone
+    r.steps(100);
+    // the gun firing (rounds falling): its rattle for 0.15 s after each drop
+    r.sim().gun_rounds = Some(240);
+    let o = r.step();
+    assert!(o.parts.rattle.length() > 0.01, "{:?}", o.parts.rattle);
+    let o = r.steps(20);
+    assert_eq!(o.parts.rattle, V2::default());
+    // rearmed (counts go up): nothing
+    r.sim().stores = Some(6);
+    r.sim().gun_rounds = Some(250);
+    let o = r.steps(2);
+    assert!(o.parts.rattle == V2::default() && r.f().jolt.length() < 1e-3);
+    // DCS's own force feedback driving: the kicks stay (it makes none), the gun is left to DCS
+    let mut r = Run::new(SimData { gun_rounds: Some(250), stores: Some(6), source: trim_proto::sim::Source::Dcs, ..cruise() }, f);
+    let heartbeat = |r: &mut Run| {
+        let t = r.i.t + DT;
+        r.feel.apply_ffb(t, &FfbOp::Heartbeat);
+        r.step()
+    };
+    for _ in 0..10 {
+        heartbeat(&mut r);
+    }
+    r.sim().gun_rounds = Some(240);
+    r.sim().stores = Some(5);
+    let o = heartbeat(&mut r);
+    assert!(o.status.dcs_active);
+    assert_eq!(o.parts.rattle, V2::default());
+    assert!(o.parts.jolt.y > 0.05);
+}
+
+#[test]
+fn rotor_rate_from_the_sims_rotor_rpm() {
+    let helo = SimFeel { rotor: 0.8, ..quiet() };
+    let etl = SimData { ias: 20.0, on_ground: false, ..cruise() };
+    let count = |sim: SimData| {
+        let mut r = Run::new(sim, helo);
+        r.i.dt = 0.001;
+        r.steps(20);
+        crossings(&mut r, 1000, |p| p.rotor.y).0
+    };
+    // 240 rpm, two blades: 8 Hz, 16 crossings
+    assert!((15..=17).contains(&count(SimData { rotor_rpm: Some(240.0), ..etl.clone() })));
+    // none from the sim: the UH-1H's 324 rpm (10.8 Hz)
+    assert!((20..=23).contains(&count(etl)));
+}

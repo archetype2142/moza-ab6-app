@@ -68,6 +68,8 @@ pub struct Parts {
     pub wheels: V2,
     /// Helicopters: translational lift, vortex ring state, blade slap.
     pub rotor: V2,
+    /// Air loads beyond the Swift: transonic buffet, spoiler/speedbrake buffet, an open canopy in the wind.
+    pub aero: V2,
     /// What the Swift's force log calls "total": everything above before the hum, airframe and jolt.
     pub log_total: V2,
     /// The whole flight force (`simForce`), before the mixer.
@@ -242,6 +244,11 @@ pub struct Flight {
     pub(crate) shudder_phase: f64,
     pub(crate) shimmy_phase: f64,
     pub(crate) blade_phase: f64,
+    /// Contact-point compression last seen per leg (0 nose/tail, 1, 2 the mains).
+    pub(crate) legs: [f64; 3],
+    /// Weapon counters last seen: gun rounds, stores, chaff, flares; and the gun firing until.
+    pub(crate) counters: [Option<i64>; 4],
+    pub(crate) guns_until: f64,
 }
 
 impl Default for Flight {
@@ -257,7 +264,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
-            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0, blade_phase: 0.0,
+            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0, blade_phase: 0.0, legs: [0.0; 3], counters: [None; 4], guns_until: f64::NEG_INFINITY,
         }
     }
 }
@@ -475,10 +482,16 @@ impl Flight {
         if !d.on_ground {
             self.air_vs = d.vs;
         }
-        if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 {
+        // Trim's own: with the sim's contact-point compression, each leg thumps as it touches (below)
+        let per_leg = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2].iter().any(Option::is_some);
+        if d.on_ground && !self.was_on_ground && self.air_vs < -60.0 && !per_leg {
             self.jolt += V2::new(0.0, -(0.2f64.min(-self.air_vs / 2500.0))) * (f.ground * 1.5).min(1.0);
         }
         self.was_on_ground = d.on_ground;
+        if per_leg {
+            self.leg_touchdowns(d, f);
+        }
+        self.weapon_kicks(d, f, i.t);
 
         self.follow_autopilot(d, dt, i);
         self.follow_msfs(d, dt, k, i);
@@ -797,7 +810,20 @@ impl Flight {
         out += fx;
 
         // Trim's own MSFS additions (not in the Swift), each zero while its profile knob is 0
-        let (mut controls, mut shaker, mut wheels, mut rotor) = (ZERO, ZERO, ZERO, ZERO);
+        let (mut controls, mut shaker, mut wheels, mut rotor, mut aero) = (ZERO, ZERO, ZERO, ZERO, ZERO);
+        if self.live_now {
+            if let Some(d) = self.live_data.take() {
+                aero = self.aero_effects(&d, f, t);
+                // the gun, when DCS's own force feedback doesn't already carry it
+                if !self.dcs_driving && t < self.guns_until && f.weapons > 0.0 {
+                    let r = if (t * 2.0 * PI * 18.0).sin() > 0.0 { 1.0 } else { -1.0 };
+                    let gun = V2::new((t * 2.0 * PI * 23.0).sin() * 0.02, r * 0.07 + 0.03) * f.weapons;
+                    rattle += gun; // the gun is the rattle part, as in the demos
+                    out += gun;
+                }
+                self.live_data = Some(d);
+            }
+        }
         // helicopters (any sim): the rotor's effects; DCS's own force feedback present, they step back like the bumps
         if self.live_now && f.rotor > 0.0 {
             if let Some(d) = self.live_data.take() {
@@ -815,7 +841,7 @@ impl Flight {
                 self.live_data = Some(d);
             }
         }
-        out += controls + shaker + wheels + rotor;
+        out += controls + shaker + wheels + rotor + aero;
         let mid_total = out;
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
@@ -838,7 +864,7 @@ impl Flight {
         out += self.jolt;
         self.force = out;
         self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt, controls,
-                             shaker, wheels, rotor, log_total: mid_total, total: out };
+                             shaker, wheels, rotor, aero, log_total: mid_total, total: out };
         out
     }
 }
@@ -890,7 +916,9 @@ impl Flight {
             return ZERO;
         }
         let ias = d.ias.max(0.0);
-        self.blade_phase = (self.blade_phase + dt * 2.0 * PI * ROTOR_2REV_HZ) % (2.0 * PI);
+        // two blades: twice the rotor's rpm, from the sim when it sends it
+        let hz = d.rotor_rpm.filter(|r| *r > 50.0).map(|r| r / 60.0 * 2.0).unwrap_or(ROTOR_2REV_HZ);
+        self.blade_phase = (self.blade_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
         let two_rev = self.blade_phase.sin();
         let mut out = ZERO;
         let etl = clamp01((ias - 10.0) / 6.0) * clamp01((40.0 - ias) / 15.0);
@@ -910,6 +938,88 @@ impl Flight {
             out += V2::new(knock * 0.3, knock) * 0.07 * slap;
         }
         (out * size).clamp(-0.2, 0.2)
+    }
+}
+
+impl Flight {
+    /// Air loads beyond the Swift (any sim, each zero without its data):
+    /// - transonic buffet: from the profile's Mach (or MACH MAX OPERATE − 0.05, else 0.8) rising over 0.15 Mach, full
+    ///   to Mach 1.0, gone by 1.1; 18 + 29 Hz, mostly pitch. DCS's own force feedback driving: 30%;
+    /// - spoilers or speedbrake out: a rumble (11 + 18 Hz) growing with their extension × dynamic pressure;
+    /// - the canopy open in the wind: a slow shake (6.5 + 9 Hz) growing with airspeed.
+    ///
+    /// The last two are sized by the profile's systems knob, at full size in DCS too (its force feedback makes
+    /// neither).
+    fn aero_effects(&mut self, d: &SimData, f: &SimFeel, t: f64) -> V2 {
+        let w = |hz: f64| (t * 2.0 * PI * hz).sin();
+        let mut out = ZERO;
+        if let (true, Some(m)) = (f.transonic > 0.0, d.mach) {
+            let m0 = if f.transonic_mach > 0.0 {
+                f.transonic_mach
+            } else {
+                d.mmo.filter(|x| *x > 0.3).map(|x| x - 0.05).unwrap_or(0.8)
+            };
+            let level = clamp01((m - m0) / 0.15) * clamp01((1.1 - m) / 0.1);
+            if level > 0.0 {
+                let s = w(18.0) * 0.6 + w(29.0) * 0.4;
+                out += V2::new(s * 0.35, s) * 0.08 * f.transonic * level * if self.dcs_driving { 0.3 } else { 1.0 };
+            }
+        }
+        let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
+        let q = ((d.ias.max(0.0) / v_ref) * (d.ias.max(0.0) / v_ref)).min(1.5);
+        let spoilers = d.spoiler_handle.or_else(|| match (d.spoiler_left, d.spoiler_right) {
+            (None, None) => None,
+            (l, r) => Some(l.unwrap_or(0.0).max(r.unwrap_or(0.0))),
+        });
+        let brakes = clamp01(spoilers.unwrap_or(0.0).max(d.speedbrake.unwrap_or(0.0)));
+        if brakes > 0.0 && !d.on_ground {
+            let s = w(11.3) * 0.6 + w(17.9) * 0.4;
+            out += V2::new(s * 0.4, s) * 0.05 * f.systems * brakes * q;
+        }
+        let canopy = clamp01(d.canopy.unwrap_or(0.0));
+        if canopy > 0.0 {
+            let s = w(6.5) * 0.6 + w(9.1) * 0.4;
+            out += V2::new(s * 0.6, s) * 0.04 * f.systems * canopy * clamp01(d.ias / 120.0);
+        }
+        out.clamp(-0.2, 0.2)
+    }
+
+    /// Per-leg touchdowns (CONTACT POINT COMPRESSION): each leg thumps as it first compresses, sized like the
+    /// Swift's single thump by the sink rate just before. The nose (or tail) wheel thumps in pitch; the mains split
+    /// between pitch and a twist in roll (1 left, 2 right: a left main first rolls the stick left).
+    fn leg_touchdowns(&mut self, d: &SimData, f: &SimFeel) {
+        let now = [d.contact_compress_0, d.contact_compress_1, d.contact_compress_2];
+        let size = 0.2f64.min(-self.air_vs / 2500.0).max(0.0) * (f.ground * 1.5).min(1.0);
+        for (leg, c) in now.iter().enumerate() {
+            let Some(c) = *c else { continue };
+            if self.legs[leg] < 0.01 && c >= 0.01 && self.air_vs < -60.0 {
+                self.jolt += match leg {
+                    0 => V2::new(0.0, -size * 0.6),
+                    1 => V2::new(-size * 0.3, -size * 0.5),
+                    _ => V2::new(size * 0.3, -size * 0.5),
+                };
+            }
+            self.legs[leg] = c;
+        }
+    }
+
+    /// DCS's weapon counters: a store released kicks the stick (the aircraft lightens), a flare or chaff drop
+    /// taps it, and falling gun rounds mean the gun is firing (its rattle, in `forces`). DCS's own force feedback
+    /// makes none of the kicks, so they come at full size.
+    fn weapon_kicks(&mut self, d: &SimData, f: &SimFeel, t: f64) {
+        let now = [d.gun_rounds, d.stores, d.chaff, d.flares];
+        for (k, (was, n)) in self.counters.iter().zip(now).enumerate() {
+            let (Some(was), Some(n)) = (*was, n) else { continue };
+            if n >= was || f.weapons <= 0.0 {
+                continue;
+            }
+            match k {
+                0 => self.guns_until = t + 0.15,
+                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons),
+                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons,
+            }
+        }
+        self.counters = now;
     }
 }
 

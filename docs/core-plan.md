@@ -126,6 +126,13 @@ pub fn magnitudes(stream: V2, hold: V2, strength: f64) -> StreamMagnitudes /* Fo
   centre, and the stick sender must send `stick − stick_centre`, or the sim counts the trim twice. Parts `controls`
   (droop, rate damping), `shaker`, `wheels` (brake shudder, shimmy). Signs of trim and body rates are assumed
   (`flight::TRIM_SIGN`, `RATE_SIGN`) until checked in MSFS.
+- Then (after the full MOZA comparison): more SimFeel knobs, all 0 = off when missing: `shakerAoa`/`shakerHz`,
+  `onsetAoa`/`stallAoa` (when the sim gives no stall AoA: DCS), `rotor` (helicopters: translational lift, vortex ring
+  state, blade slap), `propDiameter` (prop wash from PROP THRUST), `transonic`/`transonicMach`, `weapons` (DCS
+  release/countermeasure kicks, the gun when DCS's FFB doesn't carry it). `FeelInput::options: FeelOptions`
+  (`dyn_pressure` on, `travel_shrink` off). SimData's `state` other than flying ends live at once. Per-leg touchdowns
+  from CONTACT POINT COMPRESSION replace the single thump when present; spoiler/speedbrake and canopy buffet. New
+  profile `su25`. Parts `rotor`, `aero`.
 
 ### trim-base (all writes to the base go through here)
 ```rust
