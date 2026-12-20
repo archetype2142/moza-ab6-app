@@ -130,6 +130,8 @@ record! {
         pub force_halted: bool,
         /// A game drives the base's force itself (DCS on Windows): Trim sends nothing until it's handed back.
         pub handed_over: bool,
+        /// The force channel: effect blocks, the last magnitudes sent, sends and failures (once a second).
+        pub ffb: crate::device::FfbStatus,
         /// The flight recording being written (its file), if "Record this flight" is on.
         pub recording: Option<String>,
         pub force_error: Option<String>,
@@ -193,6 +195,8 @@ record! {
         pub rows_linked: bool,
         pub fly_sound: bool,
         pub teach_order: Vec<String>,
+        /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
+        pub sim_events: Vec<String>,
         pub settings_path: String,
     }
 }

@@ -25,6 +25,7 @@ enum Theme {
     static let stripMouse = Color(hex: 0xBCD3E4)
     static let stripMacro = Color(hex: 0xEFC0AD)
     static let stripPC = Color(hex: 0xC6DCC0)
+    static let stripSim = Color(hex: 0xD3C6E6)
     static let stripInk = Color(hex: 0x1F2325)
 
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {

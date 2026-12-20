@@ -419,6 +419,7 @@ impl Loop {
             s.sim.counted = 0;
             s.sim.counted_from = now;
             s.force_error = ffb.error.clone();
+            s.ffb = ffb.clone();
             match (&s.sim.latest, s.live_now) {
                 (Some(d), true) => Some(crate::forcelog::lines(&s, d, &ffb, self.dcs_lines, &crate::clock())),
                 _ => None,

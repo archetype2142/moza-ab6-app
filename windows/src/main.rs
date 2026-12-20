@@ -339,7 +339,10 @@ fn state_json(app: &App) -> Value {
                 "note": s.feel.live_note,
                 "parts": s.parts.iter().map(|p| json!([p.name, [p.x, p.y]])).collect::<Vec<_>>(),
             },
-            "ffb": {"enabled": s.force_on, "streaming": s.live_now, "error": s.force_error, "failures": 0},
+            "ffb": {
+                "enabled": s.ffb.enabled, "streaming": s.ffb.streaming, "blocks": s.ffb.blocks, "sent": s.ffb.last_sent,
+                "sends": s.ffb.sends, "failures": s.ffb.failures, "error": s.ffb.error.clone().or(s.force_error.clone()),
+            },
         },
         "profile": {
             "id": c.aircraft,
@@ -545,7 +548,7 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
                 Some(a) => settings::windows_action(a).ok_or("unknown action")?,
             };
             if let Action::Sim { event, .. } = &a {
-                if !trim_sims::msfs::EVENTS.contains(&event.as_str()) {
+                if !trim_sims::EVENTS.contains(&event.as_str()) {
                     return Err(format!("{event} isn't a sim event Trim sends"));
                 }
             }
@@ -591,7 +594,7 @@ fn serve(app: Arc<App>, server: tiny_http::Server) {
             (tiny_http::Method::Get, "/fonts/inter.woff2") => font(include_bytes!("../assets/fonts/inter-latin.woff2")),
             (tiny_http::Method::Get, "/fonts/mono.woff2") => font(include_bytes!("../assets/fonts/jetbrains-mono-latin.woff2")),
             (tiny_http::Method::Get, "/meta") => tiny_http::Response::from_string(
-                json!({"events": trim_sims::msfs::EVENTS, "version": env!("CARGO_PKG_VERSION")}).to_string(),
+                json!({"events": trim_sims::EVENTS, "version": env!("CARGO_PKG_VERSION")}).to_string(),
             )
             .with_header(json_header),
             (tiny_http::Method::Post, "/cmd") => {

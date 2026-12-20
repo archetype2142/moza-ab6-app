@@ -264,6 +264,22 @@ private struct Inspector: View {
                     .labelsHidden()
                 case .macro(let steps):
                     MacroEditor(steps: steps) { model.setAction(.macro($0), for: control) }
+                case .sim(let event, let value):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("Event", selection: Binding(get: { event }, set: { model.setAction(.sim($0, value), for: control) })) {
+                            ForEach(model.simEvents.contains(event) ? model.simEvents : [event] + model.simEvents, id: \.self) {
+                                Text($0).font(Theme.mono(12)).tag($0)
+                            }
+                        }
+                        .frame(maxWidth: 320)
+                        if event.hasSuffix("_SET") || event.hasSuffix("_SET_HZ") || event.hasSuffix("_ENGLISH") || event == "FUELSYSTEM_PUMP_TOGGLE" {
+                            TextField("Value", value: Binding(get: { value }, set: { model.setAction(.sim(event, $0), for: control) }), format: .number)
+                                .frame(width: 120)
+                        }
+                        Text("Sent to the sim on each press, through PC Viewer. Games still see the button too.")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.ink3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .padding(24)
@@ -277,6 +293,7 @@ private struct Inspector: View {
         case .key: model.setAction(.key(KeyCombo(keyCode: 49, modifiers: 0, label: "Space")), for: control)
         case .mouse: model.setAction(.mouse(.left), for: control)
         case .macro: model.setAction(.macro([]), for: control)
+        case .sim: model.setAction(.sim(model.simEvents.first ?? "AP_MASTER", 0), for: control)
         }
     }
 }

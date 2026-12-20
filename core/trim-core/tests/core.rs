@@ -201,6 +201,9 @@ fn a_demo_drives_force_through_trim_feel() {
     let dev = Arc::new(FakeDevice::new());
     let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
     wait();
+    // as in the Swift app: Trim's effects start off; live sim data, DCS's relay, the travel finder or the pilot
+    // switch them on
+    assert!(!core.snapshot().force_on);
     core.command(Command::SetForce { on: true });
     // the Hands-off demo: Trim flies the stick toward a target well off centre
     let demo = DemoState {
@@ -309,4 +312,34 @@ fn records_a_flight_that_trim_replay_reads_and_replays() {
     let report = trim_replay::check_swift(&rec, 1, trim_replay::SwiftTolerance::default());
     assert!(report.compared > 50, "{report:?}");
     assert_eq!(report.mixer_failed, 0, "{:?}", report.mixer_failures.first());
+}
+
+#[test]
+fn settings_go_back_to_the_mac_keys_and_read_the_same() {
+    let a = settings::import_mac(&serde_json::from_str(MAC).unwrap());
+    let out = settings::export_mac(&a);
+    if let Ok(p) = std::env::var("TRIM_EXPORT_TO") {
+        std::fs::write(p, out.to_string()).unwrap();
+    }
+    let b = settings::import_mac(&out);
+    // ids that aren't UUIDs get new ones (Swift decodes UUIDs strictly); everything else reads back the same
+    let strip = |s: &settings::Settings| {
+        let mut s = s.clone();
+        for p in &mut s.profiles {
+            p.id.clear();
+            for a in p.bindings.values_mut() {
+                if let Action::Macro { steps } = a {
+                    steps.iter_mut().for_each(|st| st.id.clear());
+                }
+            }
+        }
+        s
+    };
+    assert_eq!(serde_json::to_value(strip(&a)).unwrap(), serde_json::to_value(strip(&b)).unwrap());
+    // a sim-event binding has no place in the Swift-only app's settings: it's left out, nothing else is lost
+    let mut c = a.clone();
+    c.profiles[0].bindings.insert(30, Action::Sim { event: "GEAR_TOGGLE".into(), value: 0 });
+    let v1: serde_json::Value = serde_json::from_str(settings::export_mac(&c)["trim.v1"].as_str().unwrap()).unwrap();
+    assert!(v1["profiles"][0]["bindings"].get("30").is_none());
+    assert_eq!(v1["profiles"][0]["bindings"].as_object().unwrap().len(), a.profiles[0].bindings.len());
 }
