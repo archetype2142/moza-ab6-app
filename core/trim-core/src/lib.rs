@@ -259,7 +259,7 @@ impl Core {
         let fresh = s.sim.fresh(now);
         let sim = &s.sim;
         let status = if fresh {
-            if sim.latest.as_ref().is_some_and(|d| d.flying == Some(false)) { "MSFS is in the menus." } else { "Live from MSFS." }.to_string()
+            if sim.latest.as_ref().is_some_and(trim_feel::in_menu) { "MSFS is in the menus." } else { "Live from MSFS." }.to_string()
         } else if let Some((h, at)) = sim.host_status.as_ref().filter(|(_, at)| now - at < 6.0) {
             let _ = at;
             format!("The PC says: {h}.")

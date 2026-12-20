@@ -307,22 +307,23 @@ mod tests {
         assert_eq!(seen.len(), trim_base::BaseParam::ALL.len());
     }
 
-    /// And through a whole Base (trim-base's fake): every documented setting reads and writes; the undocumented
-    /// ones are refused, never a panic.
+    /// And through a whole Base (trim-base's fake): every writable setting reads back what was written; the rest are
+    /// refused, never a panic.
     #[test]
     fn every_base_param_goes_through_the_device() {
         let fake = FakeBase::new();
         fake.base.open_settings().unwrap();
         let d = BaseDevice::over(fake.base);
         for p in BaseParam::ALL {
-            let documented = trim_base::BaseParam::documented_all().any(|b| format!("{b:?}") == format!("{p:?}"));
+            // trim-base: documented() = may be read, writable() = may be written (0xD6 reads only, 0xD5 neither)
+            let writable = param(p).writable();
             if p == BaseParam::ForceGate {
                 assert!(d.set(p, 1) && d.set(p, 0), "the gate");
                 continue;
             }
             let (lo, hi) = p.range();
-            assert_eq!(d.set(p, (lo + hi) / 2), documented, "{p:?}");
-            if documented {
+            assert_eq!(d.set(p, (lo + hi) / 2), writable, "{p:?}");
+            if writable {
                 assert_eq!(d.get(p), Some((lo + hi) / 2), "{p:?}");
             }
         }
