@@ -352,6 +352,7 @@ impl Feel {
                 dcs_fixed: fixed.and_then(|m| m.dcs).map(|d| d.map(V2::from)),
                 // the autopilot (or a ghost) flying the stick wins over trim follow
                 live_centre: if self.flight.ghost_on { V2::default() } else { self.flight.trim_centre },
+                driving: self.driving,
             },
             &mut self.shake_guard_until,
         );

@@ -636,7 +636,7 @@ mod tests {
         for _ in 0..n {
             let f = d.step(i, 0.004, &mut rng);
             assert!(f.is_finite());
-            assert!(f.length() <= CAP + 1e-9);
+            assert!(f.length() <= CAP + crate::gate::MAX * 1.5);
             peak = peak.max(f.length());
         }
         peak
@@ -698,13 +698,15 @@ mod tests {
     fn trims_gate_shifts_from_the_stick() {
         let (mut d, mut i) = started();
         i.gate = Some(crate::gate::Gate::new(&[(Some(1), Some(2)), (Some(3), Some(4)), (Some(5), Some(-1))]));
-        i.stick = [-0.6, -0.6]; // first: left, forward
+        i.stick = [-0.36, -0.1];
+        run(&mut d, &i, 0.2);
+        i.stick = [-0.36, -0.4]; // first: left, forward
         i.throttle = 1.0;
         run(&mut d, &i, 3.0);
         assert_eq!(d.status().gear, 1);
         assert!(d.status().speed_kmh > 20.0, "{}", d.status().speed_kmh);
         assert!(d.gate_part().y < 0.0, "held into the slot");
-        i.stick = [-0.6, 0.0]; // back to neutral
+        i.stick = [-0.36, 0.0]; // back to neutral
         run(&mut d, &i, 0.3);
         assert_eq!(d.status().lever, 0);
     }

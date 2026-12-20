@@ -45,6 +45,8 @@ pub struct HoldIn<'a> {
     /// Trim follow's centre while live MSFS drives (ZERO when it doesn't follow): the hold keeps the stick there
     /// against the base's own centring spring, as the trim hold does for Trim's own trim point. Not in the Swift.
     pub live_centre: V2,
+    /// Drive is shaking the lever on purpose: the shake guard only trips on a much bigger, faster swing.
+    pub driving: bool,
 }
 
 /// What the mixer decided.
@@ -97,7 +99,7 @@ impl HoldState {
         // itself. Cut everything at once and hold off for a moment.
         for axis in 0..2 {
             let v = h.vel.get(axis);
-            if v.abs() <= 2.0 {
+            if v.abs() <= if i.driving { 6.0 } else { 2.0 } {
                 continue;
             }
             let s = if v > 0.0 { 1.0 } else { -1.0 };
@@ -107,7 +109,7 @@ impl HoldState {
             h.last_sign.set(axis, s);
         }
         h.reversals.retain(|t| now - t <= 1.0);
-        if h.reversals.len() >= 8 {
+        if h.reversals.len() >= if i.driving { 30 } else { 8 } {
             h.reversals.clear();
             h.envelope = 0.0;
             *shake_guard_until = now + 2.0;
@@ -223,7 +225,7 @@ mod tests {
         }
         fn step(&mut self, now: f64, pos: V2, trim: V2, sim: Option<V2>) -> HoldOut {
             self.h.tick(HoldIn { now, pos, force_on: true, halted: false, connected: true, trim_point: trim,
-                                 live_now: false, sim_force: sim, dcs: &mut self.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut self.until)
+                                 live_now: false, sim_force: sim, dcs: &mut self.dcs, dt: None, dcs_fixed: None, live_centre: ZERO, driving: false }, &mut self.until)
         }
     }
 
@@ -335,7 +337,7 @@ mod tests {
         r.dcs.apply(9.9, &FfbOp::Start { id: 1, loops: None, solo: false });
         let o = r.h.tick(HoldIn { now: 10.0, pos: ZERO, force_on: false, halted: false, connected: true,
                                   trim_point: ZERO, live_now: true, sim_force: Some(V2::new(0.1, 0.0)),
-                                  dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut r.until);
+                                  dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO, driving: false }, &mut r.until);
         assert!(o.want_force_on);
         assert_eq!(o.dcs, Some(V2::new(0.0, 0.5)));
         assert!(o.streaming);
@@ -343,7 +345,7 @@ mod tests {
         assert!((o.stream.x - 0.1 * e).abs() < 1e-12 && (o.stream.y - 0.5 * e).abs() < 1e-12);
         // Stop force clears the relay's effects
         r.h.tick(HoldIn { now: 10.01, pos: ZERO, force_on: true, halted: true, connected: true, trim_point: ZERO,
-                          live_now: true, sim_force: None, dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO }, &mut r.until);
+                          live_now: true, sim_force: None, dcs: &mut r.dcs, dt: None, dcs_fixed: None, live_centre: ZERO, driving: false }, &mut r.until);
         assert_eq!(r.dcs.running_effects(), 0);
     }
 
