@@ -141,8 +141,9 @@ impl Default for FeelOptions {
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
 /// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
 pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
-/// Trim follow moves the stick's centre at most this far: full travel (1:1 with a full trim).
-pub const TRIM_FOLLOW_CAP: f64 = 1.0;
+/// Trim follow moves the stick's centre at most this far: 0.9 of travel (1:1 up to 90% trim). trim-core's sender
+/// stretches each side by 1/(1 ∓ centre), so the centre must stay short of the wall; the two caps match.
+pub const TRIM_FOLLOW_CAP: f64 = 0.9;
 /// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
 pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
@@ -1013,10 +1014,12 @@ impl Flight {
             if n >= was || f.weapons <= 0.0 {
                 continue;
             }
+            // a salvo kicks harder than one release: √(how many), up to 2×
+            let many = ((was - n) as f64).sqrt().min(2.0);
             match k {
                 0 => self.guns_until = t + 0.15,
-                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons),
-                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons,
+                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons * many),
+                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons * many,
             }
         }
         self.counters = now;
