@@ -64,10 +64,10 @@ fn remote_sends_stick_and_events_only() {
     let n = viewer.recv(&mut buf).unwrap();
     assert_eq!(
         &buf[..n],
-        br#"{"t":"j","a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1}"#
+        br#"{"a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1,"t":"j"}"#
     );
     let n = viewer.recv(&mut buf).unwrap();
-    assert_eq!(&buf[..n], br#"{"t":"se","e":"GEAR_TOGGLE","v":0}"#);
+    assert_eq!(&buf[..n], br#"{"e":"GEAR_TOGGLE","t":"se","v":0}"#);
     viewer.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     assert!(viewer.recv(&mut buf).is_err(), "nothing else was sent");
 }

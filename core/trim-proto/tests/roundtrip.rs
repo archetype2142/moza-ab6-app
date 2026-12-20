@@ -251,10 +251,11 @@ fn stick_and_events_match_sticklink() {
     let all = samples("stick.txt");
     let msgs = decode_packet(&all[0]);
     assert_eq!(msgs, vec![Message::Stick(StickFrame::RELEASED)]);
-    // byte for byte what StickLink.release writes (serde_json keeps insertion order here)
+    // keys sorted, as the remote-desk agent's serde_json writes them (StickLink.swift puts "t" first; every reader
+    // parses JSON, so the order doesn't matter to them)
     assert_eq!(
         String::from_utf8(encode(&msgs[0])).unwrap(),
-        r#"{"t":"j","a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1}"#
+        r#"{"a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1,"t":"j"}"#
     );
     let msgs = decode_packet(&all[1]);
     let Message::Stick(f) = msgs[0] else { panic!() };
@@ -263,7 +264,7 @@ fn stick_and_events_match_sticklink() {
     assert_eq!(f.hat, 2);
     let msgs = decode_packet(&all[2]);
     assert_eq!(msgs, vec![Message::Event(SimEvent { name: "AP_MASTER".into(), value: 0 })]);
-    assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), r#"{"t":"se","e":"AP_MASTER","v":0}"#);
+    assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), r#"{"e":"AP_MASTER","t":"se","v":0}"#);
 }
 
 #[test]
@@ -339,6 +340,15 @@ fn real_dcs_ffb_lines() {
     assert_eq!(ops[13], FfbOp::Periodic { id: 3, mag: 2383.0, offset: 0.0, phase: 0.0, period: 83.0 });
     assert_eq!(ops[14], FfbOp::Effect { id: 3, dur: -1.0, gain: Some(127.0), dir: 15820.0, axes: 3, delay: 0.0 });
     assert_eq!(ops[15], FfbOp::Stop { id: 3 });
+    // lines with nothing trim-proto drops re-encode byte for byte (sorted keys, integers as integers); the
+    // relay's "type" (every per-effect line), "raw" (effect) and "loops" on stop are not kept yet
+    let lines: Vec<String> = samples("real-dcs-ffb.txt")
+        .iter()
+        .flat_map(|d| String::from_utf8(d.clone()).unwrap().lines().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    let same: Vec<&String> =
+        lines.iter().filter(|l| encode(&decode_packet(l.as_bytes())[0]).as_slice() == l.as_bytes()).collect();
+    assert_eq!(same.len(), 6, "{same:?}"); // reset, stopall, gain and the three "new" lines
 }
 
 /// The real sim object TrimExport.lua sent (agent.log), as the agent forwards it with "src":"dcs".

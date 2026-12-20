@@ -56,7 +56,8 @@ How it runs:
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
   `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbOp)`.
   One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines). `FfbOp` ignores the relay's
-  extra `"type"`/`"raw"` keys, as DCSForce.swift does. JSON output keeps key order (serde_json `preserve_order`).
+  extra `"type"`/`"raw"` keys, as DCSForce.swift does. JSON output has sorted keys, like the agent's serde_json (no `preserve_order`: cargo would unify it into every
+  crate that depends on trim-proto).
 
 ### trim-feel (the heart; pure functions, deterministic)
 ```rust
