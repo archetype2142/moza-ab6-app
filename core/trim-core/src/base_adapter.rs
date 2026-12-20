@@ -36,6 +36,18 @@ impl BaseDevice {
         d
     }
 
+    /// Over a Base that's already open, with no thread of its own (tests).
+    #[cfg(test)]
+    pub(crate) fn over(b: Base) -> Arc<BaseDevice> {
+        Arc::new(BaseDevice {
+            base: Mutex::new(Some(Arc::new(b))),
+            latest: Mutex::new(StickState::default()),
+            connected: AtomicBool::new(true),
+            strength: Mutex::new(0.35),
+            stop: AtomicBool::new(false),
+        })
+    }
+
     fn run(&self) {
         while !self.stop.load(Ordering::SeqCst) {
             let Some(b) = self.base() else {
@@ -272,6 +284,47 @@ impl Device for BaseDevice {
         }
         if let Some(b) = self.base() {
             let _ = b.grip_twist_calibration(start);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trim_base::fake::FakeBase;
+
+    /// trim-core's BaseParam and trim-base's are two enums with the same cases: every one of trim-core's must map to
+    /// the same case, with the same range (f418745: the real base panicked on a key mismatch the fake never hit).
+    #[test]
+    fn every_base_param_maps_to_trim_base() {
+        let mut seen = std::collections::HashSet::new();
+        for p in BaseParam::ALL {
+            let b = param(p);
+            assert_eq!(format!("{p:?}"), format!("{b:?}"));
+            assert_eq!(p.range(), b.range(), "{p:?}");
+            assert!(seen.insert(format!("{b:?}")), "two map to {b:?}");
+        }
+        assert_eq!(seen.len(), trim_base::BaseParam::ALL.len());
+    }
+
+    /// And through a whole Base (trim-base's fake): every documented setting reads and writes; the undocumented
+    /// ones are refused, never a panic.
+    #[test]
+    fn every_base_param_goes_through_the_device() {
+        let fake = FakeBase::new();
+        fake.base.open_settings().unwrap();
+        let d = BaseDevice::over(fake.base);
+        for p in BaseParam::ALL {
+            let documented = trim_base::BaseParam::documented_all().any(|b| format!("{b:?}") == format!("{p:?}"));
+            if p == BaseParam::ForceGate {
+                assert!(d.set(p, 1) && d.set(p, 0), "the gate");
+                continue;
+            }
+            let (lo, hi) = p.range();
+            assert_eq!(d.set(p, (lo + hi) / 2), documented, "{p:?}");
+            if documented {
+                assert_eq!(d.get(p), Some((lo + hi) / 2), "{p:?}");
+            }
         }
     }
 }

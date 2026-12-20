@@ -49,6 +49,8 @@ enum ButtonAction: Codable, Hashable {
     case key(KeyCombo)
     case mouse(MouseAction)
     case macro([MacroStep])
+    /// A sim event (MSFS, through PC Viewer), sent on each press: the autopilot panel, gear, flaps, lights.
+    case sim(String, Int)
 
     var kind: ActionKind {
         switch self {
@@ -56,6 +58,7 @@ enum ButtonAction: Codable, Hashable {
         case .key: .key
         case .mouse: .mouse
         case .macro: .macro
+        case .sim: .sim
         }
     }
 
@@ -66,12 +69,13 @@ enum ButtonAction: Codable, Hashable {
         case .mouse(let m): m.title
         case .macro(let steps):
             steps.isEmpty ? "Empty macro" : steps.map(\.key.display).joined(separator: " · ")
+        case .sim(let e, let v): v == 0 ? e : "\(e) \(v)"
         }
     }
 }
 
 enum ActionKind: String, CaseIterable, Identifiable {
-    case joystick, key, mouse, macro
+    case joystick, key, mouse, macro, sim
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -79,6 +83,7 @@ enum ActionKind: String, CaseIterable, Identifiable {
         case .key: "Key"
         case .mouse: "Mouse"
         case .macro: "Macro"
+        case .sim: "Sim"
         }
     }
 }

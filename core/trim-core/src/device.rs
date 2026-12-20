@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// The force channel's state, for the log.
+/// The force channel's state, for the log and the screens (`Snapshot.ffb`, sampled once a second).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct FfbStatus {
     pub enabled: bool,
     pub streaming: bool,

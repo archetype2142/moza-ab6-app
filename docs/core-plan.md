@@ -140,6 +140,11 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
   - `Command::SetRecording { on }` and `Snapshot.recording`: the flight recorder, now in trim-core (recorder.rs):
     the same JSONL as Model+Record.swift (`cfg`, `sim`, `ffb`, `tick`; FORMAT.md §1) to `<log dir>/recordings`, one
     tick per feel tick. `cfg` also carries `feelSim`, `apMovesStick` and `connected` (trim-replay's wish list).
+  - `mac_defaults()`: the settings as the Swift-only app's UserDefaults keys; the Mac app writes them back a second
+    after each change (never in the fake-base copy), so a TRIM_CORE=0 build starts from today's settings. Sim-event
+    bindings are left out (that app has none). `tools/check-mac-export.swift` decodes it with that app's own types.
+  - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
+    lib.rs on every platform; `msfs::EVENTS` still works).
   - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.
   - Inside: `device::Device` is the seam to trim-base (`BaseDevice`) and to `FakeDevice` (tests, fake base).
 

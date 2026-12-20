@@ -197,6 +197,12 @@ impl Core {
         self.inner.command(c);
     }
 
+    /// The settings as the Swift-only Mac app's UserDefaults keys (one JSON object; Data values as JSON text), for the
+    /// Mac app to write back, so a Swift-only build started later sees today's settings.
+    pub fn mac_defaults(&self) -> String {
+        settings::export_mac(&self.inner.lock().settings).to_string()
+    }
+
     /// Stops the loop and all force, and saves.
     pub fn shutdown(&self) {
         self.inner.stop_effects();
@@ -235,6 +241,7 @@ impl Core {
             rows_linked: st.rows_linked,
             fly_sound: st.fly_sound,
             teach_order: teach::teach_order(),
+            sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),
         }
     }
@@ -284,6 +291,7 @@ impl Core {
             force_on: s.force_on,
             force_halted: s.halted(),
             handed_over: s.handed_over,
+            ffb: s.ffb.clone(),
             recording: s.recorder.as_ref().map(|r| r.file.display().to_string()),
             force_error: s.force_error.clone(),
             force_x: s.force_now[0],

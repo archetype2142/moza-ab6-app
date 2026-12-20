@@ -252,6 +252,7 @@ struct HUDFrame {
         if !model.connected { forceNote = "no stick" }
         else if model.forceHalted { forceNote = "force stopped" }
         else if !model.forceOn { forceNote = "force off" }
+        else if model.ffbFailures > 0 { forceNote = "base refused \(model.ffbFailures)" }
         else if model.forceError != nil { forceNote = "base refused" }
         else { forceNote = String(format: "force %.0f%%", simd_length(model.forceNow) * model.feel.strength * 100) }
         stick = sim.stick; force = model.forceNow; ghost = sim.ghostTarget

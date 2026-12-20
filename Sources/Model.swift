@@ -71,6 +71,9 @@ final class AppModel {
     @ObservationIgnored var forceNow = SIMD2<Double>(0, 0)
     var shakeGuard = false
     var forceError: String?
+    /// Stream reports the base refused, and sent, since the force channel opened (trim-core's ffb counters).
+    var ffbFailures: UInt64 = 0
+    var ffbSends: UInt64 = 0
     /// Live sim data is driving the stick (no demo flying).
     var liveNow = false
     /// The flight recording trim-core is writing ("Record this flight"), nil when off.
@@ -130,6 +133,8 @@ final class AppModel {
     var rowEffects: [RowEffect?] = [nil, nil]
     var rowBrightness: [Int?] = [nil, nil]
     var rowsLinked = true
+    /// The sim events a button can send (trim-core's list).
+    var simEvents: [String] = []
     var keyPressLights: [Int: KeyPressLight] = [:]
     var keyToggled: Set<Int> = []
     var lightNote: String?

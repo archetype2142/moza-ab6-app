@@ -81,6 +81,41 @@ final class CoreBridge {
     func shutdown() {
         timer?.invalidate()
         core.shutdown()
+        if defaultsWrite != nil { writeMacDefaults() }
+    }
+
+    // MARK: - settings back to UserDefaults
+
+    private var defaultsWrite: DispatchWorkItem?
+
+    /// A second after the settings last changed, they go back to the Swift-only app's UserDefaults keys too.
+    private func scheduleDefaultsWrite() {
+        guard !fake else { return }
+        defaultsWrite?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.writeMacDefaults() }
+        defaultsWrite = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+
+    /// The core's settings, written in the shapes the Swift-only app reads (trim-core settings::export_mac), so a
+    /// TRIM_CORE=0 build, or a rollback to it, starts from today's settings. Never in the fake-base test copy: it
+    /// shares the installed Trim's UserDefaults.
+    private func writeMacDefaults() {
+        defaultsWrite = nil
+        guard !fake, let data = core.macDefaults().data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let d = UserDefaults.standard
+        for k in ["trim.v1", "trim.aircraftFeel", "trim.travel"] {
+            if let s = o[k] as? String { d.set(Data(s.utf8), forKey: k) }
+        }
+        if let s = o["trim.aircraft"] as? String { d.set(s, forKey: "trim.aircraft") }
+        for k in ["trim.feelSim", "trim.sendStick", "trim.apMovesStick", "trim.leversToSim", "trim.reverseSlider",
+                  "trim.reverseDial", "trim.flySound"] {
+            if let b = o[k] as? Bool { d.set(b, forKey: k) }
+        }
+        if let n = o["trim.simAPButton"] as? Int { d.set(n, forKey: "trim.simAPButton") }
+        if let x = o["twistDeadzone"] as? Double { d.set(x, forKey: "twistDeadzone") }
+        if let b = o["trim.baseOriginal"] as? [String: Int], !b.isEmpty { d.set(b, forKey: "trim.baseOriginal") }
     }
 
     // MARK: - snapshot → AppModel
@@ -89,6 +124,7 @@ final class CoreBridge {
         if s.configRev != configRev {
             configRev = s.configRev
             apply(core.config(), to: m)
+            scheduleDefaultsWrite()
         }
         m.applying = true
         defer { m.applying = false }
@@ -120,6 +156,8 @@ final class CoreBridge {
         m.update(\.forceOn, s.forceOn)
         m.update(\.forceHaltedNow, s.forceHalted)
         m.update(\.forceError, s.forceError)
+        m.update(\.ffbFailures, s.ffb.failures)
+        m.update(\.ffbSends, s.ffb.sends)
         m.forceNow = SIMD2(s.forceX, s.forceY)
         m.update(\.shakeGuard, s.shakeGuard)
         m.update(\.liveNow, s.liveNow)
@@ -176,6 +214,7 @@ final class CoreBridge {
         m.update(\.travel, TravelLimits(left: c.travel.left, right: c.travel.right, forward: c.travel.forward, back: c.travel.back))
         m.update(\.keyPressLights, Dictionary(uniqueKeysWithValues: c.keyPressLights.map { (Int($0.key), KeyPressLight($0.value)) }))
         m.update(\.rowsLinked, c.rowsLinked)
+        m.update(\.simEvents, c.simEvents)
         m.simLink.setAutopilotButton(c.simApButton.map(Int.init))
         m.flight.syncSound(c.flySound)
     }
@@ -292,8 +331,7 @@ extension ButtonAction {
         case .macro(let steps):
             self = .macro(steps.map { MacroStep(id: UUID(uuidString: $0.id) ?? UUID(), key: KeyCombo($0.key),
                                                  holdMS: Int($0.holdMs), gapMS: Int($0.gapMs)) })
-        // a sim event bound on Trim for Windows: shown as a plain joystick button here
-        case .sim: self = .joystick
+        case .sim(let e, let v): self = .sim(e, Int(v))
         }
     }
     var core: TrimCore.Action {
@@ -304,6 +342,7 @@ extension ButtonAction {
         case .macro(let steps):
             .macro(steps: steps.map { TrimCore.MacroStep(id: $0.id.uuidString, key: $0.key.core,
                                                          holdMs: UInt32(max(0, $0.holdMS)), gapMs: UInt32(max(0, $0.gapMS))) })
+        case .sim(let e, let v): .sim(event: e, value: Int64(v))
         }
     }
 }

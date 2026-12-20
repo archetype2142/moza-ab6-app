@@ -10,6 +10,32 @@ pub mod dcs;
 pub mod msfs;
 
 use std::sync::Mutex;
+
+/// Sim events Trim may send (the Mac through PC Viewer, Windows to SimConnect directly) (`{"t":"se","e":NAME,"v":n}` on the input channels, viewer_win.rs): the autopilot
+/// panel, gear, flaps, brakes, lights, pause. Anything else is refused.
+pub const EVENTS: &[&str] = &[
+    "AP_MASTER", "AP_HDG_HOLD", "AP_ALT_HOLD", "AP_VS_HOLD", "AP_NAV1_HOLD", "AP_APR_HOLD", "FLIGHT_LEVEL_CHANGE",
+    "AP_PANEL_SPEED_HOLD", "YAW_DAMPER_TOGGLE", "HEADING_BUG_INC", "HEADING_BUG_DEC", "HEADING_BUG_SET",
+    "AP_ALT_VAR_INC", "AP_ALT_VAR_DEC", "AP_ALT_VAR_SET_ENGLISH", "AP_VS_VAR_INC", "AP_VS_VAR_DEC",
+    "AP_VS_VAR_SET_ENGLISH", "AP_SPD_VAR_INC", "AP_SPD_VAR_DEC", "GEAR_TOGGLE", "FLAPS_INCR", "FLAPS_DECR",
+    "PARKING_BRAKES", "TOGGLE_NAV_LIGHTS", "TOGGLE_BEACON_LIGHTS", "STROBES_TOGGLE", "LANDING_LIGHTS_TOGGLE",
+    "TOGGLE_TAXI_LIGHTS", "PAUSE_TOGGLE", "ELEV_TRIM_UP", "ELEV_TRIM_DN", "COM_STBY_RADIO_SWAP", "NAV1_RADIO_SWAP",
+    // the Mac's start-up panel (the _SET forms take a value, for aircraft that ignore the toggles)
+    "TOGGLE_MASTER_BATTERY", "TOGGLE_MASTER_ALTERNATOR", "TOGGLE_AVIONICS_MASTER", "TOGGLE_ELECT_FUEL_PUMP",
+    "MAGNETO_OFF", "MAGNETO_RIGHT", "MAGNETO_LEFT", "MAGNETO_BOTH", "MAGNETO_START",
+    "MIXTURE_RICH", "MIXTURE_LEAN", "MIXTURE_INCR", "MIXTURE_DECR", "FUEL_SELECTOR_ALL",
+    "PITOT_HEAT_TOGGLE", "ENGINE_AUTO_START", "ENGINE_AUTO_SHUTDOWN",
+    "MASTER_BATTERY_SET", "ALTERNATOR_SET", "AVIONICS_MASTER_SET", "PITOT_HEAT_SET", "MIXTURE_SET",
+    // fuel pump candidates (TOGGLE_ELECT_FUEL_PUMP did nothing in the MSFS 2024 C172 G1000); FUELSYSTEM_PUMP_TOGGLE
+    // takes the pump's index as its value
+    "FUEL_PUMP", "TOGGLE_ELECT_FUEL_PUMP1", "ELECT_FUEL_PUMP1_SET", "FUELSYSTEM_PUMP_TOGGLE",
+    // the base's levers sent straight to the sim (0..16383; the AXIS_ forms take -16383..16383)
+    "THROTTLE_SET", "THROTTLE1_SET", "AXIS_THROTTLE_SET", "MIXTURE1_SET", "AXIS_MIXTURE_SET",
+    // the EFB: set the altimeter to the local pressure
+    "BAROMETRIC",
+    // the EFB's airport frequencies into COM1 standby (Hz)
+    "COM_STBY_RADIO_SET_HZ",
+];
 use trim_proto::{Message, SimEvent};
 
 /// A sim source on this machine.

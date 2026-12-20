@@ -7,6 +7,7 @@ extension ActionKind {
         case .key: Theme.stripKey
         case .mouse: Theme.stripMouse
         case .macro: Theme.stripMacro
+        case .sim: Theme.stripSim
         }
     }
 }

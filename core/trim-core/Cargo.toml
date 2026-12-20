@@ -34,3 +34,4 @@ required-features = ["bindgen"]
 
 [dev-dependencies]
 trim-replay = { path = "../trim-replay" }
+trim-base = { workspace = true, features = ["fake"] }

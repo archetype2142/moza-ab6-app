@@ -391,3 +391,95 @@ pub fn windows_action(a: &Value) -> Option<Action> {
         _ => return None,
     })
 }
+
+// ---- back to the Mac app's UserDefaults ---------------------------------------------------------------------
+
+/// Trim's modifier bits → CGEventFlags bits.
+pub fn mods_to_cg(m: u8) -> u64 {
+    let mut f = 0;
+    if m & MOD_CTRL != 0 { f |= 0x40000; }
+    if m & MOD_ALT != 0 { f |= 0x80000; }
+    if m & MOD_SHIFT != 0 { f |= 0x20000; }
+    if m & MOD_CMD != 0 { f |= 0x100000; }
+    f
+}
+
+/// Swift decodes `UUID` fields strictly: an id that isn't one gets a fresh one (decoding would fail otherwise, and
+/// with it every setting in trim.v1).
+fn uuid_or_new(id: &str) -> String {
+    let parts: Vec<&str> = id.split('-').collect();
+    let ok = parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts.iter().all(|p| p.chars().all(|c| c.is_ascii_hexdigit()));
+    if ok { id.to_uppercase() } else { new_id().to_uppercase() }
+}
+
+fn mac_combo_json(k: &KeyCombo) -> Value {
+    serde_json::json!({"keyCode": k.code, "modifiers": mods_to_cg(k.mods), "label": k.label})
+}
+
+/// Swift's synthesized Codable for `ButtonAction`. The Swift-only app has no sim-event case: those are left out
+/// (it shows the button as a plain joystick button, which is what it would do anyway).
+fn mac_action_json(a: &Action) -> Option<Value> {
+    use serde_json::json;
+    Some(match a {
+        Action::Joystick => json!({"joystick": {}}),
+        Action::Key { combo } => json!({"key": {"_0": mac_combo_json(combo)}}),
+        Action::Mouse { action } => {
+            let m = match action {
+                MouseAction::Left => "left",
+                MouseAction::Right => "right",
+                MouseAction::Middle => "middle",
+                MouseAction::ScrollUp => "scrollUp",
+                MouseAction::ScrollDown => "scrollDown",
+            };
+            json!({"mouse": {"_0": m}})
+        }
+        Action::Macro { steps } => json!({"macro": {"_0": steps.iter().map(|s| json!({
+            "id": uuid_or_new(&s.id), "key": mac_combo_json(&s.key), "holdMS": s.hold_ms, "gapMS": s.gap_ms,
+        })).collect::<Vec<_>>()}}),
+        Action::Sim { .. } => return None,
+    })
+}
+
+fn string_keys<T: serde::Serialize>(m: &HashMap<u32, T>) -> Value {
+    Value::Object(m.iter().map(|(k, v)| (k.to_string(), serde_json::to_value(v).unwrap_or(Value::Null))).collect())
+}
+
+/// The settings as the Swift-only Mac app's UserDefaults keys (`MAC_KEYS`), in the shape `import_mac` reads (Data
+/// values as their JSON text). The Mac app writes them back after each change, so a `TRIM_CORE=0` build (or a
+/// rollback to it) starts from today's settings.
+pub fn export_mac(s: &Settings) -> Value {
+    use serde_json::json;
+    let lights: HashMap<u32, &KeyPressLight> = s.key_press_lights.iter().map(|(k, v)| (*k as u32, v)).collect();
+    let v1 = json!({
+        "buttonNames": string_keys(&s.button_names),
+        "axisNames": string_keys(&s.axis_names),
+        "feel": s.feel,
+        "profiles": s.profiles.iter().map(|p| json!({
+            "id": uuid_or_new(&p.id),
+            "name": p.name,
+            "apps": p.apps,
+            "appNames": p.app_names,
+            "bindings": Value::Object(p.bindings.iter().filter_map(|(k, a)| Some((k.to_string(), mac_action_json(a)?))).collect()),
+        })).collect::<Vec<_>>(),
+        "knownButtons": s.known_buttons,
+        "inputMap": s.input_map,
+        "keyPressLights": string_keys(&lights),
+        "rowsLinked": s.rows_linked,
+    });
+    json!({
+        "trim.v1": v1.to_string(),
+        "trim.aircraftFeel": serde_json::to_string(&s.tuned).unwrap_or_else(|_| "{}".into()),
+        "trim.aircraft": s.aircraft,
+        "trim.feelSim": s.feel_sim,
+        "trim.sendStick": s.send_stick,
+        "trim.apMovesStick": s.ap_moves_stick,
+        "trim.leversToSim": s.levers_to_sim,
+        "trim.reverseSlider": s.reverse_slider,
+        "trim.reverseDial": s.reverse_dial,
+        "trim.flySound": s.fly_sound,
+        "trim.simAPButton": s.sim_ap_button.unwrap_or(0),
+        "twistDeadzone": s.twist_deadzone,
+        "trim.travel": serde_json::to_string(&s.travel).unwrap_or_else(|_| "{}".into()),
+        "trim.baseOriginal": s.base_original,
+    })
+}
