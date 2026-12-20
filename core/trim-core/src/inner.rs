@@ -279,7 +279,7 @@ impl Inner {
                 }
             }
             Command::SetGrip { part, light } => self.set_grip(part, light),
-            Command::SimEvent { name, value } => self.send(Message::Event(SimEvent { name, value })),
+            Command::SimEvent { name, value } => self.send(Message::Event(SimEvent::new(name, value))),
         }
     }
 

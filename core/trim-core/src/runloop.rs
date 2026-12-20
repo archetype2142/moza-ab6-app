@@ -168,7 +168,7 @@ impl Loop {
                         let _ = tx.send(steps);
                     }
                 }
-                Output::Sim { event, value } => me.send(Message::Event(SimEvent { name: event, value })),
+                Output::Sim { event, value } => me.send(Message::Event(SimEvent::new(event, value))),
             }
         }
     }
@@ -306,7 +306,7 @@ impl Loop {
             let moved = self.lever_sent[i].is_none_or(|(last, _)| (last - v).abs() > 60 || (v != last && (v == 0 || v == 16383)));
             if moved && now - self.lever_sent[i].map_or(f64::NEG_INFINITY, |l| l.1) >= 0.04 {
                 self.lever_sent[i] = Some((v, now));
-                me.send(Message::Event(SimEvent { name: event.into(), value: v }));
+                me.send(Message::Event(SimEvent::new(event, v)));
             }
         }
     }

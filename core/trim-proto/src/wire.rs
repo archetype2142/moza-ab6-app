@@ -81,7 +81,8 @@ impl<'a> R<'a> {
 // ---------------------------------------------------------------------------------------------------------------
 // writing helpers
 
-/// A whole number goes out as an integer (`-4200`, not `-4200.0`), like the PC's own packets.
+/// FFB numbers: a whole number goes out as an integer (`-4200`, not `-4200.0`), as the agent's ffb_win.rs writes
+/// them (they are integers there).
 fn num(x: f64) -> Value {
     if x.is_finite() && x.fract() == 0.0 && x.abs() < 9.0e15 {
         Value::from(x as i64)
@@ -102,7 +103,7 @@ impl W {
     /// A plain number: left out when it reads back the same missing (`dflt`), or isn't finite.
     fn n(&mut self, k: &str, x: f64, dflt: f64) {
         if x.is_finite() && x != dflt {
-            self.put(k, num(x));
+            self.put(k, Value::from(x));
         }
     }
     fn i(&mut self, k: &str, x: i64) {
@@ -117,7 +118,7 @@ impl W {
     }
     fn o(&mut self, k: &str, x: Option<f64>) {
         if let Some(x) = x.filter(|x| x.is_finite()) {
-            self.put(k, num(x));
+            self.put(k, Value::from(x));
         }
     }
     fn oi(&mut self, k: &str, x: Option<i64>) {
@@ -135,6 +136,80 @@ impl W {
             self.put(k, Value::from(x));
         }
     }
+}
+
+/// The object to write for a message decoded from (or carrying) `extra`:
+/// - `extra` itself while it still decodes to the message (`same`): decode → encode gives back the same bytes;
+/// - otherwise the typed encoding, plus `extra`'s keys the message doesn't model (`owned` false), plus, key by key,
+///   `extra`'s received form of a modelled key wherever putting it back still decodes the same.
+fn merge(extra: &Map<String, Value>, typed: Map<String, Value>, owned: &dyn Fn(&str) -> bool,
+         same: &dyn Fn(&Map<String, Value>) -> bool) -> Map<String, Value> {
+    if extra.is_empty() {
+        return typed;
+    }
+    if same(extra) {
+        return extra.clone();
+    }
+    let mut out = typed;
+    for (k, v) in extra {
+        if !owned(k) && !out.contains_key(k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    for (k, v) in extra {
+        if owned(k) && out.get(k) != Some(v) {
+            let mut t = out.clone();
+            t.insert(k.clone(), v.clone());
+            if same(&t) {
+                out = t;
+            }
+        }
+    }
+    out
+}
+
+fn src_name(s: Source) -> &'static str {
+    match s {
+        Source::Msfs => "msfs",
+        Source::Dcs => "dcs",
+    }
+}
+
+/// Every key `sim_from_json` reads.
+const SIM_KEYS: &[&str] = &[
+    "ias", "g", "aoa", "stall_aoa", "stall", "over", "pitch", "bank", "hdg", "vs", "ax", "ay", "az", "gnd", "gear",
+    "gear_pct", "flaps", "rpm", "n1", "thr", "ap", "trim_e", "trim_a", "yoke_x", "yoke_y", "vs0", "vs1", "vc", "vne",
+    "alt", "agl", "gs", "tas", "elev", "ail", "ap_hdg", "ap_alt", "ap_vs", "ap_nav", "ap_apr", "ap_flc", "ap_yd",
+    "ap_hdg_v", "ap_alt_v", "ap_vs_v", "ap_spd_v", "pbrake", "l_nav", "l_bcn", "l_strb", "l_land", "l_taxi",
+    "flap_idx", "flap_n", "fuel", "wind", "wind_dir", "lat", "lon", "hdg_t", "trk", "magvar", "gps_fp", "wp_next",
+    "wp_prev", "wp_next_lat", "wp_next_lon", "wp_prev_lat", "wp_prev_lon", "wp_dist", "wp_brg", "wp_ete",
+    "dest_ete", "xtk", "com1", "com1_sb", "nav1", "nav1_sb", "xpdr", "ff", "oil_t", "oil_p", "fuel_cap", "title",
+    "atc_id", "eng", "n_eng", "route", "route_v", "plan", "fs_pump1", "bat", "alt_sw", "avionics", "fuel_pump",
+    "mag_l", "mag_r", "starter", "mixture", "pitot", "running", "gear_retract", "eng_type", "volts", "menu", "joy",
+    "flying", "src",
+];
+
+/// The keys each FFB op reads besides `t` and `op` (and `id` on per-effect ops).
+fn ffb_keys(op: &str) -> &'static [&'static str] {
+    match op {
+        "new" => &["type"],
+        "effect" => &["dur", "gain", "dir", "axes", "delay"],
+        "constant" => &["mag"],
+        "ramp" => &["start", "end"],
+        "periodic" => &["mag", "offset", "phase", "period"],
+        "condition" => &["axis", "cp", "pos", "neg", "psat", "nsat", "dead"],
+        "envelope" => &["attack", "attack_ms", "fade", "fade_ms"],
+        "start" | "solo" => &["loops"],
+        "device" => &["cmd"],
+        "gain" => &["gain"],
+        _ => &[],
+    }
+}
+
+fn one(obj: &Map<String, Value>) -> Vec<Message> {
+    let mut out = Vec::new();
+    decode_object(obj, &mut out);
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -156,18 +231,19 @@ pub(crate) fn decode_packet(bytes: &[u8]) -> Vec<Message> {
 
 fn decode_object(obj: &Map<String, Value>, out: &mut Vec<Message>) {
     let r = R(obj);
+    let extra = || Extra(obj.clone());
     match r.s("t") {
         Some("j") => {
             out.push(Message::Stick(stick_from(&r)));
             return;
         }
         Some("se") => {
-            out.push(Message::Event(SimEvent { name: r.string("e"), value: r.oi("v").unwrap_or(0) }));
+            out.push(Message::Event(SimEvent { name: r.string("e"), value: r.oi("v").unwrap_or(0), extra: extra() }));
             return;
         }
         Some("ffb") => {
             if let Some(op) = ffb_from(&r) {
-                out.push(Message::Ffb(op));
+                out.push(Message::Ffb(FfbLine { op, extra: extra() }));
             }
             return;
         }
@@ -183,28 +259,47 @@ fn decode_object(obj: &Map<String, Value>, out: &mut Vec<Message>) {
     if let Some(a) = obj.get("apt").and_then(Value::as_object).and_then(airport_from) {
         out.push(Message::Airport(a));
     }
+    // the rest of the object belongs to the telemetry / status (with "sim"), else to the games
+    let mut top = obj.clone();
+    for k in ["efb", "near", "apt"] {
+        top.remove(k);
+    }
+    let sim = obj.get("sim").and_then(Value::as_object);
     // then SimLink.ingest
     if let Some(list) = obj.get("games").and_then(as_objects) {
+        let gx = if sim.is_some() {
+            let g = top.remove("games").unwrap_or(Value::Null);
+            Map::from_iter([("games".to_string(), g)])
+        } else {
+            top.clone()
+        };
         out.push(Message::Games(GameList {
             games: list.into_iter().filter_map(game_from).collect(),
             session: r.oi("s"),
+            extra: Extra(gx),
         }));
     }
-    let Some(sim) = obj.get("sim").and_then(Value::as_object) else { return };
+    let Some(sim) = sim else { return };
     let rs = R(sim);
     if let Some(st) = rs.s("st") {
-        out.push(Message::HostStatus(HostStatus { text: st.to_string(), joy: rs.s("joy").map(str::to_string) }));
+        out.push(Message::HostStatus(HostStatus {
+            text: st.to_string(),
+            joy: rs.s("joy").map(str::to_string),
+            extra: Extra(top),
+        }));
         return;
     }
     out.push(Message::Telemetry(Telemetry {
         session: r.oi("s"),
         seq: r.oi("n").unwrap_or(0),
         sim: sim_from_json(sim, r.s("src")),
+        extra: Extra(top),
     }));
 }
 
-pub(crate) fn encode(m: &Message) -> Vec<u8> {
-    let v = match m {
+/// The JSON object for one message.
+fn object(m: &Message) -> Map<String, Value> {
+    match m {
         Message::Telemetry(t) => {
             let mut w = W::new();
             w.put("sim", Value::Object(sim_to_json(&t.sim)));
@@ -213,7 +308,8 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
             if t.sim.source == Source::Dcs {
                 w.put("src", Value::from("dcs"));
             }
-            w.0
+            let me = Message::Telemetry(t.clone());
+            merge(&t.extra, w.0, &|k| matches!(k, "sim" | "n" | "s" | "src"), &|o| one(o) == [me.clone()])
         }
         Message::HostStatus(h) => {
             let mut s = W::new();
@@ -221,15 +317,23 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
             if let Some(j) = &h.joy {
                 s.put("joy", Value::from(j.as_str()));
             }
+            let empty = Map::new();
+            let old = h.extra.get("sim").and_then(Value::as_object).unwrap_or(&empty);
+            let st = merge(old, s.0, &|k| matches!(k, "st" | "joy"), &|o| {
+                let r = R(o);
+                r.s("st") == Some(h.text.as_str()) && r.s("joy") == h.joy.as_deref()
+            });
             let mut w = W::new();
-            w.put("sim", Value::Object(s.0));
-            w.0
+            w.put("sim", Value::Object(st));
+            let me = Message::HostStatus(h.clone());
+            merge(&h.extra, w.0, &|k| k == "sim", &|o| one(o) == [me.clone()])
         }
         Message::Games(g) => {
             let mut w = W::new();
             w.put("games", Value::Array(g.games.iter().map(game_to).collect()));
             w.oi("s", g.session);
-            w.0
+            let me = Message::Games(g.clone());
+            merge(&g.extra, w.0, &|k| matches!(k, "games" | "s"), &|o| one(o) == [me.clone()])
         }
         Message::Efb(e) => {
             let mut w = W::new();
@@ -243,7 +347,7 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
         }
         Message::Airport(a) => {
             let mut w = W::new();
-            w.put("apt", airport_to(a));
+            w.put("apt", Value::Object(airport_to(a)));
             w.0
         }
         Message::Stick(f) => {
@@ -259,11 +363,62 @@ pub(crate) fn encode(m: &Message) -> Vec<u8> {
             w.put("t", Value::from("se"));
             w.put("e", Value::from(e.name.as_str()));
             w.put("v", Value::from(e.value));
-            w.0
+            let me = Message::Event(e.clone());
+            merge(&e.extra, w.0, &|k| matches!(k, "t" | "e" | "v"), &|o| one(o) == [me.clone()])
         }
-        Message::Ffb(op) => ffb_to(op),
+        Message::Ffb(l) => {
+            let name = ffb_name(&l.op);
+            let has_id = l.op.id().is_some();
+            merge(
+                &l.extra,
+                ffb_to(&l.op),
+                &|k| k == "t" || k == "op" || (k == "id" && has_id) || ffb_keys(name).contains(&k),
+                &|o| R(o).s("t") == Some("ffb") && ffb_from(&R(o)).as_ref() == Some(&l.op),
+            )
+        }
+    }
+}
+
+pub(crate) fn encode(m: &Message) -> Vec<u8> {
+    serde_json::to_vec(&Value::Object(object(m))).unwrap_or_default()
+}
+
+/// Messages that travel as (part of) one 47615 object; the rest are one line each.
+fn shares_object(m: &Message) -> bool {
+    matches!(
+        m,
+        Message::Telemetry(_)
+            | Message::HostStatus(_)
+            | Message::Games(_)
+            | Message::Efb(_)
+            | Message::Nearby(_)
+            | Message::Airport(_)
+    )
+}
+
+pub(crate) fn encode_packet(msgs: &[Message]) -> Vec<u8> {
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Option<Map<String, Value>> = None;
+    let flush = |cur: &mut Option<Map<String, Value>>, lines: &mut Vec<Vec<u8>>| {
+        if let Some(o) = cur.take() {
+            lines.push(serde_json::to_vec(&Value::Object(o)).unwrap_or_default());
+        }
     };
-    serde_json::to_vec(&Value::Object(v)).unwrap_or_default()
+    for m in msgs {
+        if !shares_object(m) {
+            flush(&mut cur, &mut lines);
+            lines.push(encode(m));
+            continue;
+        }
+        let o = object(m);
+        // a key both have (two telemetry packets, say) starts a new object
+        if cur.as_ref().is_some_and(|c| o.keys().any(|k| c.contains_key(k))) {
+            flush(&mut cur, &mut lines);
+        }
+        cur.get_or_insert_with(Map::new).extend(o);
+    }
+    flush(&mut cur, &mut lines);
+    lines.join(&b'\n')
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -427,10 +582,16 @@ pub(crate) fn sim_from_json(d: &Map<String, Value>, src: Option<&str>) -> SimDat
         Some("dcs") => Source::Dcs,
         _ => Source::Msfs,
     };
+    s.extra = Extra(d.clone());
     s
 }
 
 pub(crate) fn sim_to_json(s: &SimData) -> Map<String, Value> {
+    let src = Some(src_name(s.source));
+    merge(&s.extra, sim_typed(s), &|k| SIM_KEYS.contains(&k), &|o| sim_from_json(o, src) == *s)
+}
+
+fn sim_typed(s: &SimData) -> Map<String, Value> {
     let mut w = W::new();
     w.n("ias", s.ias, 0.0);
     w.n("g", s.g, 1.0);
@@ -541,8 +702,8 @@ pub(crate) fn sim_to_json(s: &SimData) -> Map<String, Value> {
             .map(|p| {
                 let mut x = W::new();
                 x.put("id", Value::from(p.id.as_str()));
-                x.put("lat", num(p.lat));
-                x.put("lon", num(p.lon));
+                x.put("lat", Value::from(p.lat));
+                x.put("lon", Value::from(p.lon));
                 x.o("alt", p.alt_ft);
                 x.s("kind", &p.kind);
                 Value::Object(x.0)
@@ -622,28 +783,41 @@ fn efb_from(e: &Map<String, Value>) -> EfbData {
             d.station_names = v;
         }
     }
+    d.extra = Extra(e.clone());
     d
 }
 
 fn efb_to(d: &EfbData) -> Map<String, Value> {
-    let mut m: Map<String, Value> = d.values.iter().map(|(k, &v)| (k.clone(), num(v))).collect();
+    let mut m: Map<String, Value> = d.values.iter().map(|(k, &v)| (k.clone(), Value::from(v))).collect();
     if !d.station_names.is_empty() {
         m.insert("pl_names".into(), Value::from(d.station_names.clone()));
     }
-    m
+    // keys whose value reads as a number are modelled (in `values`); anything else is kept as received
+    let owned = |k: &str| k == "pl_names" || d.values.contains_key(k) || d.extra.get(k).and_then(as_num).is_some();
+    merge(&d.extra, m, &owned, &|o| efb_from(o) == *d)
 }
 
 fn nearby_from(o: &Map<String, Value>) -> Option<EfbNearby> {
     let r = R(o);
     let id = r.s("id").filter(|s| !s.is_empty())?.to_string();
-    Some(EfbNearby { id, lat: r.n("lat"), lon: r.n("lon"), elev_ft: r.n("elev"), dist_nm: r.n("dist"), bearing: r.n("brg") })
+    Some(EfbNearby {
+        id,
+        lat: r.n("lat"),
+        lon: r.n("lon"),
+        elev_ft: r.n("elev"),
+        dist_nm: r.n("dist"),
+        bearing: r.n("brg"),
+        extra: Extra(o.clone()),
+    })
 }
 
 fn nearby_to(n: &EfbNearby) -> Value {
-    serde_json::json!({
-        "id": n.id, "lat": num(n.lat), "lon": num(n.lon), "elev": num(n.elev_ft), "dist": num(n.dist_nm),
-        "brg": num(n.bearing),
-    })
+    let typed = serde_json::json!({
+        "id": n.id, "lat": n.lat, "lon": n.lon, "elev": n.elev_ft, "dist": n.dist_nm, "brg": n.bearing,
+    });
+    let Value::Object(typed) = typed else { unreachable!() };
+    let owned = |k: &str| matches!(k, "id" | "lat" | "lon" | "elev" | "dist" | "brg");
+    Value::Object(merge(&n.extra, typed, &owned, &|o| nearby_from(o).as_ref() == Some(n)))
 }
 
 fn airport_from(o: &Map<String, Value>) -> Option<EfbAirport> {
@@ -689,18 +863,24 @@ fn airport_from(o: &Map<String, Value>) -> Option<EfbAirport> {
         elev_ft: r.n("elev"),
         runways,
         frequencies,
+        extra: Extra(o.clone()),
     })
 }
 
-fn airport_to(a: &EfbAirport) -> Value {
+fn airport_to(a: &EfbAirport) -> Map<String, Value> {
+    let owned = |k: &str| matches!(k, "icao" | "name" | "lat" | "lon" | "elev" | "runways" | "freqs");
+    merge(&a.extra, airport_typed(a), &owned, &|o| airport_from(o).as_ref() == Some(a))
+}
+
+fn airport_typed(a: &EfbAirport) -> Map<String, Value> {
     let mut w = W::new();
     w.put("icao", Value::from(a.icao.as_str()));
     if let Some(n) = &a.name {
         w.put("name", Value::from(n.as_str()));
     }
-    w.put("lat", num(a.lat));
-    w.put("lon", num(a.lon));
-    w.put("elev", num(a.elev_ft));
+    w.put("lat", Value::from(a.lat));
+    w.put("lon", Value::from(a.lon));
+    w.put("elev", Value::from(a.elev_ft));
     let rw = a
         .runways
         .iter()
@@ -709,9 +889,9 @@ fn airport_to(a: &EfbAirport) -> Value {
             x.o("lat", r.lat);
             x.o("lon", r.lon);
             x.o("elev", r.elev_ft);
-            x.put("hdg", num(r.heading));
-            x.put("len_ft", num(r.len_ft));
-            x.put("wid_ft", num(r.width_ft));
+            x.put("hdg", Value::from(r.heading));
+            x.put("len_ft", Value::from(r.len_ft));
+            x.put("wid_ft", Value::from(r.width_ft));
             x.put("p_num", Value::from(r.p_num));
             x.put("p_des", Value::from(r.p_des));
             x.put("s_num", Value::from(r.s_num));
@@ -727,7 +907,7 @@ fn airport_to(a: &EfbAirport) -> Value {
         .map(|f| serde_json::json!({"type": f.kind, "hz": f.hz, "name": f.name}))
         .collect();
     w.put("freqs", Value::Array(fr));
-    Value::Object(w.0)
+    w.0
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -801,10 +981,8 @@ fn ffb_from(r: &R) -> Option<FfbOp> {
     })
 }
 
-fn ffb_to(op: &FfbOp) -> Map<String, Value> {
-    let mut w = W::new();
-    w.put("t", Value::from("ffb"));
-    let name = match op {
+fn ffb_name(op: &FfbOp) -> &str {
+    match op {
         FfbOp::New { .. } => "new",
         FfbOp::Effect { .. } => "effect",
         FfbOp::Constant { .. } => "constant",
@@ -820,7 +998,13 @@ fn ffb_to(op: &FfbOp) -> Map<String, Value> {
         FfbOp::Gain(_) => "gain",
         FfbOp::Heartbeat => "hb",
         FfbOp::Unknown(s) => s.as_str(),
-    };
+    }
+}
+
+fn ffb_to(op: &FfbOp) -> Map<String, Value> {
+    let mut w = W::new();
+    w.put("t", Value::from("ffb"));
+    let name = ffb_name(op);
     w.put("op", Value::from(name));
     if let Some(id) = op.id() {
         w.put("id", Value::from(id));
