@@ -73,6 +73,14 @@ final class AppModel {
     var forceError: String?
     /// Live sim data is driving the stick (no demo flying).
     var liveNow = false
+    /// The flight recording trim-core is writing ("Record this flight"), nil when off.
+    var recordingFile: String?
+    var recording: Bool { recordingFile != nil }
+    /// Where the recordings go (the core's log folder).
+    var recordingsFolder: URL { bridge.logDir.appendingPathComponent("recordings", isDirectory: true) }
+    /// Saves the flight data and every force Trim sends (trim-replay's format), for checking the core against it.
+    func startRecording() { bridge.send(.setRecording(on: true)) }
+    func stopRecording() { bridge.send(.setRecording(on: false)) }
     /// The sim's autopilot has the stick.
     var apFlying = false
     var dcsActive = false

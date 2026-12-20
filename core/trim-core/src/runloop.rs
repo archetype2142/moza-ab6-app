@@ -55,13 +55,13 @@ pub fn run(me: Arc<Inner>, link: Option<Box<dyn Link>>) {
         std::thread::sleep(Duration::from_millis(1));
         // a bug in a step never leaves force running: stop it, drop the link (the likely culprit), carry on
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.step())).is_err() {
-            l.me.device.stop_all();
+            l.me.stop_effects();
             l.me.lock().force_on = false;
             l.link = None;
             crate::log("loop: a step panicked; force stopped, link dropped");
         }
     }
-    l.me.device.stop_all();
+    l.me.stop_effects();
 }
 
 impl Loop {
@@ -192,13 +192,19 @@ impl Loop {
         }
         let me = self.me.clone();
         let mut s = me.lock();
+        if let Some(r) = s.recorder.as_mut() {
+            let t = crate::recorder::apple_now();
+            for m in &msgs {
+                r.message(t, m);
+            }
+        }
         for m in msgs {
             match m {
                 Message::Telemetry(t) => {
                     let d = t.sim;
                     if !d.title.is_empty() {
                         let st = &mut *s;
-                        if st.aircraft.title(&mut st.settings, &d.title, d.engine_type) {
+                        if st.aircraft.title(&mut st.settings, &d.title, d.engine_type, now) {
                             crate::log(&format!("profile: {} (from the aircraft)", aircraft::find(&st.settings.aircraft).name));
                             st.changed();
                         }
@@ -361,6 +367,9 @@ impl Loop {
                 notes_seq: seq,
             };
             s.feel_raw = out.status.clone();
+            if s.recorder.is_some() {
+                record_tick(&mut s, &input, &out);
+            }
             want_force &= !s.force_on && !s.halted() && s.connected;
             s.connected.then(|| frame_of(&s.stick, s.ap_flying))
         };
@@ -395,6 +404,9 @@ impl Loop {
 
     fn second(&mut self, now: f64) {
         let me = self.me.clone();
+        if let Some(r) = me.lock().recorder.as_mut() {
+            r.flush();
+        }
         let reports = me.device.take_report_count();
         let ffb = me.device.ffb_status();
         let log = {
@@ -437,4 +449,30 @@ fn frame_of(s: &StickState, centre_xy: bool) -> StickFrame {
         buttons: [b as u32, (b >> 32) as u32, (b >> 64) as u32, (b >> 96) as u32],
         hat: s.hat.map_or(-1, |h| h as i32),
     }
+}
+
+/// One tick to the flight recording (and the settings line when they changed); stops it past 15 minutes.
+fn record_tick(s: &mut crate::state::State, i: &FeelInput, o: &trim_feel::FeelOutput) {
+    let t = crate::recorder::apple_now();
+    let cfg = serde_json::json!({
+        "feel": s.settings.feel,
+        "simFeel": crate::aircraft::feel_for(&s.settings, &s.settings.aircraft),
+        "aircraft": s.settings.aircraft,
+        "feelSim": i.feel_sim,
+        "apMovesStick": i.ap_moves_stick,
+        "connected": i.connected,
+    });
+    let trimmed = s.trimmed();
+    let Some(r) = s.recorder.as_mut() else { return };
+    if r.expired(t) {
+        crate::log(&format!("record: stopped after 15 minutes ({} lines)", r.lines));
+        s.recorder = None;
+        return;
+    }
+    r.cfg(t, cfg);
+    r.write(&serde_json::json!({
+        "k": "tick", "t": t, "dt": i.dt, "pos": i.stick, "raw": i.stick_raw, "trim": i.trim_point, "trimmed": trimmed,
+        "on": i.force_on, "halted": i.halted, "live": o.status.live_now, "sim": o.sim_force, "dcs": o.dcs,
+        "out": o.stream, "hold": o.hold, "env": o.status.envelope,
+    }));
 }

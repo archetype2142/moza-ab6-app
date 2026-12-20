@@ -117,18 +117,33 @@ pub fn feel_for(s: &Settings, id: &str) -> SimFeel {
     s.tuned.get(id).cloned().unwrap_or_else(|| find(id).feel.clone())
 }
 
+/// How long an aircraft's title and engine type must hold before its profile is picked: during an aircraft switch
+/// MSFS reports the old title with the new aircraft's facts for a moment (the DA62 read engine type 1, jet).
+pub const SETTLE: f64 = 1.0;
+
 /// Which aircraft is in use. The settings hold the id and the tuned feels; this holds the session's part.
 #[derive(Default)]
 pub struct AircraftState {
     /// Picked by hand: stays until the sim loads a different aircraft.
     pub picked: bool,
     last_title: String,
+    /// The title and engine type seen lately, and since when (they must settle before a pick).
+    seen: Option<(String, Option<i64>, f64)>,
 }
 
 impl AircraftState {
-    /// The sim's title (and engine type) as each packet brings it. Returns true when the aircraft changed.
-    pub fn title(&mut self, s: &mut Settings, title: &str, engine_type: Option<i64>) -> bool {
-        if title.is_empty() || title == self.last_title {
+    /// The sim's title (and engine type) as each packet brings it, at `now` (seconds). Returns true when the
+    /// aircraft changed. A new title picks its profile once title and engine type have held for [`SETTLE`].
+    pub fn title(&mut self, s: &mut Settings, title: &str, engine_type: Option<i64>, now: f64) -> bool {
+        if title.is_empty() {
+            return false;
+        }
+        match &self.seen {
+            Some((t, e, _)) if t == title && *e == engine_type => {}
+            _ => self.seen = Some((title.to_string(), engine_type, now)),
+        }
+        let settled = self.seen.as_ref().is_some_and(|(_, _, since)| now - since >= SETTLE);
+        if !settled || title == self.last_title {
             return false;
         }
         self.last_title = title.to_string();
@@ -160,4 +175,21 @@ pub fn reset(s: &mut Settings) {
 
 pub fn is_tuned(s: &Settings) -> bool {
     s.tuned.get(&s.aircraft).is_some_and(|t| *t != find(&s.aircraft).feel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flickering_engine_type_waits_before_the_pick() {
+        let mut s = Settings::default();
+        let mut a = AircraftState::default();
+        // the switch: the new title with a jet's engine type for a moment, then the real one (piston)
+        assert!(!a.title(&mut s, "Some Twin", Some(1), 0.0));
+        assert!(!a.title(&mut s, "Some Twin", Some(0), 0.3));
+        assert!(!a.title(&mut s, "Some Twin", Some(0), 1.2));
+        a.title(&mut s, "Some Twin", Some(0), 1.4);
+        assert_eq!(s.aircraft, matching("Some Twin", Some(0)).id);
+    }
 }

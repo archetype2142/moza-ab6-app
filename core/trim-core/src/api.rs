@@ -130,6 +130,8 @@ record! {
         pub force_halted: bool,
         /// A game drives the base's force itself (DCS on Windows): Trim sends nothing until it's handed back.
         pub handed_over: bool,
+        /// The flight recording being written (its file), if "Record this flight" is on.
+        pub recording: Option<String>,
         pub force_error: Option<String>,
         pub force_x: f64,
         pub force_y: f64,
@@ -283,6 +285,9 @@ pub enum Command {
     /// A game takes the base's force over (true) or gives it back (false): DCS.exe on Windows, which drives the
     /// base through DirectInput. Trim's effects are freed and nothing is sent until it's given back.
     HandOver { to_game: bool },
+    /// "Record this flight": the tick inputs and outputs, packets and DCS lines to `<log dir>/recordings` (trim-replay
+    /// FORMAT.md §1). Stops by itself after 15 minutes.
+    SetRecording { on: bool },
     // ---- the sim ----
     SimEvent { name: String, value: i64 },
 }

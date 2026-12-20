@@ -89,6 +89,8 @@ struct SimSettings: View {
                 SectionLabel(text: "Feel").padding(.top, 24).padding(.bottom, 8)
                 AircraftFeelPicker(model: model).padding(.bottom, 16)
                 feel
+                SectionLabel(text: "Recording").padding(.top, 24).padding(.bottom, 8)
+                recordSection
                 Text("⌘. stops all force at once.")
                     .font(.system(size: 11)).foregroundStyle(Theme.ink4)
                     .padding(.top, 20)
@@ -139,6 +141,26 @@ struct SimSettings: View {
                 .disabled(!model.lightsReady)
                 .help("This base button glows green while the sim's autopilot is on")
             }
+        }
+    }
+
+    private var recordSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { model.recording }, set: { $0 ? model.startRecording() : model.stopRecording() })) {
+                Text("Record this flight").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
+            }
+            .toggleStyle(.switch).controlSize(.small).tint(Theme.live)
+            Text("Saves the flight data and every force Trim sends, so the shared core can be checked against how the stick feels. Stops by itself after 15 minutes. About 5 MB a minute.")
+                .font(.system(size: 11)).foregroundStyle(Theme.ink4)
+                .fixedSize(horizontal: false, vertical: true)
+            if let f = model.recordingFile {
+                Text((f as NSString).lastPathComponent).font(Theme.mono(10.5)).foregroundStyle(Theme.live).lineLimit(1).truncationMode(.middle)
+            }
+            Button("Show recordings in Finder") {
+                try? FileManager.default.createDirectory(at: model.recordingsFolder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(model.recordingsFolder)
+            }
+            .buttonStyle(.link).font(.system(size: 11.5))
         }
     }
 

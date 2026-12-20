@@ -70,6 +70,8 @@ pub struct State {
     pub shake_guard: bool,
     /// DCS drives the base (Command::HandOver).
     pub handed_over: bool,
+    /// "Record this flight" (recorder.rs): written by the loop under this lock.
+    pub recorder: Option<crate::recorder::Recorder>,
     pub demo: Option<crate::api::DemoState>,
     pub feel: crate::api::FeelStatus,
     /// trim-feel's own status, for the force log.
@@ -117,6 +119,7 @@ impl State {
             force_now: [0.0; 2],
             shake_guard: false,
             handed_over: false,
+            recorder: None,
             demo: None,
             feel: Default::default(),
             feel_raw: Default::default(),

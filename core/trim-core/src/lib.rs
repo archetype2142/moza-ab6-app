@@ -16,6 +16,7 @@ pub mod device;
 pub mod forcelog;
 mod inner;
 mod runloop;
+pub mod recorder;
 pub mod settings;
 mod state;
 pub mod teach;
@@ -198,7 +199,7 @@ impl Core {
 
     /// Stops the loop and all force, and saves.
     pub fn shutdown(&self) {
-        self.inner.device.stop_all();
+        self.inner.stop_effects();
         self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.writer.stop();
         self.inner.save_now();
@@ -283,6 +284,7 @@ impl Core {
             force_on: s.force_on,
             force_halted: s.halted(),
             handed_over: s.handed_over,
+            recording: s.recorder.as_ref().map(|r| r.file.display().to_string()),
             force_error: s.force_error.clone(),
             force_x: s.force_now[0],
             force_y: s.force_now[1],

@@ -261,8 +261,52 @@ fn imports_the_windows_settings_and_hands_the_base_to_dcs() {
     core.command(Command::SetForce { on: true });
     assert!(core.snapshot().handed_over);
     assert!(!core.snapshot().force_on);
+    // under DCS: never a Stop All (it would cut DCS's own force), except Stop force itself
+    let stops = || dev.writes().iter().filter(|w| *w == "stop all").count();
+    let before = stops();
+    core.command(Command::StopForce);
+    core.command(Command::SetForce { on: false });
+    assert_eq!(stops(), before);
+    core.command(Command::HaltForce);
+    assert!(stops() > before);
+    core.command(Command::ResumeForce);
     core.command(Command::HandOver { to_game: false });
     core.command(Command::SetForce { on: true });
     assert!(core.snapshot().force_on);
     core.shutdown();
+}
+
+#[test]
+fn records_a_flight_that_trim_replay_reads_and_replays() {
+    let dir = temp("record");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    core.command(Command::SetRecording { on: true });
+    let file = core.snapshot().recording.expect("recording");
+    assert!(file.contains("/logs/recordings/") && file.ends_with("-no-sim.jsonl"), "{file}");
+    let demo = DemoState {
+        speed: 170.0, load: 4.0, aoa: 8.0, stall: 0.0, turb: 0.5, gust_x: 0.1, gust_y: -0.2, jolt_x: 0.0, jolt_y: 0.0,
+        afterburner: false, guns_firing: false, ghost: false, ghost_target: None,
+    };
+    for _ in 0..120 {
+        core.command(Command::DemoForce { demo: Some(demo.clone()) });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    core.command(Command::SetRecording { on: false });
+    assert!(core.snapshot().recording.is_none());
+    core.shutdown();
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(trim_replay::is_swift_recording(&text));
+    let rec = trim_replay::read_swift(&text).unwrap();
+    assert_eq!(rec.unknown, 0);
+    let ticks: Vec<_> = rec.ticks().collect();
+    assert!(ticks.len() > 100, "{} ticks", ticks.len());
+    assert!(ticks.iter().any(|t| t.sim.is_some()), "the demo's flight force is recorded");
+    // the mixer replays exactly from what was recorded (trim-feel on both sides)
+    let report = trim_replay::check_swift(&rec, 1, trim_replay::SwiftTolerance::default());
+    assert!(report.compared > 50, "{report:?}");
+    assert_eq!(report.mixer_failed, 0, "{:?}", report.mixer_failures.first());
 }

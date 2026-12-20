@@ -200,6 +200,7 @@ impl Device for FakeDevice {
     }
     fn stop_all(&self) {
         let mut f = self.lock();
+        f.writes.push("stop all".into());
         f.force_on = false;
         f.streaming = false;
         f.last = ([0.0; 2], [0.0; 2]);

@@ -303,6 +303,23 @@ impl Inner {
                     crate::log(if to_game { "force: handed to the game (DCS)" } else { "force: the game closed; Trim drives force again" });
                 }
             }
+            Command::SetRecording { on } => {
+                let mut s = self.lock();
+                if !on {
+                    if let Some(r) = s.recorder.take() {
+                        crate::log(&format!("record: stopped ({} lines) {}", r.lines, r.file.display()));
+                    }
+                } else if s.recorder.is_none() {
+                    let name = if s.live_now { s.sim.latest.as_ref().map(|d| d.title.clone()).unwrap_or_default() } else { "no-sim".into() };
+                    match crate::recorder::Recorder::start(&self.log_dir.join("recordings"), &name) {
+                        Ok(r) => {
+                            crate::log(&format!("record: started {}", r.file.display()));
+                            s.recorder = Some(r);
+                        }
+                        Err(e) => crate::log(&format!("record: can't start ({e})")),
+                    }
+                }
+            }
             Command::SimEvent { name, value } => self.send(Message::Event(SimEvent::new(name, value))),
         }
     }
@@ -321,7 +338,7 @@ impl Inner {
         if on {
             self.device.enable_force(strength);
         } else {
-            self.device.stop_all();
+            self.stop_effects();
         }
         let mut s = self.lock();
         s.force_on = on;
@@ -329,13 +346,24 @@ impl Inner {
     }
 
     pub fn stop_force(&self) {
-        self.device.stop_all();
+        self.stop_effects();
         self.lock().force_on = false;
+    }
+
+    /// Stops Trim's effects, except while a game drives the base: trim-base's hand-over already freed Trim's own
+    /// effects, and a Stop All would cut the game's (DCS's DirectInput) force too. Only Stop force (Ctrl+.) sends
+    /// Stop All regardless.
+    pub fn stop_effects(&self) {
+        if !self.lock().handed_over {
+            self.device.stop_all();
+        }
     }
 
     /// The emergency stop: Trim's effects off and the gate closed at once (no debounce).
     pub fn halt_force(&self) {
-        self.stop_force();
+        // the one stop that also cuts a game's force: the pilot asked for everything off
+        self.device.stop_all();
+        self.lock().force_on = false;
         self.writer.cancel("base:forceGate");
         self.lock().base.insert(BaseParam::ForceGate, 1);
         crate::log("force: stopped (Stop force)");

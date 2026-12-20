@@ -22,6 +22,8 @@ final class CoreBridge {
     private var nearJSON: String?
     private var airportsJSON: String?
     private var notesSeq: UInt64 = 0
+    /// Where the core writes its logs, msfs-force.txt and flight recordings.
+    let logDir: URL
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -29,6 +31,7 @@ final class CoreBridge {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let support = home.appendingPathComponent("Library/Application Support/Trim")
         let logs = home.appendingPathComponent("Library/Logs/Trim")
+        logDir = fake ? logs.appendingPathComponent("fake-base") : logs
         let config = CoreConfig(
             dataDir: (fake ? support.appendingPathComponent("fake-base") : support).path,
             logDir: (fake ? logs.appendingPathComponent("fake-base") : logs).path,
@@ -120,6 +123,7 @@ final class CoreBridge {
         m.forceNow = SIMD2(s.forceX, s.forceY)
         m.update(\.shakeGuard, s.shakeGuard)
         m.update(\.liveNow, s.liveNow)
+        m.update(\.recordingFile, s.recording)
         m.update(\.apFlying, s.apFlying)
         m.update(\.dcsActive, s.dcsActive)
         m.feelStatus = s.feel

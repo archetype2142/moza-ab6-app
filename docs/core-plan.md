@@ -137,11 +137,15 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     trim-feel's `DemoInput`; trim-feel makes the force. `Command::Pulse { x, y, ms }` is the Force page's bump.
   - `Command::HandOver { to_game }`: a game drives the base (DCS.exe on Windows). Trim sends nothing and refuses to
     switch force on until it's handed back. `Command::SetInput { key, id }`: a screen's own teach pass (Windows).
+  - `Command::SetRecording { on }` and `Snapshot.recording`: the flight recorder, now in trim-core (recorder.rs):
+    the same JSONL as Model+Record.swift (`cfg`, `sim`, `ffb`, `tick`; FORMAT.md §1) to `<log dir>/recordings`, one
+    tick per feel tick. `cfg` also carries `feelSim`, `apMovesStick` and `connected` (trim-replay's wish list).
+  - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.
   - Inside: `device::Device` is the seam to trim-base (`BaseDevice`) and to `FakeDevice` (tests, fake base).
 
 ### trim-replay
-- A recording format (JSONL: the Swift-only Mac app's `Sources/Model+Record.swift` (gone on core/app; trim-core
-  doesn't record yet) writes `cfg`, `sim`, `ffb` and `tick`
+- A recording format (JSONL: the Swift-only Mac app's `Sources/Model+Record.swift`, and trim-core's recorder.rs
+  on core/app, write `cfg`, `sim`, `ffb` and `tick`
   lines; core/trim-replay/FORMAT.md §1, read by `trim_replay::swift`) written by the Mac app
   today (a small `Record` switch in Swift) and by trim-core later.
 - Golden tests: replay a recording through trim-feel and compare each tick's output to what Swift produced, within
