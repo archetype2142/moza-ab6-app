@@ -70,6 +70,10 @@ pub struct State {
     pub shake_guard: bool,
     /// DCS drives the base (Command::HandOver).
     pub handed_over: bool,
+    /// Stop force (⌘. / Ctrl+.): set first by `halt_force`, cleared only by the pilot's Resume. Its own flag: the
+    /// base's gate value (`base[ForceGate]`) is re-read whenever the settings port opens and can't be trusted to
+    /// keep it.
+    pub halt: bool,
     pub ffb: crate::device::FfbStatus,
     /// "Record this flight" (recorder.rs): written by the loop under this lock.
     pub recorder: Option<crate::recorder::Recorder>,
@@ -120,6 +124,7 @@ impl State {
             force_now: [0.0; 2],
             shake_guard: false,
             handed_over: false,
+            halt: false,
             ffb: Default::default(),
             recorder: None,
             demo: None,
@@ -150,9 +155,19 @@ impl State {
         self.dirty = true;
     }
 
-    /// The base's own output gate is closed: the motors make no force at all.
+    /// Stop force is in effect: nothing switches force on until the pilot resumes.
     pub fn halted(&self) -> bool {
-        self.base.get(&BaseParam::ForceGate) == Some(&1)
+        self.halt
+    }
+
+    /// The base is calibrating its motors: no force from Trim, from any path, until it ends.
+    pub fn calibrating(&self) -> bool {
+        self.calibration_progress.is_some()
+    }
+
+    /// Whether anything may switch force on now (the toggle, live MSFS, the DCS relay, the travel finder).
+    pub fn force_allowed(&self) -> bool {
+        self.connected && !self.handed_over && !self.halt && !self.calibrating()
     }
 
     /// Trim's own trim hold is in use. Off while live sim data drives the stick.

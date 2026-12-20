@@ -41,6 +41,8 @@ const MAC: &str = r#"{
   "trim.reverseDial": 0,
   "trim.thumbAsHat": false,
   "trim.followSimTrim": false,
+  "trim.followSimTrimRatio": 0.2,
+  "trim.travelShrink": true,
   "trim.simAPButton": 3,
   "trim.travel": "{\"left\":0.8,\"right\":0.9,\"forward\":0.73,\"back\":1}",
   "trim.baseOriginal": {"overall": 70, "spring": 50},
@@ -323,6 +325,16 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     assert!(!a.follow_sim_trim, "trim.followSimTrim imported");
     assert!(settings::import_mac(&serde_json::json!({})).follow_sim_trim, "on by default");
     assert_eq!(settings::export_mac(&a)["trim.followSimTrim"], serde_json::json!(false));
+    assert_eq!(a.follow_sim_trim_ratio, 0.2, "trim.followSimTrimRatio imported");
+    assert_eq!(settings::import_mac(&serde_json::json!({})).follow_sim_trim_ratio, 1.0, "Full by default");
+    assert_eq!(settings::export_mac(&a)["trim.followSimTrimRatio"], serde_json::json!(0.2));
+    // trim-feel's options: dynamic pressure on, travel shrink off unless the user turned it on; rate damping off
+    let d = settings::import_mac(&serde_json::json!({}));
+    assert!(d.dyn_pressure && !d.travel_shrink);
+    assert!(a.dyn_pressure && a.travel_shrink, "trim.travelShrink imported");
+    let o = a.feel_options();
+    assert!(o.dyn_pressure && o.travel_shrink && !o.rate_damping);
+    assert_eq!(settings::export_mac(&a)["trim.travelShrink"], serde_json::json!(true));
     assert!(settings::import_mac(&serde_json::json!({})).thumb_as_hat, "on by default, as the Swift app");
     assert_eq!(settings::export_mac(&a)["trim.thumbAsHat"], serde_json::json!(false));
     let out = settings::export_mac(&a);
@@ -350,4 +362,263 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     let v1: serde_json::Value = serde_json::from_str(settings::export_mac(&c)["trim.v1"].as_str().unwrap()).unwrap();
     assert!(v1["profiles"][0]["bindings"].get("30").is_none());
     assert_eq!(v1["profiles"][0]["bindings"].as_object().unwrap().len(), a.profiles[0].bindings.len());
+}
+
+/// A scripted MSFS on the other end of the link: sends `sim` as live telemetry every 20 ms, keeps every stick
+/// frame Trim sends to the PC.
+struct ScriptedMsfs {
+    sim: Arc<Mutex<trim_proto::sim::SimData>>,
+    sent: Arc<Mutex<Vec<trim_proto::StickFrame>>>,
+    seq: i64,
+    last: std::time::Instant,
+}
+
+impl trim_link::Link for ScriptedMsfs {
+    fn poll(&mut self) -> Vec<trim_proto::Message> {
+        if self.last.elapsed() < Duration::from_millis(20) {
+            return vec![];
+        }
+        self.last = std::time::Instant::now();
+        self.seq += 1;
+        let sim = self.sim.lock().unwrap().clone();
+        vec![trim_proto::Message::Telemetry(trim_proto::Telemetry { session: Some(1), seq: self.seq, sim, extra: Default::default() })]
+    }
+    fn send(&mut self, m: trim_proto::Message) {
+        if let trim_proto::Message::Stick(f) = m {
+            self.sent.lock().unwrap().push(f);
+        }
+    }
+}
+
+#[test]
+fn trim_follow_sends_a_stick_resting_at_the_trimmed_centre_as_neutral() {
+    let dir = temp("trimfollow");
+    let dev = Arc::new(FakeDevice::new());
+    let at = |v: f64| StickState { axes: [32768, (32767.5 + v * 32767.5).round() as u16, 32768, 32768, 32768, 32768, 0, 0], hat: None, buttons: 0 };
+    dev.set_state(at(0.0));
+    // a Cessna 172 in cruise, trimmed nose up: ELEVATOR TRIM PCT +0.3
+    let sim = Arc::new(Mutex::new(trim_proto::sim::SimData {
+        ias: 120.0, g: 1.0, aoa: 3.0, ay: 0.5, vs1: 50.0, title: "Cessna Skyhawk 172".into(), flying: Some(true),
+        trim_elevator: 0.3, ..Default::default()
+    }));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let link = ScriptedMsfs { sim: sim.clone(), sent: sent.clone(), seq: 0, last: std::time::Instant::now() };
+    let core = Core::with_link(config(&dir, None), Arc::new(NoHost), dev.clone(), Box::new(link));
+    let cfg = core.config();
+    assert!(cfg.follow_sim_trim && cfg.follow_sim_trim_ratio == 1.0, "on and Full by default");
+    core.command(Command::SetRecording { on: true });
+    // the profile settles after 1 s; the centre then glides in at 1.4 travel/s
+    std::thread::sleep(Duration::from_millis(1800));
+    assert_eq!(core.config().aircraft, "c172");
+    let want = 0.3 * trim_feel::profile::find("c172").feel.trim_pitch;
+    assert!(want > 0.05, "the C172 follows its elevator trim");
+    let c = core.snapshot().feel.trim_centre_y;
+    assert!((c - want).abs() < 0.01, "the spring's centre moved aft with the trim: {c} (want {want})");
+    let last_pitch = || sent.lock().unwrap().last().map(|f| f.axes[1]).unwrap();
+
+    // the stick resting at that centre goes to the sim as neutral elevator (MSFS adds the trim itself)
+    dev.set_state(at(c));
+    std::thread::sleep(Duration::from_millis(300));
+    let p = last_pitch();
+    assert!((p as i64 - 32768).abs() <= 1, "sent pitch {p}, want centred");
+    // full aft still reaches full aft
+    dev.set_state(at(1.0));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(last_pitch(), 65535);
+
+    // MOZA's 20%: the centre comes forward, the same resting stick now reads a little aft
+    dev.set_state(at(c));
+    core.command(Command::SetFollowSimTrimRatio { ratio: 0.2 });
+    std::thread::sleep(Duration::from_millis(800));
+    let c2 = core.snapshot().feel.trim_centre_y;
+    assert!((c2 - want * 0.2).abs() < 0.01, "centre at 20%: {c2}");
+    let p = last_pitch() as f64;
+    let expect = 32767.5 + (c - c2) / (1.0 - c2) * 32767.5;
+    assert!((p - expect).abs() <= 2.0, "sent pitch {p}, want {expect}");
+
+    // off: the centre glides home and the stick goes out exactly as it is
+    core.command(Command::SetFlag { flag: Flag::FollowSimTrim, on: false });
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(core.snapshot().feel.trim_centre_y, 0.0);
+    assert_eq!(last_pitch(), at(c).axes[1] as u32);
+
+    // the recording's settings lines carry the setting, as trim-replay reads it
+    core.command(Command::SetRecording { on: false });
+    wait();
+    core.shutdown();
+    let rec = std::fs::read_dir(format!("{dir}/logs/recordings")).unwrap().next().unwrap().unwrap().path();
+    let cfgs: Vec<serde_json::Value> = std::fs::read_to_string(rec).unwrap().lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["k"] == "cfg")
+        .collect();
+    assert!(cfgs.iter().any(|c| c["trimFollow"] == true && c["trimFollowRatio"] == 1.0), "{cfgs:?}");
+    assert!(cfgs.iter().any(|c| c["trimFollowRatio"] == 0.2));
+    assert!(cfgs.iter().any(|c| c["trimFollow"] == false));
+}
+
+// ---- the live force path's safety (review of main 2129e94) -------------------------------------------------------
+
+/// The Hands-off demo pushing toward a target: something for the force channel to stream.
+fn demo_push(core: &Core) {
+    let demo = DemoState {
+        speed: 170.0, load: 3.0, aoa: 6.0, stall: 0.0, turb: 0.0, gust_x: 0.0, gust_y: 0.0, jolt_x: 0.0, jolt_y: 0.0,
+        afterburner: false, guns_firing: false, ghost: true, ghost_target: Some(GhostTarget { x: 0.6, y: 0.0 }),
+    };
+    core.command(Command::DemoForce { demo: Some(demo) });
+}
+
+fn for_ms(ms: u64, core: &Core, demo: bool) {
+    for _ in 0..ms / 10 {
+        if demo {
+            demo_push(core);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn frozen_input_ramps_force_out_then_counts_as_no_base() {
+    let dir = temp("frozen");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    for_ms(400, &core, true);
+    assert!(dev.streaming(), "the demo streams force");
+    // the HID read stalls with the base still there: no stream after the ramp-out (0.25 s past the 150 ms)
+    dev.set_input_frozen(true);
+    for_ms(600, &core, true);
+    assert!(!dev.streaming(), "force ended against a frozen stick");
+    assert!(core.snapshot().connected, "not gone yet");
+    // past 1 s: the base counts as gone, force off
+    for_ms(700, &core, true);
+    let s = core.snapshot();
+    assert!(!s.connected && !s.force_on);
+    // reports resume: the base is back, force stays off until asked
+    dev.set_input_frozen(false);
+    for_ms(300, &core, true);
+    let s = core.snapshot();
+    assert!(s.connected && !s.force_on);
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn taking_the_base_back_from_dcs_with_force_on_brings_force_back() {
+    let dir = temp("takeback");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    for_ms(300, &core, true);
+    assert!(dev.streaming());
+    core.command(Command::HandOver { to_game: true });
+    for_ms(300, &core, true);
+    assert!(!dev.force_enabled() && !dev.streaming(), "DCS has the base");
+    let enables = || dev.writes().iter().filter(|w| *w == "force on").count();
+    let before = enables();
+    core.command(Command::HandOver { to_game: false });
+    for_ms(1200, &core, true);
+    assert_eq!(enables(), before + 1, "enabled again, as on a fresh start (Device Reset re-armed by take_back)");
+    assert!(core.snapshot().force_on && dev.force_enabled());
+    assert!(dev.streaming(), "and the force ramps back in");
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn stop_force_survives_the_settings_port_reopening() {
+    use trim_core::device::Device;
+    let dir = temp("halt");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    core.command(Command::SetForce { on: true });
+    wait();
+    core.command(Command::HaltForce);
+    wait();
+    assert!(core.snapshot().force_halted);
+    // the base power-cycles: it comes back with its gate open, and the settings port opens again
+    dev.set_connected(false);
+    wait();
+    dev.set(BaseParam::ForceGate, 0);
+    dev.set_connected(true);
+    std::thread::sleep(Duration::from_millis(600));
+    let s = core.snapshot();
+    assert!(s.connected && s.serial_ready && s.force_halted, "still stopped");
+    assert_eq!(dev.get(BaseParam::ForceGate), Some(1), "the gate closed again");
+    // nothing switches force on: not the toggle, not the travel finder
+    core.command(Command::SetForce { on: true });
+    core.command(Command::FindTravel);
+    wait();
+    assert!(!core.snapshot().force_on);
+    // only the pilot's Resume clears it
+    core.command(Command::ResumeForce);
+    wait();
+    core.command(Command::SetForce { on: true });
+    wait();
+    let s = core.snapshot();
+    assert!(!s.force_halted && s.force_on);
+    core.shutdown();
+}
+
+#[test]
+fn stop_force_wins_over_a_concurrent_switch_on() {
+    let dir = temp("halt-race");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    wait();
+    // a slow enable: Stop force lands while a switch-on (the DCS relay, live MSFS) is still enabling the base
+    dev.set_enable_delay(Duration::from_millis(30));
+    for _ in 0..5 {
+        let c = core.clone();
+        let t = std::thread::spawn(move || c.command(Command::SetForce { on: true }));
+        std::thread::sleep(Duration::from_millis(10));
+        core.command(Command::HaltForce);
+        t.join().unwrap();
+        let s = core.snapshot();
+        assert!(s.force_halted && !s.force_on, "a switch-on racing Stop force never leaves force on");
+        core.command(Command::ResumeForce);
+    }
+    core.shutdown();
+}
+
+#[test]
+fn no_force_while_the_motors_calibrate() {
+    let dir = temp("calibrate");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(core.snapshot().serial_ready);
+    core.command(Command::CalibrateMotor);
+    wait();
+    assert!(core.snapshot().calibration_progress.is_some());
+    core.command(Command::SetForce { on: true });
+    core.command(Command::FindTravel);
+    for_ms(300, &core, true);
+    let s = core.snapshot();
+    assert!(!s.force_on && !dev.streaming(), "the toggle, the travel finder and the demo all wait");
+    // the fake calibrates in 3 s
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(core.snapshot().calibration_progress.is_none());
+    core.command(Command::SetForce { on: true });
+    wait();
+    assert!(core.snapshot().force_on, "force works again afterwards");
+    core.command(Command::DemoForce { demo: None });
+    core.shutdown();
+}
+
+#[test]
+fn a_calibration_under_dcs_sends_no_stop_all() {
+    let dir = temp("calibrate-dcs");
+    let dev = Arc::new(FakeDevice::new());
+    let core = Core::with_device(config(&dir, None), Arc::new(NoHost), dev.clone());
+    std::thread::sleep(Duration::from_millis(400));
+    core.command(Command::HandOver { to_game: true });
+    let stops = || dev.writes().iter().filter(|w| *w == "stop all").count();
+    let before = stops();
+    core.command(Command::CalibrateMotor);
+    wait();
+    assert_eq!(stops(), before, "DCS's force isn't cut");
+    core.shutdown();
 }

@@ -395,7 +395,8 @@ dialog .row { justify-content:flex-end; }
             <span class="label" style="margin-bottom:8px">Stick</span>
             <div style="display:flex;flex-direction:column;gap:12px">
               <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="apmoves"><i></i></span><b>Autopilot moves the stick</b></label><span class="faint">With the autopilot on, the stick follows the controls by itself. Grab it to take over.</span></div>
-              <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="followtrim"><i></i></span><b>Stick follows sim trim</b></label><span class="faint">The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.</span></div>
+              <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="followtrim"><i></i></span><b>Stick follows sim trim</b></label><input type="range" min="0" max="100" id="followratio" aria-label="How much of the sim's trim the stick follows" title="How much of the sim's trim the stick follows (100% Full; MOZA suggests 20%)" style="width:110px"><span class="val" id="followratiov">–</span><span class="faint">The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.</span></div>
+              <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="shrink"><i></i></span><b>Travel shrinks with speed</b></label><span class="faint">As airspeed builds, a firm wall closes in on the stick's travel, as the air loads a real elevator and ailerons.</span></div>
               <div class="row"><b style="font-size:12.5px;font-weight:500;flex:1">Autopilot light</b><select id="aplight" title="This base button glows green while the sim's autopilot is on"></select></div>
               <div class="faint">Bind the stick in MSFS: Controls, MOZA AB6. Trim only pushes the motors.</div>
             </div>
@@ -939,6 +940,8 @@ for (const [k] of KNOBS) wireRange($("k-" + k), v => send({ cmd: "feel", key: k,
 $("feelsim2").onchange = () => send({ cmd: "toggle", key: "feel_sim" });
 $("apmoves").onchange = () => send({ cmd: "toggle", key: "ap_moves_stick" });
 $("followtrim").onchange = () => send({ cmd: "toggle", key: "follow_sim_trim" });
+$("shrink").onchange = () => send({ cmd: "toggle", key: "travel_shrink" });
+wireRange($("followratio"), v => send({ cmd: "follow_ratio", v: v / 100 }));
 $("aplight").innerHTML = `<option value="">Off</option>` + [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}">Button ${n}</option>`).join("");
 $("aplight").onchange = () => { send({ cmd: "ap_light", n: $("aplight").value ? +$("aplight").value : null }); $("aplight").blur(); };
 $("profile").onchange = () => { send({ cmd: "profile", id: $("profile").value }); $("profile").blur(); };
@@ -1129,7 +1132,9 @@ function renderMsfs() {
   $("pdetail").textContent = p.detail;
   $("ptuned").textContent = p.tuned ? "Tuned by you" : p.picked ? "Picked by hand" : "Picked from the aircraft";
   $("resetfeel").style.visibility = p.tuned ? "visible" : "hidden";
-  $("feelsim2").checked = f.feel_sim; $("apmoves").checked = f.ap_moves_stick; $("followtrim").checked = f.follow_sim_trim;
+  $("feelsim2").checked = f.feel_sim; $("apmoves").checked = f.ap_moves_stick; $("followtrim").checked = f.follow_sim_trim; $("shrink").checked = f.travel_shrink;
+  setRange($("followratio"), Math.round(f.follow_sim_trim_ratio * 100)); $("followratio").disabled = !f.follow_sim_trim;
+  $("followratiov").textContent = (busy($("followratio")) ? $("followratio").value : Math.round(f.follow_sim_trim_ratio * 100)) + "%";
   if (!busy($("aplight"))) $("aplight").value = S.buttons.ap_light ?? "";
   $("aplight").disabled = !S.base.serial.lights.ready;
   setRange($("k-strength"), Math.round(f.strength * 100)); $("kv-strength").textContent = $("k-strength").value + "%";

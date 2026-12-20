@@ -6,7 +6,7 @@ use crate::device::{Device, FfbStatus};
 use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use trim_base::lights::{GripPart, RowSetting};
 use trim_base::{Base, StickInput};
 
@@ -14,6 +14,10 @@ pub struct BaseDevice {
     base: Mutex<Option<Arc<Base>>>,
     latest: Mutex<StickState>,
     connected: AtomicBool,
+    /// When the last input report came (or the base opened, before the first).
+    last_report: Mutex<Option<Instant>>,
+    /// A game drives the base (hand_over): a panic's cleanup must not Stop All under it.
+    handed: AtomicBool,
     strength: Mutex<f64>,
     stop: AtomicBool,
 }
@@ -28,6 +32,8 @@ impl BaseDevice {
             base: Mutex::new(None),
             latest: Mutex::new(StickState::default()),
             connected: AtomicBool::new(false),
+            last_report: Mutex::new(None),
+            handed: AtomicBool::new(false),
             strength: Mutex::new(0.35),
             stop: AtomicBool::new(false),
         });
@@ -43,37 +49,64 @@ impl BaseDevice {
             base: Mutex::new(Some(Arc::new(b))),
             latest: Mutex::new(StickState::default()),
             connected: AtomicBool::new(true),
+            last_report: Mutex::new(Some(Instant::now())),
+            handed: AtomicBool::new(false),
             strength: Mutex::new(0.35),
             stop: AtomicBool::new(false),
         })
     }
 
+    /// The HID thread. A panic in a read never leaves force running against a stick nobody reads: it stops Trim's
+    /// effects (not a game's), drops the base (connected goes false, so the loop switches force off) and starts over.
     fn run(&self) {
         while !self.stop.load(Ordering::SeqCst) {
-            let Some(b) = self.base() else {
-                match Base::open() {
-                    Ok(b) => {
-                        *lock(&self.base) = Some(Arc::new(b));
-                        self.connected.store(true, Ordering::SeqCst);
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_secs(1)),
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.read_once())).is_err() {
+                crate::log("base: the input thread panicked; force stopped, looking for the base again");
+                self.drop_base_after_panic();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+
+    fn drop_base_after_panic(&self) {
+        self.connected.store(false, Ordering::SeqCst);
+        *lock(&self.latest) = StickState::default();
+        *lock(&self.last_report) = None;
+        if let Some(b) = lock(&self.base).take() {
+            if !self.handed.load(Ordering::SeqCst) {
+                b.stop_all();
+            }
+            b.forget_effects();
+            b.close_settings();
+        }
+    }
+
+    fn read_once(&self) {
+        let Some(b) = self.base() else {
+            match Base::open() {
+                Ok(b) => {
+                    *lock(&self.base) = Some(Arc::new(b));
+                    *lock(&self.last_report) = Some(Instant::now());
+                    self.connected.store(true, Ordering::SeqCst);
                 }
-                continue;
-            };
-            match b.read_input(10) {
-                Ok(Some(s)) => {
-                    *lock(&self.latest) = convert(s);
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    crate::log(&format!("base: input stopped ({e}); looking for it again"));
-                    b.forget_effects();
-                    b.close_settings();
-                    *lock(&self.base) = None;
-                    *lock(&self.latest) = StickState::default();
-                    self.connected.store(false, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_secs(1));
-                }
+                Err(_) => std::thread::sleep(Duration::from_secs(1)),
+            }
+            return;
+        };
+        match b.read_input(10) {
+            Ok(Some(s)) => {
+                *lock(&self.latest) = convert(s);
+                *lock(&self.last_report) = Some(Instant::now());
+            }
+            Ok(None) => {}
+            Err(e) => {
+                crate::log(&format!("base: input stopped ({e}); looking for it again"));
+                b.forget_effects();
+                b.close_settings();
+                *lock(&self.base) = None;
+                *lock(&self.latest) = StickState::default();
+                self.connected.store(false, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(1));
             }
         }
     }
@@ -156,6 +189,12 @@ impl Device for BaseDevice {
     fn take_report_count(&self) -> u32 {
         self.base().map(|b| b.reports_per_sec()).unwrap_or(0)
     }
+    fn input_age(&self) -> f64 {
+        if !self.connected.load(Ordering::SeqCst) {
+            return f64::INFINITY;
+        }
+        lock(&self.last_report).map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64())
+    }
 
     fn enable_force(&self, strength: f64) {
         *lock(&self.strength) = strength;
@@ -188,6 +227,7 @@ impl Device for BaseDevice {
         }
     }
     fn hand_over(&self, to_game: bool) {
+        self.handed.store(to_game, Ordering::SeqCst);
         if let Some(b) = self.base() {
             if to_game { b.hand_over() } else { b.take_back() }
         }
@@ -309,6 +349,32 @@ mod tests {
 
     /// And through a whole Base (trim-base's fake): every writable setting reads back what was written; the rest are
     /// refused, never a panic.
+    #[test]
+    fn a_panicked_input_thread_stops_trims_force_and_drops_the_base() {
+        let stop_all = vec![0x1C, 3];
+        // force running: the cleanup sends Stop All, forgets the base, and the watchdog sees no input
+        let fake = FakeBase::new();
+        let hid = fake.hid.clone();
+        let d = BaseDevice::over(fake.base);
+        d.enable_force(0.5);
+        d.stream([0.3, 0.3], [0.0, 0.0]);
+        assert!(d.input_age() < 1.0);
+        hid.clear();
+        d.drop_base_after_panic();
+        assert!(hid.outputs().contains(&stop_all), "{:?}", hid.outputs());
+        assert!(!d.connected());
+        assert!(d.input_age().is_infinite());
+        // under DCS (handed over) the cleanup never sends Stop All: it would cut the game's force
+        let fake = FakeBase::new();
+        let hid = fake.hid.clone();
+        let d = BaseDevice::over(fake.base);
+        d.hand_over(true);
+        hid.clear();
+        d.drop_base_after_panic();
+        assert!(!hid.outputs().contains(&stop_all), "{:?}", hid.outputs());
+        assert!(!d.connected());
+    }
+
     #[test]
     fn every_base_param_goes_through_the_device() {
         let fake = FakeBase::new();

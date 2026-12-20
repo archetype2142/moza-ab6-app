@@ -89,7 +89,8 @@ final class AppModel {
     var dcsActive = false
     @ObservationIgnored var feelStatus = FeelStatus(liveNote: nil, ghostOn: false, speed: 0, load: 1, aoa: 0, stall: 0, turb: 0,
                                                    buffet: 0, pitchWeight: 1, rollWeight: 1, envelope: 0, simForceX: 0,
-                                                   simForceY: 0, notes: [], notesSeq: 0)
+                                                   simForceY: 0, trimCentreX: 0, trimCentreY: 0, droop: 0, shaker: 0,
+                                                   notes: [], notesSeq: 0)
 
     // MARK: stick layout
     /// Which HID button each physical input is ("data.up" → 12), learned by the teach pass.
@@ -150,6 +151,12 @@ final class AppModel {
     var apMovesStick = true { didSet { flag(.apMovesStick, apMovesStick, oldValue) } }
     /// The spring's centre moves with the sim's trim; the stick goes to the PC measured from it (trim-core trimfollow.rs).
     var followSimTrim = true { didSet { flag(.followSimTrim, followSimTrim, oldValue) } }
+    /// The stick's travel shrinks with speed (trim-feel FeelOptions::travel_shrink). Off by default.
+    var travelShrink = false { didSet { flag(.travelShrink, travelShrink, oldValue) } }
+    /// How much of the sim's trim the stick follows, 0…1 (1 "Full").
+    var followSimTrimRatio = 1.0 {
+        didSet { if !applying && followSimTrimRatio != oldValue { bridge.send(.setFollowSimTrimRatio(ratio: followSimTrimRatio)) } }
+    }
     var leversToSim = true { didSet { flag(.leversToSim, leversToSim, oldValue) } }
     var reverseSlider = false { didSet { flag(.reverseSlider, reverseSlider, oldValue) } }
     var reverseDial = true { didSet { flag(.reverseDial, reverseDial, oldValue) } }

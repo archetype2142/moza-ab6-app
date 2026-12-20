@@ -86,6 +86,18 @@ pub struct Core {
 impl Core {
     /// Starts the core on a device of the caller's choosing (tests, and the adapter to trim-base).
     pub fn with_device(config: CoreConfig, host: Arc<dyn Host>, device: Arc<dyn Device>) -> Arc<Core> {
+        Self::start(config, host, device, None)
+    }
+
+    /// Starts the core on a device and a link of the caller's choosing (tests: a sim that's scripted, a PC that
+    /// records what it's sent). `config.link` is ignored.
+    pub fn with_link(config: CoreConfig, host: Arc<dyn Host>, device: Arc<dyn Device>,
+                     link: Box<dyn trim_link::Link + Send>) -> Arc<Core> {
+        Self::start(config, host, device, Some(link))
+    }
+
+    fn start(config: CoreConfig, host: Arc<dyn Host>, device: Arc<dyn Device>,
+             given: Option<Box<dyn trim_link::Link + Send>>) -> Arc<Core> {
         let data_dir = PathBuf::from(&config.data_dir);
         let log_dir = PathBuf::from(&config.log_dir);
         let _ = std::fs::create_dir_all(&log_dir);
@@ -148,7 +160,10 @@ impl Core {
         let kind = config.link;
         let me = inner.clone();
         let _ = std::thread::Builder::new().name("trim loop".into()).spawn(move || {
-            let link = open_link(kind);
+            let link = match given {
+                Some(l) => Some(l as Box<dyn trim_link::Link>),
+                None => open_link(kind),
+            };
             runloop::run(me, link)
         });
         Arc::new(Core { inner, link_kind: kind })
@@ -244,6 +259,9 @@ impl Core {
             fly_sound: st.fly_sound,
             thumb_as_hat: st.thumb_as_hat,
             follow_sim_trim: st.follow_sim_trim,
+            follow_sim_trim_ratio: st.follow_sim_trim_ratio,
+            dyn_pressure: st.dyn_pressure,
+            travel_shrink: st.travel_shrink,
             teach_order: teach::teach_order(),
             sim_events: trim_sims::EVENTS.iter().map(|e| e.to_string()).collect(),
             settings_path: self.inner.store.path.display().to_string(),

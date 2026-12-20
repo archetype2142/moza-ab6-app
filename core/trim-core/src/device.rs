@@ -5,7 +5,7 @@
 use crate::types::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The force channel's state, for the log and the screens (`Snapshot.ffb`, sampled once a second).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +27,9 @@ pub trait Device: Send + Sync {
     fn state(&self) -> StickState;
     /// Input reports since the last call.
     fn take_report_count(&self) -> u32;
+    /// Seconds since the last input report (since the base opened, before the first). The loop's watchdog stops
+    /// force when it grows: the stick's position is only as fresh as this. Infinite when there's no base.
+    fn input_age(&self) -> f64;
 
     // ---- force (USB PID) ----
     /// Starts Trim's effect channel (Device Reset once per launch, never actuators off).
@@ -100,6 +103,11 @@ struct Fake {
     /// Every write, for tests ("set overall 70", "led 1/0 255,0,0"…).
     pub writes: Vec<String>,
     reports: u32,
+    /// Tests: the input stalls (no reports) from this moment.
+    frozen: Option<Instant>,
+    handed: bool,
+    /// Tests: enabling the force channel takes this long (a real Device Reset and effect setup take a while).
+    enable_delay: Duration,
 }
 
 impl FakeDevice {
@@ -144,6 +152,20 @@ impl FakeDevice {
     pub fn set_connected(&self, on: bool) {
         self.lock().connected = on;
     }
+    /// Tests: the HID input stalls (true) or resumes (false), with the base still connected.
+    pub fn set_input_frozen(&self, frozen: bool) {
+        self.lock().frozen = frozen.then(Instant::now);
+    }
+    /// Tests: make enable_force slow, to open the window a concurrent Stop force could fall into.
+    pub fn set_enable_delay(&self, d: Duration) {
+        self.lock().enable_delay = d;
+    }
+    pub fn streaming(&self) -> bool {
+        self.lock().streaming
+    }
+    pub fn force_enabled(&self) -> bool {
+        self.lock().force_on
+    }
     pub fn writes(&self) -> Vec<String> {
         self.lock().writes.clone()
     }
@@ -181,8 +203,19 @@ impl Device for FakeDevice {
         let mut f = self.lock();
         std::mem::take(&mut f.reports).max(1000)
     }
+    fn input_age(&self) -> f64 {
+        let f = self.lock();
+        if !f.connected {
+            return f64::INFINITY;
+        }
+        f.frozen.map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
 
     fn enable_force(&self, _strength: f64) {
+        let delay = self.lock().enable_delay;
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
         let mut f = self.lock();
         f.force_on = true;
         f.writes.push("force on".into());
@@ -190,6 +223,10 @@ impl Device for FakeDevice {
     fn set_strength(&self, _strength: f64) {}
     fn stream(&self, push: [f64; 2], hold: [f64; 2]) {
         let mut f = self.lock();
+        // as trim-base: nothing goes out while the channel is off or a game has the base
+        if !f.force_on || f.handed {
+            return;
+        }
         f.streaming = true;
         f.sends += 1;
         f.last = (push, hold);
@@ -211,7 +248,14 @@ impl Device for FakeDevice {
         self.lock().writes.push(format!("pulse {x:.2} {y:.2} {ms}"));
     }
     fn hand_over(&self, to_game: bool) {
-        self.lock().writes.push(format!("hand over {to_game}"));
+        let mut f = self.lock();
+        f.writes.push(format!("hand over {to_game}"));
+        // as trim-base: handing over frees Trim's effects and disables the channel; taking back doesn't enable it
+        f.handed = to_game;
+        if to_game {
+            f.force_on = false;
+            f.streaming = false;
+        }
     }
     fn ffb_status(&self) -> FfbStatus {
         let f = self.lock();

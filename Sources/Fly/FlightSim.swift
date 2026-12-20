@@ -21,6 +21,12 @@ struct SimFeel: Codable, Equatable {
     var gRange = 6.5        // G above 1 that loads the stick fully (a fighter's 7.5 G, a light single's 3.8)
     var stallOnWarning = true   // true: the stick only goes light when the sim calls a stall (fighters fly past
                                 // the wing's book angle); false: it softens past the stall angle (light aircraft)
+    // trim-feel's MSFS effects, set by the profile (0 = off): trim follow (pitch, roll), elevator droop, stick shaker,
+    // brake shudder, nosewheel shimmy, rate damping
+    var trimPitch = 0.0, trimRoll = 0.0, droop = 0.0, shaker = 0.0, brakes = 0.0, shimmy = 0.0, rateDamping = 0.0
+    // and the shaker's AoA and rate, buffet onset and stall AoA, rotor, prop diameter, transonic buffet, DCS weapons
+    var shakerAoa = 0.0, shakerHz = 0.0, onsetAoa = 0.0, stallAoa = 0.0, rotor = 0.0, propDiameter = 0.0
+    var transonic = 0.0, transonicMach = 0.0, weapons = 0.0
 
     init() {}
 
@@ -40,6 +46,22 @@ struct SimFeel: Codable, Equatable {
         centring = try c.decodeIfPresent(Double.self, forKey: .centring) ?? d.centring
         gRange = try c.decodeIfPresent(Double.self, forKey: .gRange) ?? d.gRange
         stallOnWarning = try c.decodeIfPresent(Bool.self, forKey: .stallOnWarning) ?? d.stallOnWarning
+        trimPitch = try c.decodeIfPresent(Double.self, forKey: .trimPitch) ?? d.trimPitch
+        trimRoll = try c.decodeIfPresent(Double.self, forKey: .trimRoll) ?? d.trimRoll
+        droop = try c.decodeIfPresent(Double.self, forKey: .droop) ?? d.droop
+        shaker = try c.decodeIfPresent(Double.self, forKey: .shaker) ?? d.shaker
+        brakes = try c.decodeIfPresent(Double.self, forKey: .brakes) ?? d.brakes
+        shimmy = try c.decodeIfPresent(Double.self, forKey: .shimmy) ?? d.shimmy
+        rateDamping = try c.decodeIfPresent(Double.self, forKey: .rateDamping) ?? d.rateDamping
+        shakerAoa = try c.decodeIfPresent(Double.self, forKey: .shakerAoa) ?? d.shakerAoa
+        shakerHz = try c.decodeIfPresent(Double.self, forKey: .shakerHz) ?? d.shakerHz
+        onsetAoa = try c.decodeIfPresent(Double.self, forKey: .onsetAoa) ?? d.onsetAoa
+        stallAoa = try c.decodeIfPresent(Double.self, forKey: .stallAoa) ?? d.stallAoa
+        rotor = try c.decodeIfPresent(Double.self, forKey: .rotor) ?? d.rotor
+        propDiameter = try c.decodeIfPresent(Double.self, forKey: .propDiameter) ?? d.propDiameter
+        transonic = try c.decodeIfPresent(Double.self, forKey: .transonic) ?? d.transonic
+        transonicMach = try c.decodeIfPresent(Double.self, forKey: .transonicMach) ?? d.transonicMach
+        weapons = try c.decodeIfPresent(Double.self, forKey: .weapons) ?? d.weapons
     }
 }
 

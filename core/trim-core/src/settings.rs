@@ -48,6 +48,13 @@ pub struct Settings {
     pub thumb_as_hat: bool,
     /// "Stick follows sim trim" (trimfollow.rs), `trim.followSimTrim` on the Mac.
     pub follow_sim_trim: bool,
+    /// How much of the sim's trim the stick follows, 0…1: 1 "Full" (1:1, as MOZA's), 0.2 MOZA's suggested "Custom".
+    /// `trim.followSimTrimRatio` on the Mac.
+    pub follow_sim_trim_ratio: f64,
+    /// Speed feel from the sim's dynamic pressure (trim-feel `FeelOptions::dyn_pressure`), `trim.dynPressure`.
+    pub dyn_pressure: bool,
+    /// The stick's travel shrinks with speed (`FeelOptions::travel_shrink`), `trim.travelShrink`. Off by default.
+    pub travel_shrink: bool,
 }
 
 impl Default for Settings {
@@ -79,6 +86,9 @@ impl Default for Settings {
             fly_sound: true,
             thumb_as_hat: true,
             follow_sim_trim: true,
+            follow_sim_trim_ratio: 1.0,
+            dyn_pressure: true,
+            travel_shrink: false,
         }
     }
 }
@@ -152,6 +162,9 @@ pub const MAC_KEYS: &[&str] = &[
     "trim.flySound",
     "trim.thumbAsHat",
     "trim.followSimTrim",
+    "trim.followSimTrimRatio",
+    "trim.dynPressure",
+    "trim.travelShrink",
     "twistDeadzone",
 ];
 
@@ -293,6 +306,8 @@ pub fn import_mac(defaults: &Value) -> Settings {
         ("trim.flySound", &mut s.fly_sound),
         ("trim.thumbAsHat", &mut s.thumb_as_hat),
         ("trim.followSimTrim", &mut s.follow_sim_trim),
+        ("trim.dynPressure", &mut s.dyn_pressure),
+        ("trim.travelShrink", &mut s.travel_shrink),
     ] {
         if let Some(b) = boolean(get(key)) {
             *field = b;
@@ -300,6 +315,7 @@ pub fn import_mac(defaults: &Value) -> Settings {
     }
     s.sim_ap_button = number(get("trim.simAPButton")).map(|n| n as i64).filter(|n| (1..=8).contains(n)).map(|n| n as u8);
     s.twist_deadzone = number(get("twistDeadzone")).unwrap_or(0.0).clamp(0.0, 0.5);
+    s.follow_sim_trim_ratio = number(get("trim.followSimTrimRatio")).unwrap_or(1.0).clamp(0.0, 1.0);
     if let Some(t) = data(get("trim.travel")).and_then(|v| serde_json::from_value(v).ok()) {
         s.travel = t;
     }
@@ -457,6 +473,14 @@ fn string_keys<T: serde::Serialize>(m: &HashMap<u32, T>) -> Value {
 /// The settings as the Swift-only Mac app's UserDefaults keys (`MAC_KEYS`), in the shape `import_mac` reads (Data
 /// values as their JSON text). The Mac app writes them back after each change, so a `TRIM_CORE=0` build (or a
 /// rollback to it) starts from today's settings.
+impl Settings {
+    /// trim-feel's options from the settings. Rate damping stays off (trim-feel's default) until the body-rate signs
+    /// are checked live.
+    pub fn feel_options(&self) -> trim_feel::FeelOptions {
+        trim_feel::FeelOptions { dyn_pressure: self.dyn_pressure, travel_shrink: self.travel_shrink, ..Default::default() }
+    }
+}
+
 pub fn export_mac(s: &Settings) -> Value {
     use serde_json::json;
     let lights: HashMap<u32, &KeyPressLight> = s.key_press_lights.iter().map(|(k, v)| (*k as u32, v)).collect();
@@ -489,6 +513,9 @@ pub fn export_mac(s: &Settings) -> Value {
         "trim.flySound": s.fly_sound,
         "trim.thumbAsHat": s.thumb_as_hat,
         "trim.followSimTrim": s.follow_sim_trim,
+        "trim.followSimTrimRatio": s.follow_sim_trim_ratio,
+        "trim.dynPressure": s.dyn_pressure,
+        "trim.travelShrink": s.travel_shrink,
         "trim.simAPButton": s.sim_ap_button.unwrap_or(0),
         "twistDeadzone": s.twist_deadzone,
         "trim.travel": serde_json::to_string(&s.travel).unwrap_or_else(|_| "{}".into()),

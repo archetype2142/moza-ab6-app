@@ -50,7 +50,7 @@ fn aim(s: &mut State) {
 }
 
 pub fn can_find(s: &State) -> bool {
-    s.connected && !s.halted() && !s.live_now && s.travel_probe.is_none()
+    s.connected && !s.halted() && !s.calibrating() && !s.handed_over && !s.live_now && s.travel_probe.is_none()
 }
 
 /// Starts the finder. The caller switches force on.

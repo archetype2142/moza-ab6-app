@@ -80,6 +80,12 @@ record! {
         /// The flight force before the mixer, -1…1 (the demo's stick-force readout).
         pub sim_force_x: f64,
         pub sim_force_y: f64,
+        /// "Stick follows sim trim": where the stick rests from the sim's trim (stick units, +right, +back).
+        pub trim_centre_x: f64,
+        pub trim_centre_y: f64,
+        /// Elevator droop's push and the stick shaker's level (MSFS).
+        pub droop: f64,
+        pub shaker: f64,
         /// Things to tell the pilot ("You have control…"), each once.
         pub notes: Vec<String>,
         /// Counts up with each tick that brought notes, so a screen shows each note once.
@@ -199,6 +205,10 @@ record! {
         /// "Stick follows sim trim" (MSFS): the spring's centre moves with the sim's trim, and the stick goes to the
         /// PC measured from it (trimfollow.rs). On by default.
         pub follow_sim_trim: bool,
+        pub follow_sim_trim_ratio: f64,
+        /// Speed feel from dynamic pressure (on by default) and travel that shrinks with speed (off by default).
+        pub dyn_pressure: bool,
+        pub travel_shrink: bool,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -227,6 +237,8 @@ pub enum Flag {
     FlySound,
     ThumbAsHat,
     FollowSimTrim,
+    DynPressure,
+    TravelShrink,
     BindingsOn,
     RowsLinked,
 }
@@ -255,6 +267,8 @@ pub enum Command {
     ResetAircraftFeel,
     // ---- settings ----
     SetFlag { flag: Flag, on: bool },
+    /// "Stick follows sim trim": how much of the sim's trim, 0…1 (1 "Full", 0.2 MOZA's suggested "Custom").
+    SetFollowSimTrimRatio { ratio: f64 },
     SetSimApButton { button: Option<u8> },
     // ---- the base ----
     SetBase { param: BaseParam, value: i32 },

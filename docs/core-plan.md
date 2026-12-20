@@ -191,9 +191,26 @@ impl Base { pub fn open() -> Result<Base>; pub fn stream(&self, roll_pitch: [f64
     Remote link sends frames, so it matters on the Mac; on Windows DCS reads the MHG itself and the page has no toggle.
   - "Stick follows sim trim" (`trimfollow.rs`, `Flag::FollowSimTrim`, `trim.followSimTrim`, on by default): the stick
     frame's roll and pitch are sent measured from trim-feel's moved spring centre ([roll, pitch] in stick units, pitch
-    + back), glided at most 1.0/s and clamped; centre 0 sends today's bytes. Not while the AP centres the axes.
-    `runloop::trim_centre` reads the centre from trim-feel's output (core-feel's field). On Windows the sims read
-    the MHG directly, so nothing is sent and the trim can't be subtracted there.
+    + back), rate limited at 2.0/s (trim-feel glides at 1.4) and clamped; centre 0 sends today's bytes. Not while the AP centres the axes.
+    The centre is trim-feel's `FeelOutput::stick_centre`; each side is stretched to the full range ((v − c)/(1 ∓ c)),
+    so full stick still reaches full deflection. The setting goes to trim-feel as `FeelInput::trim_follow`, and "how much" (0…1,
+    default 1 = MOZA's Full; `trim.followSimTrimRatio`, `SetFollowSimTrimRatio`) as `trim_follow_ratio`. The sender
+    caps its centre at ±0.9 (the stretch divides by 1 ∓ c). On
+    Windows the sims read the MHG directly, so nothing is sent and the trim can't be subtracted there.
+  - The aircraft table is trim-feel's (`profile::PROFILES`, `CLASSES`, `OTHER`); `types::SimFeel` carries its 7 MSFS
+    knobs (trimPitch, trimRoll, droop, shaker, brakes, shimmy, rateDamping; missing = 0 = off).
+  - Force path safety (review of main 2129e94):
+    - Input watchdog: `Device::input_age`. No report for 150 ms → trim-feel sees no base (envelope ramps out, stream
+      ends); 1 s → the base counts as gone (force off). The HID thread runs under catch_unwind: a panic stops Trim's
+      effects (not under DCS), drops the base and starts over.
+    - `State.halt` is Stop force's own flag (set first by `halt_force`, cleared only by Resume); the base's gate value
+      no longer stands for it, and a base that reopens with its gate open is closed again.
+    - `State::force_allowed()` (connected, not handed over, not halted, not calibrating) gates every switch-on: the
+      toggle, live MSFS, the DCS relay (trim-feel's `halted` input), the travel finder; `set_force` re-checks after
+      enabling, so a Stop force in between wins.
+    - Taking the base back from DCS with force on enables it again (Device Reset re-armed by take_back); trim-feel
+      ramps it in.
+    - Trim follow: a centre that isn't a number is no centre.
   - `Snapshot.ffb` (trim-base's counters once a second) and `Config.sim_events` (trim-sims' `EVENTS`, now in its
     lib.rs on every platform; `msfs::EVENTS` still works).
   - While handed to a game, trim-core never sends Stop All (it would cut DCS's force); only Stop force does.
