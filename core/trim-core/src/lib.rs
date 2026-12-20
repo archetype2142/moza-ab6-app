@@ -367,6 +367,7 @@ impl Core {
                 efb_json: sim.efb.as_ref().map(wire::efb),
                 near_json: sim.near.as_ref().map(|n| wire::near(n)),
                 airports_json: (!sim.airports.is_empty()).then(|| wire::airports(&sim.airports)),
+                dcs_export_missing: sim.dcs_export_missing.is_some_and(|at| now - at < 6.0),
             },
         }
     }

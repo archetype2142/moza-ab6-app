@@ -235,6 +235,7 @@ impl Loop {
         for m in msgs {
             match m {
                 Message::Telemetry(t) => {
+                    let t_extra = t.extra;
                     let d = t.sim;
                     if !d.title.is_empty() {
                         let st = &mut *s;
@@ -248,10 +249,14 @@ impl Loop {
                     s.sim.latest_at = now;
                     s.sim.ever = true;
                     s.sim.host_status = None;
+                    s.sim.dcs_export_missing = export_missing(&t_extra).then_some(now);
                     s.sim.packets += 1;
                     s.sim.counted += 1;
                 }
-                Message::HostStatus(h) => s.sim.host_status = Some((h.text, now)),
+                Message::HostStatus(h) => {
+                    s.sim.dcs_export_missing = export_missing(&h.extra).then_some(now);
+                    s.sim.host_status = Some((h.text, now));
+                }
                 Message::Games(g) => s.sim.games = Some(g),
                 Message::Efb(e) => s.sim.efb = Some(e),
                 Message::Nearby(n) => s.sim.near = Some(n),
@@ -514,6 +519,11 @@ impl Loop {
             let _ = std::fs::write(me.log_dir.join("msfs-force.txt"), lines.join("\n") + "\n");
         }
     }
+}
+
+/// The agent's `"sim":{…,"dcs_export_missing":true}`: MOZA Cockpit took Trim's line out of DCS's Export.lua.
+fn export_missing(extra: &trim_proto::Extra) -> bool {
+    extra.0.get("sim").and_then(|s| s.get("dcs_export_missing")).and_then(|v| v.as_bool()) == Some(true)
 }
 
 fn thermal_status(t: &crate::thermal::Thermal, s: &crate::state::State) -> ThermalStatus {

@@ -320,6 +320,8 @@ fn state_json(app: &App) -> Value {
             "title": dcs_source.then(|| s.sim.title.clone()),
             "ias": if dcs_source { num("ias") } else { None },
             "g": if dcs_source { num("g") } else { None },
+            // MOZA Cockpit took Trim's line out of Export.lua (the agent puts it back when DCS closes)
+            "export_missing": s.sim.dcs_export_missing,
         },
         "force": {
             "dcs": s.handed_over,

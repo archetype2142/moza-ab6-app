@@ -21,6 +21,11 @@ struct GameShelf: View {
                         Text(subtitle(now))
                             .font(.system(size: 13)).foregroundStyle(Theme.ink3)
                             .fixedSize(horizontal: false, vertical: true)
+                        if model.dcsExportMissing {
+                            Text(AppModel.dcsExportMissingText)
+                                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.conflict)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     let games = shelf(now)
                     if games.isEmpty {

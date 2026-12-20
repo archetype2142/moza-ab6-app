@@ -119,6 +119,9 @@ record! {
         pub efb_json: Option<String>,
         pub near_json: Option<String>,
         pub airports_json: Option<String>,
+        /// MOZA Cockpit removed Trim's line from DCS's Export.lua while DCS runs (the agent puts it back when DCS
+        /// closes): no DCS data until then.
+        pub dcs_export_missing: bool,
     }
 
     /// The live state.

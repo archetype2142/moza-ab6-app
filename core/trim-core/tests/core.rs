@@ -704,3 +704,35 @@ fn the_force_graph_keeps_what_went_out() {
     core.command(Command::DemoForce { demo: None });
     core.shutdown();
 }
+
+/// The agent's packets as they come off the wire, one every 100 ms; `now` swaps what it sends.
+struct Packets {
+    now: Arc<Mutex<Vec<u8>>>,
+    last: std::time::Instant,
+}
+
+impl trim_link::Link for Packets {
+    fn poll(&mut self) -> Vec<trim_proto::Message> {
+        if self.last.elapsed() < Duration::from_millis(100) {
+            return vec![];
+        }
+        self.last = std::time::Instant::now();
+        trim_proto::decode_packet(&self.now.lock().unwrap())
+    }
+    fn send(&mut self, _: trim_proto::Message) {}
+}
+
+#[test]
+fn moza_cockpit_removing_trims_dcs_line_shows_until_the_agent_stops_saying_so() {
+    let dir = temp("dcs-export");
+    let dev = Arc::new(FakeDevice::new());
+    let now = Arc::new(Mutex::new(br#"{"sim":{"st":"DCS is running","joy":"vjoy 1","dcs_export_missing":true}}"#.to_vec()));
+    let link = Packets { now: now.clone(), last: std::time::Instant::now() };
+    let core = Core::with_link(config(&dir, None), Arc::new(NoHost), dev, Box::new(link));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(core.snapshot().sim.dcs_export_missing, "{:?}", core.snapshot().sim.status);
+    *now.lock().unwrap() = br#"{"sim":{"st":"DCS is running","joy":"vjoy 1"}}"#.to_vec();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!core.snapshot().sim.dcs_export_missing, "the key is gone: so is the notice");
+    core.shutdown();
+}

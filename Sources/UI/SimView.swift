@@ -42,8 +42,9 @@ struct SimView: View {
         s.live = link.live && !paused
         s.paused = paused
         let game = link.shown?.isDCS == true ? "DCS" : "MSFS"
-        s.text = paused ? "In \(game)'s menus, or paused. The deck wakes up when you're flying."
-                        : model.feelSim || link.live ? link.status : "Feel the sim is off."
+        s.text = model.dcsExportMissing ? AppModel.dcsExportMissingText
+            : paused ? "In \(game)'s menus, or paused. The deck wakes up when you're flying."
+            : model.feelSim || link.live ? link.status : "Feel the sim is off."
         s.perSecond = link.packetsPerSecond
         s.sim = link.shown?.isDCS == true ? "DCS" : "MSFS"
         s.stick = stickText

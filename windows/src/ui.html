@@ -407,6 +407,7 @@ dialog .row { justify-content:flex-end; }
         <div class="msfs">
           <iframe id="deckframe" title="Flight deck"></iframe>
           <div class="drawer" id="drawer">
+            <p class="err" id="dcsexport" hidden style="margin:0 0 16px"></p>
             <span class="label" style="margin-bottom:8px">Stick</span>
             <div style="display:flex;flex-direction:column;gap:12px">
               <div class="tg"><label class="row"><span class="switch sm"><input type="checkbox" id="apmoves"><i></i></span><b>Autopilot moves the stick</b></label><span class="faint">With the autopilot on, the stick follows the controls by itself. Grab it to take over.</span></div>
@@ -991,6 +992,7 @@ async function poll() {
   }
   render();
 }
+const DCS_EXPORT_MISSING = "MOZA Cockpit removed Trim's DCS line. It goes back automatically when DCS closes; until then Trim gets no DCS data.";
 function render() {
   if (!S) return;
   const b = S.base, f = S.force, r = f.readout, d = S.dcs || {}, m = S.sim;
@@ -1005,10 +1007,13 @@ function render() {
   const dflying = dfresh && d.flying !== false;
   $("nav-sim").textContent = d.running ? "DCS" : "MSFS";
   $("simdot").style.background = (d.running ? dflying : fresh) ? C.ok : "transparent";
-  $("d-sim").textContent = d.running
+  $("d-sim").textContent = d.export_missing ? "DCS · no data (MOZA Cockpit)" : d.running
     ? (dflying ? `${d.title || "DCS"}${d.ias != null ? " · " + Math.round(d.ias) + " kt" : ""}` : dfresh ? "DCS · paused" : "DCS · not in a mission")
     : fresh ? `${m.title || "MSFS"}${m.ias != null ? " · " + Math.round(m.ias) + " kt" : ""}${m.ap ? " · AP" : ""}`
     : m.status === "MSFS isn't running" ? "MSFS not running" : "MSFS · " + (m.status || "waiting");
+  $("d-sim").style.color = d.export_missing ? C.conflict : "";
+  $("d-sim").title = d.export_missing ? DCS_EXPORT_MISSING : "";
+  for (const id of ["dcsexport", "play-dcsexport"]) { const e = $(id); if (e) { e.hidden = !d.export_missing; e.textContent = DCS_EXPORT_MISSING; } }
   // toolbar
   $("stop").innerHTML = f.stopped ? `<svg><use href="#i-play"/></svg>Resume force` : `<svg><use href="#i-stop"/></svg>Stop force`;
   $("stop").classList.toggle("stop", !f.stopped);

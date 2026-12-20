@@ -119,6 +119,9 @@ final class AppModel {
     var baseInfo = BaseInfo()
     var serialReady = false
     var baseError: String?
+    /// MOZA Cockpit removed Trim's line from DCS's Export.lua while DCS runs (the agent's status says so).
+    var dcsExportMissing = false
+    static let dcsExportMissingText = "MOZA Cockpit removed Trim's DCS line. It goes back automatically when DCS closes; until then Trim gets no DCS data."
     /// Motor temperature protection: what the Force page says (nil: nothing), how much of Trim's force goes out.
     var thermalNote: String?
     var thermalFactor = 1.0

@@ -16,6 +16,8 @@ pub struct SimState {
     pub latest_at: f64,
     pub ever: bool,
     pub host_status: Option<(String, f64)>,
+    /// When the agent last said MOZA Cockpit removed Trim's line from DCS's Export.lua (`"dcs_export_missing"`).
+    pub dcs_export_missing: Option<f64>,
     pub packets: u64,
     pub counted: u64,
     pub counted_from: f64,

@@ -549,3 +549,19 @@ fn addon_autopilot_hint() {
     fresh.sim.ap_moves_stick = Some(true);
     round_trip(&[Message::Telemetry(fresh)]);
 }
+
+#[test]
+fn the_dcs_export_missing_flag_rides_along_as_an_extra() {
+    let pkt = r#"{"sim":{"st":"DCS is running","joy":"vjoy 1","dcs_export_missing":true}}"#;
+    let msgs = decode_packet(pkt.as_bytes());
+    let [Message::HostStatus(h)] = &msgs[..] else { panic!("{msgs:?}") };
+    assert_eq!(h.text, "DCS is running");
+    assert_eq!(h.extra.0["sim"]["dcs_export_missing"], serde_json::Value::Bool(true));
+    // and it goes back out as it came (key order aside)
+    let v = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).unwrap();
+    assert_eq!(v(&encode_packet(&msgs)), v(pkt.as_bytes()));
+    // absent otherwise
+    let msgs = decode_packet(br#"{"sim":{"st":"DCS is running","joy":"vjoy 1"}}"#);
+    let [Message::HostStatus(h)] = &msgs[..] else { panic!("{msgs:?}") };
+    assert!(h.extra.0.get("sim").and_then(|s| s.get("dcs_export_missing")).is_none());
+}

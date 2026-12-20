@@ -242,6 +242,7 @@ final class CoreBridge {
             m.simLink.receive(obj)
         }
         m.simLink.tick(age: v.age, status: v.status, perSecond: v.perSec)
+        m.update(\.dcsExportMissing, v.dcsExportMissing)
         if v.gamesJson != gamesJSON {
             gamesJSON = v.gamesJson
             if let o = Self.object(v.gamesJson) { m.simLink.receiveGames(o) }
