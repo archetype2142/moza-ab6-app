@@ -176,6 +176,8 @@ final class SimLink {
     }
     /// Told when the autopilot light should change: (button, autopilot on). Off is also sent when data stops.
     @ObservationIgnored var onAutopilot: ((Int, Bool) -> Void)?
+    /// Every packet as it arrived, before anything is taken from it (the flight recorder).
+    @ObservationIgnored var onPacket: (([String: Any]) -> Void)?
     @ObservationIgnored var onAutopilotButtonMoved: ((Int?) -> Void)?
 
     @ObservationIgnored private(set) var latest: SimData?
@@ -241,6 +243,7 @@ final class SimLink {
     @ObservationIgnored private var keptPlan: SimPlan?
 
     private func ingest(_ obj: [String: Any]) {
+        onPacket?(obj)
         let now = Date.timeIntervalSinceReferenceDate
         if let list = obj["games"] as? [[String: Any]] {
             let g = list.compactMap(PCGame.init)

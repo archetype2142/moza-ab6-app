@@ -130,6 +130,10 @@ final class AppModel {
     @ObservationIgnored let stickLink = StickLink()
     /// DCS World's own force feedback, relayed from the PC (Fly/DCSForce.swift).
     @ObservationIgnored let dcsForce = DCSForce()
+    /// Flight recordings for the Rust core's golden tests (Model+Record.swift).
+    @ObservationIgnored let recorder = FlightRecorder()
+    var recording = false
+    @ObservationIgnored var recordedCfg: RecordedCfg?
     /// With the sim's autopilot on, the stick moves itself to where the autopilot has the controls.
     var apMovesStick = UserDefaults.standard.object(forKey: "trim.apMovesStick") as? Bool ?? true {
         didSet { UserDefaults.standard.set(apMovesStick, forKey: "trim.apMovesStick") }
@@ -150,6 +154,12 @@ final class AppModel {
         frontmostChanged(NSWorkspace.shared.frontmostApplication)
         simLink.onAutopilot = { [weak self] n, on in self?.simAutopilotLight(n, on: on) }
         simLink.onAutopilotButtonMoved = { [weak self] old in if let old { self?.simAutopilotLight(old, on: false) } }
+        simLink.onPacket = { [recorder] obj in
+            if recorder.isOn { recorder.write(["k": "sim", "t": Date.timeIntervalSinceReferenceDate, "obj": obj]) }
+        }
+        dcsForce.onLine = { [recorder] o in
+            if recorder.isOn { recorder.write(["k": "ffb", "t": Date.timeIntervalSinceReferenceDate, "o": o]) }
+        }
         simLink.start()
         dcsForce.start()
         flight.run(self)
