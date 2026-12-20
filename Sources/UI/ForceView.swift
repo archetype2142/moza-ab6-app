@@ -151,6 +151,11 @@ struct ForceView: View {
         }
     }
 
+    /// Shifter layout values 0–9 (base setting 0xD3), named as giantorth/AZOM's ab9-shifter.md lists them from PitHouse
+    /// captures on an AB9. Only the AB9 is verified; on an AB6 these may do nothing.
+    static let shifterLayouts = ["5+R, layout 1", "5+R, layout 2", "R+5", "R+6", "6+R, layout 1", "6+R, layout 2",
+                                 "7+R, layout 1", "7+R, layout 2", "R+8", "Sequential"]
+
     @State private var showTwist = false
     @State private var confirmShifter = false
 
@@ -181,14 +186,10 @@ struct ForceView: View {
             }
             if shifter {
                 HStack(spacing: 18) {
-                    RowText(title: "Layout", detail: "MOZA names these by gear count and layout number; try them and watch the Live page to see which button each gear sends.")
+                    RowText(title: "Layout", detail: "Names from MOZA's PitHouse, as recorded on an AB9; only the AB9 is verified, so try them and watch the Live page to see which button each gear sends.")
                     Spacer()
                     Picker("Layout", selection: Binding(get: { model.base[.shifterLayout] ?? 0 }, set: { model.setBase(.shifterLayout, $0) })) {
-                        ForEach(0..<3) { Text("5-speed H, layout \($0 + 1)").tag($0) }
-                        ForEach(0..<3) { Text("6-speed H, layout \($0 + 1)").tag($0 + 3) }
-                        ForEach(0..<2) { Text("7-speed H, layout \($0 + 1)").tag($0 + 6) }
-                        Text("8-speed H").tag(8)
-                        Text("Sequential (+ / −)").tag(9)
+                        ForEach(Array(Self.shifterLayouts.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
                     }
                     .labelsHidden().fixedSize()
                 }
