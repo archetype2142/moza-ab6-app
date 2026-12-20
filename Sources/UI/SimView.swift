@@ -132,6 +132,8 @@ struct SimSettings: View {
             }
             toggle("Autopilot moves the stick", "With the autopilot on, the stick follows the controls by itself. Grab it to take over.",
                    $model.apMovesStick)
+            toggle("Stick follows sim trim", "The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.",
+                   $model.followSimTrim)
             HStack {
                 Text("Autopilot light").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
                 Spacer()

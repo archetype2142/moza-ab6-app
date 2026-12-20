@@ -196,6 +196,9 @@ record! {
         pub fly_sound: bool,
         /// The POV mini stick also works the hat the PC sees (thumbhat.rs). On by default.
         pub thumb_as_hat: bool,
+        /// "Stick follows sim trim" (MSFS): the spring's centre moves with the sim's trim, and the stick goes to the
+        /// PC measured from it (trimfollow.rs). On by default.
+        pub follow_sim_trim: bool,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -223,6 +226,7 @@ pub enum Flag {
     ReverseDial,
     FlySound,
     ThumbAsHat,
+    FollowSimTrim,
     BindingsOn,
     RowsLinked,
 }

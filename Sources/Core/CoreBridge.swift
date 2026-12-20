@@ -53,7 +53,7 @@ final class CoreBridge {
         }
         for k in ["trim.aircraft"] { if let s = d.string(forKey: k) { out[k] = s } }
         for k in ["trim.feelSim", "trim.sendStick", "trim.apMovesStick", "trim.leversToSim", "trim.reverseSlider",
-                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat"] {
+                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim"] {
             if let v = d.object(forKey: k) as? Bool { out[k] = v }
         }
         if d.object(forKey: "trim.simAPButton") != nil { out["trim.simAPButton"] = d.integer(forKey: "trim.simAPButton") }
@@ -110,7 +110,7 @@ final class CoreBridge {
         }
         if let s = o["trim.aircraft"] as? String { d.set(s, forKey: "trim.aircraft") }
         for k in ["trim.feelSim", "trim.sendStick", "trim.apMovesStick", "trim.leversToSim", "trim.reverseSlider",
-                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat"] {
+                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim"] {
             if let b = o[k] as? Bool { d.set(b, forKey: k) }
         }
         if let n = o["trim.simAPButton"] as? Int { d.set(n, forKey: "trim.simAPButton") }
@@ -208,6 +208,7 @@ final class CoreBridge {
         m.update(\.feelSim, c.feelSim)
         m.update(\.sendStick, c.sendStick)
         m.update(\.thumbAsHat, c.thumbAsHat)
+        m.update(\.followSimTrim, c.followSimTrim)
         m.update(\.apMovesStick, c.apMovesStick)
         m.update(\.leversToSim, c.leversToSim)
         m.update(\.reverseSlider, c.reverseSlider)
