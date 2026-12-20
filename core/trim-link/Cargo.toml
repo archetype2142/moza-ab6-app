@@ -1,0 +1,11 @@
+[package]
+name = "trim-link"
+description = "Transports: Local (sims on this machine) and Remote (PC Viewer's UDP ports)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trim-proto.workspace = true
+trim-sims.workspace = true

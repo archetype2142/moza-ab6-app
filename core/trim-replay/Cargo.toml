@@ -1,0 +1,13 @@
+[package]
+name = "trim-replay"
+description = "Recorded flights, golden outputs and the replay harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trim-proto.workspace = true
+trim-feel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
