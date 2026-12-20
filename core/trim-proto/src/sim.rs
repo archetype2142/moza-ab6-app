@@ -198,6 +198,9 @@ pub struct SimData {
     pub joy: String,
     /// In flight (true) or in the menus (false); None until the PC has said.
     pub flying: Option<bool>,
+    /// The `"sim"` object as received: keys not modelled here (`category`, `fs_pump2`, …) and the received form
+    /// of those that are. Ignored by `==`.
+    pub extra: crate::Extra,
 }
 
 impl Default for SimData {
@@ -310,6 +313,7 @@ impl Default for SimData {
             bus_volts: None,
             joy: String::new(),
             flying: None,
+            extra: crate::Extra::default(),
         }
     }
 }
@@ -325,8 +329,9 @@ impl SimData {
         crate::wire::sim_from_json(sim, src)
     }
 
-    /// The wire's `"sim"` object. Keys whose value equals what a missing key reads as are left out, so the
-    /// packet decodes back to an equal `SimData`. `source` is not in it (it goes at the packet's top level).
+    /// The wire's `"sim"` object: `extra` as received while it still decodes to these values; otherwise the typed
+    /// fields (values that read the same when missing are left out) plus `extra`'s other keys. `source` is not in
+    /// it (it goes at the packet's top level).
     pub fn to_json(&self) -> serde_json::Map<String, serde_json::Value> {
         crate::wire::sim_to_json(self)
     }
@@ -335,7 +340,7 @@ impl SimData {
 impl Serialize for SimData {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut m = self.to_json();
-        if self.source == Source::Dcs {
+        if self.source == Source::Dcs && !m.contains_key("src") {
             m.insert("src".into(), "dcs".into());
         }
         m.serialize(s)

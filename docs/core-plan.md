@@ -54,9 +54,15 @@ How it runs:
   fields Swift keeps optional (flight deck, cockpit switches) are `Option`. This keeps the feel port 1:1 with
   Swift. `serde` (de)serializes `SimData` as the wire's `"sim"` object.
 - `Message` = `Telemetry{session, seq, sim}` | `HostStatus{text, joy}` | `Games(GameList)` | `Efb(EfbData)` |
-  `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbOp)`.
-  One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines). `FfbOp` ignores the relay's
-  extra `"type"`/`"raw"` keys, as DCSForce.swift does. JSON output keeps key order (serde_json `preserve_order`).
+  `Nearby(Vec<EfbNearby>)` | `Airport(EfbAirport)` | `Stick(StickFrame)` | `Event(SimEvent)` | `Ffb(FfbLine{op, extra})`.
+  One datagram can carry several (an `"efb"` next to `"sim"`; several FFB lines); `encode_packet` puts them back
+  together.
+- Lossless (decision 2026-12-20, option (a)): every message but `StickFrame` carries `extra: Extra`, the wire
+  object as received; `==` ignores it. `encode` writes it back unchanged while the message still decodes the same
+  (so decode → encode is byte-identical for the agent's output: the 17 real agent lines are a test), and on a change
+  writes the typed fields plus the unknown keys and the received form of unchanged values. Keys are sorted at every
+  level, like the agent's serde_json; no `preserve_order` (cargo would unify it into every dependant). Typed
+  numbers: FFB values as integers when whole (as ffb_win.rs), everything else as f64 (as sim_win.rs).
 
 ### trim-feel (the heart; pure functions, deterministic)
 ```rust

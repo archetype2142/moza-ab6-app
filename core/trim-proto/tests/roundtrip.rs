@@ -30,6 +30,10 @@ fn round_trip(msgs: &[Message]) {
     }
 }
 
+fn ffb(op: FfbOp) -> Message {
+    Message::Ffb(op.into())
+}
+
 fn tel(d: &[u8]) -> Telemetry {
     telemetry(&decode_packet(d)[0]).clone()
 }
@@ -123,7 +127,8 @@ fn status_games_and_efb() {
         msgs,
         vec![Message::HostStatus(HostStatus {
             text: "MSFS isn't running".into(),
-            joy: Some("vjoy 1".into())
+            joy: Some("vjoy 1".into()),
+            extra: Extra::default(),
         })]
     );
 
@@ -189,7 +194,7 @@ fn ffb_lines() {
     let ops: Vec<FfbOp> = decode_packet(&all[0])
         .into_iter()
         .map(|m| match m {
-            Message::Ffb(op) => op,
+            Message::Ffb(l) => l.op,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -225,10 +230,10 @@ fn ffb_lines() {
     );
     // the contract's own examples (docs/dcs-contract.md §2), where defaults matter
     let ops = decode_packet(&all[1]);
-    assert_eq!(ops[0], Message::Ffb(FfbOp::Effect { id: 3, dur: -1.0, gain: None, dir: 9000.0, axes: 3, delay: 0.0 }));
+    assert_eq!(ops[0], ffb(FfbOp::Effect { id: 3, dur: -1.0, gain: None, dir: 9000.0, axes: 3, delay: 0.0 }));
     assert_eq!(
         ops[1],
-        Message::Ffb(FfbOp::Condition {
+        ffb(FfbOp::Condition {
             id: 3,
             axis: 0,
             cp: 0.0,
@@ -239,10 +244,10 @@ fn ffb_lines() {
             dead: 0.0
         })
     );
-    assert_eq!(ops[2], Message::Ffb(FfbOp::Start { id: 3, loops: None, solo: false }));
-    assert_eq!(ops[3], Message::Ffb(FfbOp::Device(DeviceCmd::Disable)));
-    assert_eq!(ops[4], Message::Ffb(FfbOp::New { id: 9, kind: None }), "an unknown type is still a sign of life");
-    assert_eq!(ops[5], Message::Ffb(FfbOp::Unknown("later".into())));
+    assert_eq!(ops[2], ffb(FfbOp::Start { id: 3, loops: None, solo: false }));
+    assert_eq!(ops[3], ffb(FfbOp::Device(DeviceCmd::Disable)));
+    assert_eq!(ops[4], ffb(FfbOp::New { id: 9, kind: None }), "an unknown type is still a sign of life");
+    assert_eq!(ops[5], ffb(FfbOp::Unknown("later".into())));
     assert_eq!(ops.len(), 6, "a line without op is nothing, like DCSForce");
 }
 
@@ -251,10 +256,11 @@ fn stick_and_events_match_sticklink() {
     let all = samples("stick.txt");
     let msgs = decode_packet(&all[0]);
     assert_eq!(msgs, vec![Message::Stick(StickFrame::RELEASED)]);
-    // byte for byte what StickLink.release writes (serde_json keeps insertion order here)
+    // keys sorted, as the remote-desk agent's serde_json writes them (StickLink.swift puts "t" first; every reader
+    // parses JSON, so the order doesn't matter to them)
     assert_eq!(
         String::from_utf8(encode(&msgs[0])).unwrap(),
-        r#"{"t":"j","a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1}"#
+        r#"{"a":[32768,32768,32768,32768,32768,32768,0,0],"b":[0,0,0,0],"h":-1,"t":"j"}"#
     );
     let msgs = decode_packet(&all[1]);
     let Message::Stick(f) = msgs[0] else { panic!() };
@@ -262,8 +268,8 @@ fn stick_and_events_match_sticklink() {
     assert_eq!(f.buttons[0], 5);
     assert_eq!(f.hat, 2);
     let msgs = decode_packet(&all[2]);
-    assert_eq!(msgs, vec![Message::Event(SimEvent { name: "AP_MASTER".into(), value: 0 })]);
-    assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), r#"{"t":"se","e":"AP_MASTER","v":0}"#);
+    assert_eq!(msgs, vec![Message::Event(SimEvent::new("AP_MASTER", 0))]);
+    assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), r#"{"e":"AP_MASTER","t":"se","v":0}"#);
 }
 
 #[test]
@@ -313,13 +319,13 @@ fn real_dcs_ffb_lines() {
         .map(|msgs| {
             assert_eq!(msgs.len(), 1, "each real line is one message");
             match msgs.into_iter().next().unwrap() {
-                Message::Ffb(op) => op,
+                Message::Ffb(l) => l.op,
                 other => panic!("{other:?}"),
             }
         })
         .collect();
     assert_eq!(ops.len(), 16);
-    round_trip(&ops.iter().cloned().map(Message::Ffb).collect::<Vec<_>>());
+    round_trip(&ops.iter().cloned().map(ffb).collect::<Vec<_>>());
     assert_eq!(ops[0], FfbOp::Device(DeviceCmd::Reset));
     assert_eq!(ops[3], FfbOp::New { id: 1, kind: Some(EffectKind::Spring) });
     assert_eq!(ops[5], FfbOp::Effect { id: 1, dur: -1.0, gain: Some(255.0), dir: 8999.0, axes: 3, delay: 0.0 });
@@ -339,6 +345,41 @@ fn real_dcs_ffb_lines() {
     assert_eq!(ops[13], FfbOp::Periodic { id: 3, mag: 2383.0, offset: 0.0, phase: 0.0, period: 83.0 });
     assert_eq!(ops[14], FfbOp::Effect { id: 3, dur: -1.0, gain: Some(127.0), dir: 15820.0, axes: 3, delay: 0.0 });
     assert_eq!(ops[15], FfbOp::Stop { id: 3 });
+    // the relay's own keys survive: "type" on every line, "raw" on effect, "loops" on stop
+    let lines = real_lines("real-dcs-ffb.txt");
+    let Message::Ffb(l) = &decode_packet(lines[5].as_bytes())[0] else { panic!() };
+    assert_eq!(l.effect_type(), Some(EffectKind::Spring));
+    assert_eq!(l.extra["raw"]["d1"], 8191);
+}
+
+fn real_lines(file: &str) -> Vec<String> {
+    samples(file)
+        .iter()
+        .flat_map(|d| String::from_utf8(d.clone()).unwrap().lines().map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
+
+/// The 17 real agent lines (16 FFB lines, and the sim object in the agent's 47615 envelope) re-encode byte for byte,
+/// one by one and as a whole datagram.
+#[test]
+fn real_agent_lines_are_byte_identical() {
+    let mut lines = real_lines("real-dcs-ffb.txt");
+    let text = std::fs::read_to_string(format!("{}/tests/samples/real-dcs-sim.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let obj = text.lines().find(|l| l.starts_with('{')).unwrap();
+    // the agent's envelope: "joy" added to the sim object, then {"n","s","sim","src"}, keys sorted at every level
+    let mut sim: serde_json::Map<String, serde_json::Value> = serde_json::from_str(obj).unwrap();
+    sim.insert("joy".into(), "vjoy 1".into());
+    let packet = serde_json::json!({"n": 1, "s": 1797730007i64, "sim": sim, "src": "dcs"}).to_string();
+    lines.push(packet);
+    assert_eq!(lines.len(), 17);
+    for l in &lines {
+        let msgs = decode_packet(l.as_bytes());
+        assert_eq!(msgs.len(), 1, "{l}");
+        assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), *l);
+        assert_eq!(String::from_utf8(encode_packet(&msgs)).unwrap(), *l);
+    }
+    let all = lines.join("\n");
+    assert_eq!(String::from_utf8(encode_packet(&decode_packet(all.as_bytes()))).unwrap(), all);
 }
 
 /// The real sim object TrimExport.lua sent (agent.log), as the agent forwards it with "src":"dcs".
@@ -361,4 +402,44 @@ fn real_dcs_sim_object() {
     assert!(!s.on_ground && !s.gear_down && !s.menu);
     assert_eq!(s.flying, Some(true));
     assert_eq!(s.n1, 88.4683);
+}
+
+/// A changed message: the change is written, keys trim-proto doesn't model and the received form of unchanged
+/// values are kept.
+#[test]
+fn changes_keep_unknown_keys_and_received_forms() {
+    let line = r#"{"n":5,"s":9,"sim":{"category":"Airplane","gnd":false,"ias":100.0,"vs":0},"src":"dcs","x":1}"#;
+    let mut msgs = decode_packet(line.as_bytes());
+    assert_eq!(String::from_utf8(encode(&msgs[0])).unwrap(), line);
+    let Message::Telemetry(t) = &mut msgs[0] else { panic!() };
+    t.sim.ias = 120.5;
+    t.seq = 6;
+    assert_eq!(
+        String::from_utf8(encode(&msgs[0])).unwrap(),
+        r#"{"n":6,"s":9,"sim":{"category":"Airplane","gnd":false,"ias":120.5,"vs":0},"src":"dcs","x":1}"#
+    );
+
+    let line = r#"{"id":3,"mag":2383,"offset":0,"op":"periodic","period":83,"phase":0,"t":"ffb","type":"square"}"#;
+    let mut msgs = decode_packet(line.as_bytes());
+    let Message::Ffb(l) = &mut msgs[0] else { panic!() };
+    if let FfbOp::Periodic { mag, .. } = &mut l.op {
+        *mag = 500.0;
+    }
+    assert_eq!(
+        String::from_utf8(encode(&msgs[0])).unwrap(),
+        r#"{"id":3,"mag":500,"offset":0,"op":"periodic","period":83,"phase":0,"t":"ffb","type":"square"}"#
+    );
+
+    // built from scratch: typed fields only, f64 as serde_json writes it (as the agent's sim_win.rs does)
+    let t = Telemetry { session: Some(2), seq: 1, sim: SimData { ias: 90.0, ..Default::default() }, ..Default::default() };
+    assert_eq!(String::from_utf8(encode(&Message::Telemetry(t))).unwrap(), r#"{"n":1,"s":2,"sim":{"ias":90.0}}"#);
+}
+
+/// One 47615 object carrying sim, efb, near and apt (sorted, as the agent sends it) comes back as the same bytes.
+#[test]
+fn combined_object_round_trips() {
+    let line = r#"{"apt":{"elev":361.0,"freqs":[{"hz":118300000,"name":"TWR","type":6}],"icao":"EPWA","lat":52.1657,"lon":20.9671,"name":"Chopin","runways":[{"elev":361.0,"hdg":113.2,"lat":52.17,"len_ft":12106.0,"lon":20.95,"p_des":0,"p_num":11,"s_des":0,"s_num":29,"surface":0,"wid_ft":197.0}]},"efb":{"oat":8.5,"pl_names":["Pilot",""],"tank_lm":24.5,"tankcap_lm":26.0},"n":7,"near":[{"brg":12.0,"dist":3.4,"elev":341.0,"id":"EPMO","lat":52.45111,"lon":20.65167}],"s":1797720000,"sim":{"flying":1.0,"gnd":1.0,"ias":0.0}}"#;
+    let msgs = decode_packet(line.as_bytes());
+    assert_eq!(msgs.len(), 4);
+    assert_eq!(String::from_utf8(encode_packet(&msgs)).unwrap(), line);
 }
