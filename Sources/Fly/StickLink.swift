@@ -41,6 +41,17 @@ final class StickLink {
         return dir
     }
 
+    init() {
+        fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = StickLink.port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    }
+
+    /// Every input sample: sent when something changed, and every 100 ms anyway (the channel drops packets, so a
+    /// lost release never sticks). `centreXY`: pitch and roll go as centred (the autopilot is moving the stick).
+    /// `thumbAsHat`: the mini stick works the hat while the base's own hat is centred.
     func send(_ s: StickState, now: Double, centreXY: Bool, thumbAsHat: Bool = false) {
         var axes = s.axes.map { UInt32($0) }
         if centreXY { axes[0] = 32768; axes[1] = 32768 }
