@@ -133,19 +133,24 @@ pub struct FeelOptions {
     /// The stick's travel shrinks with speed (a stiff wall closing in from ~Vref to 1.57 × Vref, pitch to 0.58 of
     /// travel, roll to 0.79). Off by default.
     pub travel_shrink: bool,
+    /// Rate damping from the sim's body rates. Off by default until the PC agents' "rate check" confirms the rot_*
+    /// signs in a real flight (MSFS) and mission (DCS): a flipped axis would turn damping into anti-damping and push
+    /// the stick along with the motion.
+    pub rate_damping: bool,
 }
 
 impl Default for FeelOptions {
     fn default() -> FeelOptions {
-        FeelOptions { dyn_pressure: true, travel_shrink: false }
+        FeelOptions { dyn_pressure: true, travel_shrink: false, rate_damping: false }
     }
 }
 
 /// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
 /// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
 pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
-/// Trim follow moves the stick's centre at most this far: full travel (1:1 with a full trim).
-pub const TRIM_FOLLOW_CAP: f64 = 1.0;
+/// Trim follow moves the stick's centre at most this far: 0.9 of travel (1:1 up to 90% trim). trim-core's sender
+/// stretches each side by 1/(1 ∓ centre), so the centre must stay short of the wall; the two caps match.
+pub const TRIM_FOLLOW_CAP: f64 = 0.9;
 /// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
 pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
@@ -524,7 +529,7 @@ impl Flight {
         self.droop += (droop - self.droop) * k;
         // rate damping: the stick resists the aircraft's own pitch and roll rate, as air loads do (scaled by
         // dynamic pressure against the aircraft's reference speed)
-        let damping = match (msfs && f.rate_damping > 0.0, body_rates(d)) {
+        let damping = match (msfs && i.options.rate_damping && f.rate_damping > 0.0, body_rates(d)) {
             (true, Some(rates)) => damping_push(rates, d, f.rate_damping),
             _ => ZERO,
         };
@@ -1016,10 +1021,12 @@ impl Flight {
             if n >= was || f.weapons <= 0.0 {
                 continue;
             }
+            // a salvo kicks harder than one release: √(how many), up to 2×
+            let many = ((was - n) as f64).sqrt().min(2.0);
             match k {
                 0 => self.guns_until = t + 0.15,
-                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons),
-                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons,
+                1 => self.jolt += V2::new(0.0, 0.10 * f.weapons * many),
+                _ => self.jolt += V2::new(if k == 2 { -0.02 } else { 0.02 }, 0.03) * f.weapons * many,
             }
         }
         self.counters = now;

@@ -940,14 +940,14 @@ fn trim_follow_moves_the_spring_centre_with_the_sims_trim() {
     r.i.trim_follow_ratio = 0.2;
     let o = r.steps(100);
     assert!(near(o.stick_centre[1], 0.06, 1e-12), "{:?}", o.stick_centre);
-    // nose-down trim the other way, aileron trim, the profile's share, and the cap at full travel
+    // nose-down trim the other way, aileron trim, the profile's share, and the cap at 0.9 of travel
     r.i.trim_follow_ratio = 1.0;
     r.sim().trim_elevator = -1.0;
     r.i.profile.trim_pitch = 1.5;
     r.sim().trim_aileron = 0.4;
     r.i.profile.trim_roll = 0.5;
     let o = r.steps(200);
-    assert!(near(o.status.trim_centre.y, -1.0, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
+    assert!(near(o.status.trim_centre.y, -0.9, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
     // switched off (or ratio 0): the centre glides home
     r.i.trim_follow_ratio = 0.0;
     assert_eq!(r.steps(100).stick_centre, [0.0, 0.0]);
@@ -1176,7 +1176,12 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     // through the engine: MSFS's rot_x + is nose down and rot_z + left wing down (RATE_SIGN), so pitching up at
     // 15°/s is rot_x = −15 and rolling right at 45°/s is rot_z = −45
     let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6);
+    // off until the rate checks confirm the signs
+    assert!(!FeelOptions::default().rate_damping);
     let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d.clone() }, feel);
+    r.i.options.rate_damping = true;
     let o = r.steps(100);
     assert!(near(o.parts.controls.x, -0.045, 1e-9) && near(o.parts.controls.y, -0.045, 1e-9), "{:?}", o.parts.controls);
     // without the rates in the packet, or with the knob off: none
@@ -1466,10 +1471,16 @@ fn weapon_releases_and_countermeasures_kick_and_the_gun_rattles() {
     let j = r.step().parts.jolt;
     assert!(near(j.y, 0.10 * 0.8 * (-DT / 0.12f64).exp(), 1e-9) && j.x == 0.0, "{j:?}");
     r.steps(100);
-    // a flare: a small tap
+    // two flares at once: a small tap, √2 of one
     r.sim().flares = Some(62);
     let j = r.step().parts.jolt;
-    assert!(near(j.y, 0.03 * 0.8 * (-DT / 0.12f64).exp(), 1e-4) && j.x > 0.0, "{j:?}"); // the store's kick has ~gone
+    assert!(near(j.y, 0.03 * 0.8 * 2f64.sqrt() * (-DT / 0.12f64).exp(), 1e-4) && j.x > 0.0, "{j:?}"); // the store's kick has ~gone
+    r.steps(100);
+    // a salvo of 6 stores: capped at twice one release
+    r.sim().stores = Some(0);
+    let j = r.step().parts.jolt;
+    assert!(near(j.y, 0.2 * 0.8 * (-DT / 0.12f64).exp(), 1e-4), "{j:?}");
+    r.sim().stores = Some(5);
     r.steps(100);
     // the gun firing (rounds falling): its rattle for 0.15 s after each drop
     r.sim().gun_rounds = Some(240);
