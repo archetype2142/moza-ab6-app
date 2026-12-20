@@ -209,6 +209,8 @@ pub struct Flight {
     pub droop: f64,
     /// Rate damping's push, smoothed.
     pub damping: V2,
+    /// The braking deceleration's push (+ back; braking pushes forward), smoothed.
+    pub decel: f64,
     /// The stick shaker's on-level (0…1), and the wheel effects' phases.
     pub shaker_level: f64,
     pub(crate) shudder_phase: f64,
@@ -228,7 +230,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
-            trim_centre: ZERO, droop: 0.0, damping: ZERO, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
+            trim_centre: ZERO, droop: 0.0, damping: ZERO, decel: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
         }
     }
 }
@@ -304,6 +306,7 @@ impl Flight {
             self.trim_centre = glide(self.trim_centre, ZERO, TRIM_FOLLOW_RATE * dt);
             self.droop = 0.0;
             self.damping = ZERO;
+            self.decel = 0.0;
             self.shaker_level = 0.0;
         }
         if self.live_now {
@@ -475,8 +478,13 @@ impl Flight {
             _ => ZERO,
         };
         self.damping += (damping - self.damping) * k;
-        // the shaker runs while the sim's stall warning is on, in the air (shakers are inhibited on the ground)
-        let shaking = msfs && f.shaker > 0.0 && d.stall_warning && !d.on_ground;
+        // braking: the deceleration pushes the stick forward, on the ground (the brakes knob sizes it)
+        let decel = if msfs && f.brakes > 0.0 && d.on_ground { decel_push(d, f.brakes) } else { 0.0 };
+        self.decel += (decel - self.decel) * k;
+        // the shaker runs while the sim's stall warning is on, or from the profile's own shaker AoA, in the air
+        // (shakers are inhibited on the ground)
+        let at_aoa = f.shaker_aoa > 0.0 && d.aoa >= f.shaker_aoa && d.ias > 25.0;
+        let shaking = msfs && f.shaker > 0.0 && (d.stall_warning || at_aoa) && !d.on_ground;
         self.shaker_level += ((if shaking { 1.0 } else { 0.0 }) - self.shaker_level) * (dt / 0.03).min(1.0);
         if !shaking && self.shaker_level < 1e-3 {
             self.shaker_level = 0.0; // the motor stops
@@ -751,9 +759,9 @@ impl Flight {
         let (mut controls, mut shaker, mut wheels) = (ZERO, ZERO, ZERO);
         if self.live_now && !self.dcs_driving {
             if live_spring {
-                controls = (V2::new(0.0, self.droop) + self.damping).clamp(-0.2, 0.2);
+                controls = (V2::new(0.0, self.droop + self.decel) + self.damping).clamp(-0.2, 0.2);
             }
-            shaker = shaker_force(t, self.shaker_level, f.shaker);
+            shaker = shaker_force(t, self.shaker_level, f.shaker, f.shaker_hz);
             if let Some(d) = self.live_data.take() {
                 wheels = self.wheel_effects(&d, dt, f, t);
                 self.live_data = Some(d);
@@ -809,11 +817,11 @@ impl Flight {
             let s = self.shudder_phase.sin() * 0.1 * f.brakes * level * uneven;
             out += V2::new(s * (0.2 + 0.3 * (right - left)), s);
         }
-        // shimmy: the nose wheel's wobble, in roll, strongest at a brisk taxi (≈12–25 kt), gone by ~40 kt and when the
-        // nose wheel lifts
+        // shimmy: the nose wheel's wobble, in roll, from 5 kt, full from 12 to 50 kt, gone by 80 kt and when the nose
+        // wheel lifts
         if f.shimmy > 0.0 && nose_on_ground(d) != Some(false) {
-            let bell = clamp01((gs - 5.0) / 7.0) * clamp01((40.0 - gs) / 15.0);
-            let hz = 12.0 + 3.0 * clamp01(gs / 40.0);
+            let bell = clamp01((gs - 5.0) / 7.0) * clamp01((80.0 - gs) / 30.0);
+            let hz = 12.0 + 3.0 * clamp01(gs / 80.0);
             self.shimmy_phase = (self.shimmy_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
             let beat = 0.6 + 0.4 * (t * 2.0 * PI * 0.7).sin();
             out += V2::new(self.shimmy_phase.sin() * 0.06 * f.shimmy * bell * beat, 0.0);
@@ -852,6 +860,16 @@ pub fn damping_push(rates: V2, d: &SimData, size: f64) -> V2 {
     r * (-0.15 * size * q)
 }
 
+/// The braking deceleration's push (+ back): forward, from 1.5 ft/s² of deceleration along the nose (rolling drag
+/// is less) to full at 10 ft/s² (≈0.3 G, hard braking), × 0.12 × the brakes knob.
+pub fn decel_push(d: &SimData, size: f64) -> f64 {
+    if d.ground_kt <= 1.0 {
+        return 0.0;
+    }
+    let decel = (-d.az).max(0.0);
+    -0.12 * size * clamp01((decel - 1.5) / 8.5)
+}
+
 /// Elevator droop's push (+ back): `size` × the share of the tail not yet held up by airflow. Airflow is airspeed
 /// plus prop wash (up to 0.8 of the stall speed's worth at full throttle, with the engine running), against the
 /// stall speed (VS1, else 50 kt).
@@ -864,12 +882,14 @@ pub fn droop_push(d: &SimData, size: f64) -> f64 {
     0.15 * size * (1.0 - held)
 }
 
-/// The stick shaker: a near-square 26 Hz rattle, mostly fore and aft, at `level` (0…1) × the profile's `size`.
-pub fn shaker_force(t: f64, level: f64, size: f64) -> V2 {
+/// The stick shaker: a near-square rattle at `hz` (5…30, 0 = 26), mostly fore and aft, at `level` (0…1) × the
+/// profile's `size`.
+pub fn shaker_force(t: f64, level: f64, size: f64, hz: f64) -> V2 {
     if level <= 0.0 || size <= 0.0 {
         return ZERO;
     }
-    let s = (3.0 * (t * 2.0 * PI * 26.0).sin()).tanh() / 3.0f64.tanh();
+    let hz = if hz > 0.0 { hz.clamp(5.0, 30.0) } else { 26.0 };
+    let s = (3.0 * (t * 2.0 * PI * hz).sin()).tanh() / 3.0f64.tanh();
     V2::new(0.15 * s, s) * 0.12 * size * level
 }
 

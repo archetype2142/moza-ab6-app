@@ -1071,7 +1071,7 @@ fn stick_shaker_rattles_at_the_stall_warning_on_aircraft_that_have_one() {
     assert!((50..=54).contains(&n), "{n}");
     assert!(near(peak, 0.12 * 0.8, 0.004), "{peak}");
     // exact shape: near-square, mostly fore and aft
-    let s = flight::shaker_force(1.0 / 104.0, 1.0, 1.0); // a quarter period: the top
+    let s = flight::shaker_force(1.0 / 104.0, 1.0, 1.0, 0.0); // a quarter period: the top
     assert!(near(s.y, 0.12, 1e-12) && near(s.x, 0.15 * 0.12, 1e-12));
     // separate from the buffet: the buffet still comes from the stall itself
     assert!(r.step().parts.buffet == V2::default(), "quiet() has the buffet knob at 0");
@@ -1097,12 +1097,14 @@ fn nosewheel_shimmy_wobbles_roll_at_a_brisk_taxi() {
     r.i.dt = 0.001;
     r.steps(50);
     let (n, peak) = crossings(&mut r, 1000, |p| p.wheels.x);
-    // 12 Hz + 3 × 18/40 = 13.35 Hz: about 27 crossings a second
-    assert!((25..=29).contains(&n), "{n}");
+    // 12 Hz + 3 × 18/80 = 12.7 Hz: about 25 crossings a second
+    assert!((24..=27).contains(&n), "{n}");
     assert!(peak > 0.02 && peak <= 0.06 * 0.6 + 1e-12, "{peak}");
     assert_eq!(r.step().parts.wheels.y, 0.0, "roll only without brakes");
-    // gone by 40 kt, and below a walking pace
-    for kt in [45.0, 4.0] {
+    // still there at 60 kt (MOZA's 5–80 kt), gone by 80 kt, and below a walking pace
+    let mut r = Run::new(SimData { ground_kt: 60.0, ..taxi.clone() }, feel);
+    assert!((0..100).map(|_| r.step().parts.wheels.x.abs()).fold(0.0, f64::max) > 0.01);
+    for kt in [85.0, 4.0] {
         let mut r = Run::new(SimData { ground_kt: kt, ..taxi.clone() }, feel);
         assert_eq!(r.steps(100).parts.wheels, V2::default(), "{kt} kt");
     }
@@ -1181,5 +1183,44 @@ fn rate_damping_resists_the_aircrafts_own_rotation() {
     let mut r = Run::new(d.clone(), feel);
     assert_eq!(r.steps(100).parts.controls, V2::default());
     let mut r = Run::new(SimData { rot_x: Some(-15.0), rot_z: Some(-45.0), ..d }, quiet());
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+}
+
+#[test]
+fn shaker_from_its_own_aoa_and_at_its_own_rate() {
+    // the jet class shakes from 17° AoA even before the sim's warning, at 28 Hz
+    let jet = SimFeel { turbulence: 0.0, buffet: 0.0, ground: 0.0, engine: 0.0, systems: 0.0, rate_damping: 0.0, ..find("jet").feel };
+    assert_eq!((jet.shaker_aoa, jet.shaker_hz), (17.0, 28.0));
+    let mut r = Run::new(SimData { aoa: 16.0, stall_aoa: 0.0, ..cruise() }, jet);
+    assert_eq!(r.steps(50).parts.shaker, V2::default());
+    r.sim().aoa = 17.5;
+    r.steps(10);
+    r.i.dt = 0.001;
+    let (n, _) = crossings(&mut r, 1000, |p| p.shaker.y);
+    assert!((54..=58).contains(&n), "28 Hz: {n}");
+    // rates are kept to 5–30 Hz
+    let top = |hz: f64| flight::shaker_force(1.0 / (4.0 * hz.clamp(5.0, 30.0)), 1.0, 1.0, hz).y;
+    assert!(near(top(40.0), 0.12, 1e-12) && near(top(2.0), 0.12, 1e-12));
+    // a profile without its own AoA waits for the warning (the SF50, the PC-12)
+    assert_eq!(find("sf50").feel.shaker_aoa, 0.0);
+    let mut r = Run::new(SimData { aoa: 25.0, ..cruise() }, quiet().msfs(0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0));
+    assert_eq!(r.steps(50).parts.shaker, V2::default());
+}
+
+#[test]
+fn braking_deceleration_pushes_the_stick_forward() {
+    let roll = SimData { on_ground: true, ias: 40.0, ground_kt: 40.0, ..cruise() };
+    // exact: 1.5 ft/s² of drag is nothing, 10 ft/s² (≈0.3 G) is the full 0.12 × knob
+    assert_eq!(flight::decel_push(&SimData { az: -1.0, ..roll.clone() }, 1.0), 0.0);
+    assert!(near(flight::decel_push(&SimData { az: -5.75, ..roll.clone() }, 0.6), -0.12 * 0.6 * 0.5, 1e-12));
+    assert!(near(flight::decel_push(&SimData { az: -20.0, ..roll.clone() }, 0.6), -0.072, 1e-12));
+    assert_eq!(flight::decel_push(&SimData { az: 8.0, ..roll.clone() }, 0.6), 0.0, "accelerating");
+    assert_eq!(flight::decel_push(&SimData { az: -8.0, ground_kt: 0.5, ..roll.clone() }, 0.6), 0.0, "stopped");
+    // through the engine, in the controls part; not in the air
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.6, 0.0, 0.0);
+    let mut r = Run::new(SimData { az: -20.0, ..roll.clone() }, feel);
+    let o = r.steps(100);
+    assert!(near(o.parts.controls.y, -0.072, 1e-9), "{:?}", o.parts.controls);
+    let mut r = Run::new(SimData { az: -20.0, on_ground: false, ..roll }, feel);
     assert_eq!(r.steps(100).parts.controls, V2::default());
 }

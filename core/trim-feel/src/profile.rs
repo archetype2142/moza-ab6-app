@@ -43,6 +43,10 @@ pub struct SimFeel {
     pub shimmy: f64,
     /// Rate damping: the stick resists the aircraft's own pitch and roll rate (0…1).
     pub rate_damping: f64,
+    /// The shaker also runs from this AoA (degrees) up, as well as on the sim's stall warning (0 = the warning only).
+    pub shaker_aoa: f64,
+    /// The shaker's rate, Hz (5…30; 0 = 26).
+    pub shaker_hz: f64,
 }
 
 impl Default for SimFeel {
@@ -67,6 +71,8 @@ impl Default for SimFeel {
             brakes: 0.0,
             shimmy: 0.0,
             rate_damping: 0.0,
+            shaker_aoa: 0.0,
+            shaker_hz: 0.0,
         }
     }
 }
@@ -107,7 +113,7 @@ const fn make(centring: f64, g_weight: f64, g_range: f64, speed_weight: f64, rol
     // guns keeps SimFeel's default: no profile sets it
     SimFeel { g_weight, speed_weight, roll_share, turbulence, buffet, guns: 0.5, ground, engine, systems, centring,
               g_range, stall_on_warning, trim_pitch: 0.0, trim_roll: 0.0, droop: 0.0, shaker: 0.0, brakes: 0.0, shimmy: 0.0,
-              rate_damping: 0.0 }
+              rate_damping: 0.0, shaker_aoa: 0.0, shaker_hz: 0.0 }
 }
 
 impl SimFeel {
@@ -116,6 +122,11 @@ impl SimFeel {
     pub const fn msfs(self, trim_pitch: f64, trim_roll: f64, droop: f64, shaker: f64, brakes: f64, shimmy: f64,
                       rate_damping: f64) -> SimFeel {
         SimFeel { trim_pitch, trim_roll, droop, shaker, brakes, shimmy, rate_damping, ..self }
+    }
+
+    /// The shaker's own AoA (degrees, 0 = the sim's stall warning only) and rate (Hz, 0 = 26).
+    pub const fn shaker_at(self, shaker_aoa: f64, shaker_hz: f64) -> SimFeel {
+        SimFeel { shaker_aoa, shaker_hz, ..self }
     }
 }
 
@@ -154,7 +165,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "sf50", name: "Cirrus Vision Jet G2",
         detail: "Personal jet: medium weight, firm at speed, smooth turbine, gear that rumbles and clunks.",
         matches: &["vision", "sf50"],
-        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.5, 0.4) },
+        feel: make(0.45, 0.6, 2.5, 0.55, 0.45, 0.6, 0.6, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.5, 0.4).shaker_at(0.0, 26.0) },
     AircraftProfile { id: "c408", name: "Cessna 408 SkyCourier",
         detail: "Big twin turboprop: heavy yoke, heavy ailerons, loads up quickly with G and speed.",
         matches: &["408", "skycourier", "sky courier"],
@@ -162,7 +173,7 @@ pub static PROFILES: &[AircraftProfile] = &[
     AircraftProfile { id: "pc12", name: "Pilatus PC-12",
         detail: "Big single turboprop: solid yoke that firms up with speed and G, a strong shudder at the stall warning (its stick shaker), the turbine's hum, gear that rumbles and clunks.",
         matches: &["pc-12", "pc12", "pc 12", "pilatus"],
-        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.8, 0.6, 0.5, 0.6) },
+        feel: make(0.5, 0.7, 2.4, 0.7, 0.55, 0.65, 0.85, 0.6, 0.3, 0.6, false).msfs(1.0, 1.0, 0.5, 0.8, 0.6, 0.5, 0.6).shaker_at(0.0, 24.0) },
     AircraftProfile { id: "da40", name: "Diamond DA40",
         detail: "Stick-flown and crisp: light centre, light roll, a clear stall buffet, the engine's beat.",
         matches: &["da40", "da 40", "da-40"],
@@ -183,7 +194,7 @@ pub static CLASSES: &[AircraftProfile] = &[
     AircraftProfile { id: "jet", name: "Jet (any)",
         detail: "Any jet without its own profile: a firm, airliner-like gradient, little G range, smooth engines, a stick shaker at the stall warning.",
         matches: &[],
-        feel: make(0.55, 0.7, 1.8, 0.6, 0.5, 0.6, 0.7, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.4, 0.4) },
+        feel: make(0.55, 0.7, 1.8, 0.6, 0.5, 0.6, 0.7, 0.6, 0.15, 0.6, false).msfs(1.0, 1.0, 0.0, 0.8, 0.5, 0.4, 0.4).shaker_at(17.0, 28.0) },
 ];
 
 /// `AircraftProfile.other`: the user's own settings for anything without a profile (SimFeel's defaults).
