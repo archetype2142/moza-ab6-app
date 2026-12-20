@@ -25,6 +25,8 @@ use crate::safety::pid;
 
 /// Each stream effect's duration: how long the base keeps pushing if Trim stops talking.
 pub const EFFECT_MS: u16 = 3000;
+/// The longest test push: `pulse` caps its length here, whatever the caller asks.
+pub const MAX_PULSE_MS: u16 = 1000;
 /// How often the stream effects are restarted while streaming.
 pub const REFRESH: Duration = Duration::from_millis(1000);
 /// After the base refuses effects twice running, wait this long before asking again.
@@ -241,8 +243,10 @@ impl Ffb {
         i.running = false;
     }
 
-    /// A short push, −1…1 per axis (x + right, y + back), scaled by the current strength. The Force page's test push.
+    /// A short push, −1…1 per axis (x + right, y + back), scaled by the current strength, 1 to
+    /// [`MAX_PULSE_MS`] ms long. The Force page's test push.
     pub fn pulse(&self, x: f64, y: f64, ms: u16) {
+        let ms = ms.clamp(1, MAX_PULSE_MS);
         let mut i = self.lock();
         if !i.enabled || i.handed_over || self.hid.is_none() {
             return;
