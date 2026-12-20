@@ -10,7 +10,9 @@ use crate::format::{Out, Recording};
 use crate::runner::Step;
 use std::collections::BTreeMap;
 
-pub const DETERMINISTIC_PARTS: &[&str] = &["held", "buffet", "hum", "jolt"];
+/// (`controls`, `shaker` and `wheels` are Trim's own MSFS effects; recordings made before them lack the keys, which
+/// are then skipped.)
+pub const DETERMINISTIC_PARTS: &[&str] = &["held", "buffet", "hum", "jolt", "controls", "shaker", "wheels"];
 pub const RANDOM_PARTS: &[&str] = &["bumps", "effects", "airframe", "rattle", "log_total", "total"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

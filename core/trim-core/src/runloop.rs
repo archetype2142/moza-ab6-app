@@ -281,6 +281,8 @@ impl Loop {
                 feel_sim: s.settings.feel_sim,
                 ap_moves_stick: s.settings.ap_moves_stick,
                 demo,
+                // trim-feel's "Stick follows sim trim": off until the stick sender sends stick − stick_centre (core-app)
+                trim_follow: false,
             };
             let raw = s.raw_xy;
             travel::tick(&mut s, now, raw);

@@ -881,3 +881,205 @@ fn dcs_relay_steps_trims_own_shakes_back() {
     assert!(near(y.status.ground_level, x.status.ground_level * 0.6, 1e-15));
     assert!(near(y.parts.effects.y, x.parts.effects.y * 0.6, 1e-15));
 }
+
+// MARK: Trim's own MSFS effects (not in the Swift): trim follow, droop, shaker, brake shudder, shimmy
+
+/// The C172 with every Swift effect off and the new MSFS knobs as its profile has them.
+fn c172_msfs() -> SimFeel {
+    let c = find("c172").feel;
+    quiet().msfs(c.trim_pitch, c.trim_roll, c.droop, c.shaker, c.brakes, c.shimmy, c.rate_damping)
+}
+
+#[test]
+fn new_knobs_default_off_and_old_json_reads_them_off() {
+    let d = SimFeel::default();
+    assert_eq!((d.trim_pitch, d.trim_roll, d.droop, d.shaker, d.brakes, d.shimmy, d.rate_damping), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    let old: SimFeel = serde_json::from_str(r#"{"gWeight":0.6,"buffet":0.7}"#).unwrap();
+    assert_eq!((old.droop, old.shaker, old.trim_pitch), (0.0, 0.0, 0.0));
+    assert!(!FeelInput::default().trim_follow);
+    // with the knobs off (and trim follow off) nothing new moves, whatever the sim says
+    let busy = SimData { trim_elevator: 0.8, trim_aileron: -0.5, stall_warning: true, parking_brake: true, ..cruise() };
+    let mut r = Run::new(busy, quiet());
+    r.i.trim_follow = false;
+    let o = r.steps(100);
+    assert_eq!((o.parts.controls, o.parts.shaker, o.parts.wheels), (V2::default(), V2::default(), V2::default()));
+    assert_eq!(o.stick_centre, [0.0, 0.0]);
+    // and the parts the Swift has are the same as with a plain cruise packet's trim at 0
+    let mut plain = Run::new(SimData { trim_elevator: 0.0, trim_aileron: 0.0, ..r.i.sim.clone().unwrap() }, quiet());
+    let p = plain.steps(100);
+    assert_eq!(o.parts.held, p.parts.held);
+    assert_eq!(o.hold, p.hold);
+}
+
+#[test]
+fn trim_follow_moves_the_spring_centre_with_the_sims_trim() {
+    let f = c172_msfs();
+    assert_eq!((f.trim_pitch, f.trim_roll), (0.35, 0.0));
+    let mut r = Run::new(SimData { trim_elevator: 0.6, ..cruise() }, f);
+    r.i.trim_follow = true;
+    // the centre glides at the trim hold's 1.4 travel/s
+    let o = r.step();
+    assert!(near(o.status.trim_centre.y, 1.4 * DT, 1e-12), "{:?}", o.status.trim_centre);
+    let o = r.steps(100);
+    let c = 0.6 * 0.35;
+    assert!(near(o.status.trim_centre.y, c, 1e-12) && o.status.trim_centre.x == 0.0);
+    assert_eq!(o.stick_centre, o.status.trim_centre.arr());
+    // the stick resting there: no spring push (cruise at 1 G has no per-G push either)
+    r.i.stick = [0.0, c];
+    let o = r.step();
+    assert!(o.parts.held.length() < 1e-12, "{:?}", o.parts.held);
+    // at the old centre the spring pulls it back toward the trim
+    r.i.stick = [0.0, 0.0];
+    assert!(r.step().parts.held.y > 0.0);
+    // the hold keeps it there against the base's own centring spring, as for Trim's own trim point
+    let o = r.steps(200);
+    assert!(o.hold[1] > 0.05, "{:?}", o.hold);
+    // nose-down trim the other way, and the cap at half travel
+    r.sim().trim_elevator = -1.0;
+    r.i.profile.trim_pitch = 0.8;
+    r.sim().trim_aileron = 1.0;
+    r.i.profile.trim_roll = 0.2;
+    let o = r.steps(200);
+    assert!(near(o.status.trim_centre.y, -0.5, 1e-12) && near(o.status.trim_centre.x, 0.2, 1e-12), "{:?}", o.status.trim_centre);
+    // switched off: the centre glides home
+    r.i.trim_follow = false;
+    let o = r.steps(100);
+    assert_eq!(o.stick_centre, [0.0, 0.0]);
+}
+
+#[test]
+fn trim_follow_is_msfs_only_and_not_for_fly_by_wire() {
+    let mut r = Run::new(SimData { trim_elevator: 0.6, source: trim_proto::sim::Source::Dcs, ..cruise() }, c172_msfs());
+    r.i.trim_follow = true;
+    assert_eq!(r.steps(100).stick_centre, [0.0, 0.0]);
+    let f18 = find("fa18").feel;
+    let mut r = Run::new(SimData { trim_elevator: 0.6, ..cruise() }, f18);
+    r.i.trim_follow = true;
+    assert_eq!(r.steps(100).stick_centre, [0.0, 0.0]);
+    // leaving live (data stops) glides the centre home too
+    let mut r = Run::new(SimData { trim_elevator: 0.6, ..cruise() }, c172_msfs());
+    r.i.trim_follow = true;
+    assert!(r.steps(100).stick_centre[1] > 0.2);
+    r.i.sim_fresh = false;
+    let o = r.steps(100);
+    assert!(!o.status.live_now && o.stick_centre == [0.0, 0.0]);
+}
+
+#[test]
+fn droop_rests_the_stick_aft_until_airflow_lifts_it() {
+    let parked = SimData { on_ground: true, ias: 0.0, ground_kt: 0.0, rpm: 0.0, throttle: 0.0, vs1: 48.0, ..cruise() };
+    // engine off, no airflow: the whole droop, 0.15 × the knob, pushing back
+    assert!(near(flight::droop_push(&parked, 0.6), 0.09, 1e-12));
+    // idle: a little prop wash
+    let idle = SimData { rpm: 700.0, throttle: 0.1, ..parked.clone() };
+    assert!(near(flight::droop_push(&idle, 0.6), 0.09 * (1.0 - 0.08f64.powi(2)), 1e-12));
+    // full power on the brakes: prop wash lifts most of it
+    let runup = SimData { rpm: 2300.0, throttle: 1.0, ..parked.clone() };
+    assert!(near(flight::droop_push(&runup, 0.6), 0.09 * (1.0 - 0.64), 1e-12));
+    // flying at the stall speed or faster: gone
+    assert_eq!(flight::droop_push(&SimData { ias: 48.0, ..parked.clone() }, 0.6), 0.0);
+    assert_eq!(flight::droop_push(&SimData { ias: 120.0, rpm: 2300.0, ..parked.clone() }, 0.6), 0.0);
+    // without VS1 the stall speed is taken as 50 kt
+    assert!(near(flight::droop_push(&SimData { vs1: 0.0, ias: 25.0, ..parked.clone() }, 1.0), 0.15 * 0.75, 1e-12));
+
+    // through the engine: smoothed into the "controls" part
+    let mut r = Run::new(parked.clone(), c172_msfs());
+    let o = r.steps(100);
+    assert!(near(o.parts.controls.y, 0.09, 1e-9) && o.parts.controls.x == 0.0, "{:?}", o.parts.controls);
+    assert!(near(o.status.droop, 0.09, 1e-9));
+    // a jet profile has none
+    let mut r = Run::new(parked.clone(), find("jet").feel);
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+    // DCS gets none
+    let mut r = Run::new(SimData { source: trim_proto::sim::Source::Dcs, ..parked }, c172_msfs());
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+}
+
+/// Zero crossings of one axis of a part over `n` steps, and its peak.
+fn crossings(r: &mut Run, n: usize, part: fn(&Parts) -> f64) -> (usize, f64) {
+    let (mut last, mut count, mut peak) = (0.0f64, 0, 0.0f64);
+    for _ in 0..n {
+        r.i.t += r.i.dt; // the clock at the sample rate (Run::step always adds 10 ms)
+        let v = part(&r.feel.tick(&r.i).parts);
+        if v != 0.0 && last != 0.0 && v.signum() != last.signum() {
+            count += 1;
+        }
+        if v != 0.0 {
+            last = v;
+        }
+        peak = peak.max(v.abs());
+    }
+    (count, peak)
+}
+
+#[test]
+fn stick_shaker_rattles_at_the_stall_warning_on_aircraft_that_have_one() {
+    let shaker_feel = quiet().msfs(0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0);
+    let warn = SimData { stall_warning: true, ..cruise() };
+    let mut r = Run::new(warn.clone(), shaker_feel);
+    r.steps(20);
+    // 26 Hz: 52 crossings a second (sampled at 1 kHz to see it)
+    r.i.dt = 0.001;
+    let (n, peak) = crossings(&mut r, 1000, |p| p.shaker.y);
+    assert!((50..=54).contains(&n), "{n}");
+    assert!(near(peak, 0.12 * 0.8, 0.004), "{peak}");
+    // exact shape: near-square, mostly fore and aft
+    let s = flight::shaker_force(1.0 / 104.0, 1.0, 1.0); // a quarter period: the top
+    assert!(near(s.y, 0.12, 1e-12) && near(s.x, 0.15 * 0.12, 1e-12));
+    // separate from the buffet: the buffet still comes from the stall itself
+    assert!(r.step().parts.buffet == V2::default(), "quiet() has the buffet knob at 0");
+    // off without the warning, and on the ground
+    r.sim().stall_warning = false;
+    r.i.dt = DT;
+    let o = r.steps(30);
+    assert_eq!(o.parts.shaker, V2::default(), "stops within 0.3 s");
+    let mut r = Run::new(SimData { on_ground: true, ..warn.clone() }, shaker_feel);
+    assert_eq!(r.steps(100).parts.shaker, V2::default());
+    // the C172 has none (it keeps its buffet); the PC-12, the SF50 and the jet class have one
+    assert_eq!(find("c172").feel.shaker, 0.0);
+    assert!(find("pc12").feel.shaker > 0.0 && find("sf50").feel.shaker > 0.0 && find("jet").feel.shaker > 0.0);
+    let mut r = Run::new(warn, c172_msfs());
+    assert_eq!(r.steps(100).parts.shaker, V2::default());
+}
+
+#[test]
+fn nosewheel_shimmy_wobbles_roll_at_a_brisk_taxi() {
+    let taxi = SimData { on_ground: true, ias: 15.0, ground_kt: 18.0, rpm: 1200.0, throttle: 0.3, ..cruise() };
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.0);
+    let mut r = Run::new(taxi.clone(), feel);
+    r.i.dt = 0.001;
+    r.steps(50);
+    let (n, peak) = crossings(&mut r, 1000, |p| p.wheels.x);
+    // 12 Hz + 3 × 18/40 = 13.35 Hz: about 27 crossings a second
+    assert!((25..=29).contains(&n), "{n}");
+    assert!(peak > 0.02 && peak <= 0.06 * 0.6 + 1e-12, "{peak}");
+    assert_eq!(r.step().parts.wheels.y, 0.0, "roll only without brakes");
+    // gone by 40 kt, and below a walking pace
+    for kt in [45.0, 4.0] {
+        let mut r = Run::new(SimData { ground_kt: kt, ..taxi.clone() }, feel);
+        assert_eq!(r.steps(100).parts.wheels, V2::default(), "{kt} kt");
+    }
+    // in the air: none
+    let mut r = Run::new(SimData { on_ground: false, ..taxi }, feel);
+    assert_eq!(r.steps(100).parts.wheels, V2::default());
+}
+
+#[test]
+fn brake_shudder_grows_with_brakes_and_groundspeed() {
+    // until the toe brakes arrive in SimData, the parking brake set while rolling is full brakes
+    let feel = quiet().msfs(0.0, 0.0, 0.0, 0.0, 0.6, 0.0, 0.0);
+    let peak_at = |kt: f64, brake: bool| {
+        let mut r = Run::new(SimData { on_ground: true, ias: kt, ground_kt: kt, parking_brake: brake, ..cruise() }, feel);
+        r.i.dt = 0.001;
+        r.steps(50);
+        crossings(&mut r, 1000, |p| p.wheels.y)
+    };
+    let (n10, p10) = peak_at(10.0, true);
+    let (n30, p30) = peak_at(30.0, true);
+    assert!(p10 > 0.0 && p30 > 2.0 * p10, "{p10} {p30}");
+    assert!(p30 <= 0.1 * 0.6 * 0.75 + 1e-9, "{p30}"); // brakes × (30/40 of the speed scale)
+    // quicker with speed: 12 + 0.25·kt Hz
+    assert!((27..=31).contains(&n10) && (37..=41).contains(&n30), "{n10} {n30}");
+    assert_eq!(peak_at(30.0, false).1, 0.0, "no brakes, no shudder");
+    assert_eq!(peak_at(0.5, true).1, 0.0, "standing still");
+}

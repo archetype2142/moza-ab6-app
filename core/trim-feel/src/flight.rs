@@ -10,7 +10,7 @@ use crate::rng::Rng;
 use crate::v2::{clamp01, glide, V2, ZERO};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
-use trim_proto::SimData;
+use trim_proto::{SimData, Source};
 
 /// `FlightSim.LiveFeel`: what the forces read instead of the demo's own speed and stall maths.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +60,12 @@ pub struct Parts {
     pub hum: V2,
     pub airframe: V2,
     pub jolt: V2,
+    /// MSFS effects beyond the Swift (0 when the profile's knobs are off): elevator droop and rate damping.
+    pub controls: V2,
+    /// The stick shaker.
+    pub shaker: V2,
+    /// Brake shudder and nosewheel shimmy.
+    pub wheels: V2,
     /// What the Swift's force log calls "total": everything above before the hum, airframe and jolt.
     pub log_total: V2,
     /// The whole flight force (`simForce`), before the mixer.
@@ -101,7 +107,17 @@ pub struct FlightIn<'a> {
     pub hold_vel: V2,
     pub shake_guard_until: f64,
     pub dcs_active: bool,
+    /// "Stick follows sim trim": the live spring's centre follows the sim's elevator and aileron trim (MSFS only).
+    pub trim_follow: bool,
 }
+
+/// ELEVATOR TRIM PCT and AILERON TRIM PCT's signs, as the stick's: + nose-up trim moves the resting stick back,
+/// + aileron trim moves it right. Assumed from the events (ELEV_TRIM_UP raises it); to be checked in MSFS.
+pub const TRIM_SIGN: V2 = V2 { x: 1.0, y: 1.0 };
+/// Trim follow moves the stick's centre at most this far (like the autopilot's half travel).
+pub const TRIM_FOLLOW_CAP: f64 = 0.5;
+/// How fast the centre moves: the trim hold's glide (1.4 travel/s), so a trim runaway never yanks the stick.
+pub const TRIM_FOLLOW_RATE: f64 = 1.4;
 
 /// MSFS's menus or its pause, where the packet's numbers are made up (281 kt, overspeed on, the aircraft at 0°, 0°):
 /// no live force and no autopilot follow then. True when
@@ -184,6 +200,14 @@ pub struct Flight {
     pub(crate) ghost_push: V2,
     pub(crate) ghost_i: V2,
     pub force: V2,
+    /// Trim follow: where the live spring centres now (stick units, glided), ZERO when it doesn't follow.
+    pub trim_centre: V2,
+    /// Elevator droop's push (+ back), smoothed.
+    pub droop: f64,
+    /// The stick shaker's on-level (0…1), and the wheel effects' phases.
+    pub shaker_level: f64,
+    pub(crate) shudder_phase: f64,
+    pub(crate) shimmy_phase: f64,
 }
 
 impl Default for Flight {
@@ -199,6 +223,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
+            trim_centre: ZERO, droop: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
         }
     }
 }
@@ -269,6 +294,11 @@ impl Flight {
                     self.ghost_target = None;
                 }
             }
+        }
+        if !self.live_now {
+            self.trim_centre = glide(self.trim_centre, ZERO, TRIM_FOLLOW_RATE * dt);
+            self.droop = 0.0;
+            self.shaker_level = 0.0;
         }
         if self.live_now {
             self.follow(dt, i, notes);
@@ -407,8 +437,34 @@ impl Flight {
         self.was_on_ground = d.on_ground;
 
         self.follow_autopilot(d, dt, i);
+        self.follow_msfs(d, dt, k, i);
 
         self.jolt *= (-dt / 0.12).exp();
+    }
+
+    /// Trim's own MSFS additions (not in the Swift): the trim-follow centre, elevator droop and the shaker's level.
+    /// All off for DCS, and each off while its profile knob is 0.
+    fn follow_msfs(&mut self, d: &SimData, dt: f64, k: f64, i: &FlightIn) {
+        let f = i.profile;
+        let msfs = d.source == Source::Msfs;
+        // trim follow: the sim's trim (−1…1) as a stick offset, capped, gliding like the trim hold
+        let goal = if msfs && i.trim_follow {
+            V2::new(d.trim_aileron * TRIM_SIGN.x * f.trim_roll, d.trim_elevator * TRIM_SIGN.y * f.trim_pitch)
+                .clamp(-TRIM_FOLLOW_CAP, TRIM_FOLLOW_CAP)
+        } else {
+            ZERO
+        };
+        self.trim_centre = glide(self.trim_centre, goal, TRIM_FOLLOW_RATE * dt);
+        // droop: the elevator's weight pulls the stick aft until airflow over the tail holds it up; prop wash
+        // (throttle, with the engine running) counts like airspeed. Gone by the stall speed.
+        let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop) } else { 0.0 };
+        self.droop += (droop - self.droop) * k;
+        // the shaker runs while the sim's stall warning is on, in the air (shakers are inhibited on the ground)
+        let shaking = msfs && f.shaker > 0.0 && d.stall_warning && !d.on_ground;
+        self.shaker_level += ((if shaking { 1.0 } else { 0.0 }) - self.shaker_level) * (dt / 0.03).min(1.0);
+        if !shaking && self.shaker_level < 1e-3 {
+            self.shaker_level = 0.0; // the motor stops
+        }
     }
 
     /// With the sim's autopilot on, the stick flies itself to where the autopilot has the elevator and ailerons
@@ -572,6 +628,7 @@ impl Flight {
         let t = i.t;
         let stick = i.stick;
         let mut out = ZERO;
+        let mut live_spring = false;
 
         if let (true, Some(target)) = (self.ghost_on, self.ghost_target) {
             // the stick flies itself: a soft, well-damped hold toward where Trim wants it, the push rate-limited too
@@ -614,12 +671,15 @@ impl Flight {
             let ky = (0.2 * c + 0.3 * (f.speed_weight / 0.4) * sf + g_stiff) * slack;
             let per_g = 0.25 * gw * g_load * slack;
             let prog = |v: f64| v * (1.0 + 0.9 * v.abs());
-            out += V2::new(-kx * prog(stick.x), -ky * prog(stick.y) - per_g);
+            // trim follow (Trim's own, not in the Swift): the spring centres where the sim's trim puts the stick
+            let rel = stick - self.trim_centre;
+            out += V2::new(-kx * prog(rel.x), -ky * prog(rel.y) - per_g);
             // breakout: a fly-by-wire stick (and a heavy yoke) takes a definite push to leave centre (F/A-18 ≈ 0.05)
             let bo = 0.0f64.max(f.centring - 0.35) * 0.2;
             if bo > 0.0 {
-                out -= V2::new((stick.x / 0.06).tanh(), (stick.y / 0.06).tanh()) * bo * slack;
+                out -= V2::new((rel.x / 0.06).tanh(), (rel.y / 0.06).tanh()) * bo * slack;
             }
+            live_spring = true;
         } else {
             // heavier controls: a spring on top of the base's own, scaled by G and speed
             let k = self.springs(f);
@@ -670,6 +730,20 @@ impl Flight {
             }
         }
         out += fx;
+
+        // Trim's own MSFS additions (not in the Swift), each zero while its profile knob is 0
+        let (mut controls, mut shaker, mut wheels) = (ZERO, ZERO, ZERO);
+        if self.live_now && !self.dcs_driving {
+            if live_spring {
+                controls = V2::new(0.0, self.droop).clamp(-0.2, 0.2);
+            }
+            shaker = shaker_force(t, self.shaker_level, f.shaker);
+            if let Some(d) = self.live_data.take() {
+                wheels = self.wheel_effects(&d, dt, f, t);
+                self.live_data = Some(d);
+            }
+        }
+        out += controls + shaker + wheels;
         let mid_total = out;
 
         // the airframe: a faint hum that grows with speed, so the stick never feels dead
@@ -691,10 +765,76 @@ impl Flight {
 
         out += self.jolt;
         self.force = out;
-        self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt,
-                             log_total: mid_total, total: out };
+        self.parts = Parts { held, bumps, buffet, rattle, effects: fx, hum: hum_v, airframe, jolt: self.jolt, controls,
+                             shaker, wheels, log_total: mid_total, total: out };
         out
     }
+}
+
+impl Flight {
+    /// Brake shudder and nosewheel shimmy (Trim's own, MSFS only), on the ground. Phases advance with their
+    /// frequency, so a changing speed never jumps.
+    fn wheel_effects(&mut self, d: &SimData, dt: f64, f: &SimFeel, t: f64) -> V2 {
+        if d.source != Source::Msfs || !d.on_ground || d.ground_kt <= 1.0 || (f.brakes <= 0.0 && f.shimmy <= 0.0) {
+            return ZERO;
+        }
+        let gs = d.ground_kt;
+        let mut out = ZERO;
+        // brake shudder: the brakes' judder, quicker with speed (12–30 Hz), size from brake pressure × groundspeed.
+        // The parking brake counts as full brakes (moving with it set).
+        let (left, right) = brake_pedals(d);
+        let brake = left.max(right).max(if d.parking_brake { 1.0 } else { 0.0 });
+        if f.brakes > 0.0 && brake > 0.0 {
+            let hz = (12.0 + 0.25 * gs).min(30.0);
+            self.shudder_phase = (self.shudder_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
+            let level = clamp01(brake) * clamp01(gs / 40.0);
+            let uneven = 0.7 + 0.3 * (t * 2.0 * PI * 3.3).sin();
+            // one brake harder than the other twists the stick a little in roll
+            let s = self.shudder_phase.sin() * 0.1 * f.brakes * level * uneven;
+            out += V2::new(s * (0.2 + 0.3 * (right - left)), s);
+        }
+        // shimmy: the nose wheel's wobble, in roll, strongest at a brisk taxi (≈12–25 kt), gone by ~40 kt and when the
+        // nose wheel lifts
+        if f.shimmy > 0.0 && nose_on_ground(d) != Some(false) {
+            let bell = clamp01((gs - 5.0) / 7.0) * clamp01((40.0 - gs) / 15.0);
+            let hz = 12.0 + 3.0 * clamp01(gs / 40.0);
+            self.shimmy_phase = (self.shimmy_phase + dt * 2.0 * PI * hz) % (2.0 * PI);
+            let beat = 0.6 + 0.4 * (t * 2.0 * PI * 0.7).sin();
+            out += V2::new(self.shimmy_phase.sin() * 0.06 * f.shimmy * bell * beat, 0.0);
+        }
+        out.clamp(-0.2, 0.2)
+    }
+}
+
+/// The toe brakes (BRAKE LEFT/RIGHT POSITION, 0…1). Not in SimData yet (asked of trim-proto/trim-sims): 0 until then.
+fn brake_pedals(_d: &SimData) -> (f64, f64) {
+    (0.0, 0.0)
+}
+
+/// The nose wheel on the ground (GEAR IS ON GROUND:0). Not in SimData yet: unknown until then.
+fn nose_on_ground(_d: &SimData) -> Option<bool> {
+    None
+}
+
+/// Elevator droop's push (+ back): `size` × the share of the tail not yet held up by airflow. Airflow is airspeed
+/// plus prop wash (up to 0.8 of the stall speed's worth at full throttle, with the engine running), against the
+/// stall speed (VS1, else 50 kt).
+pub fn droop_push(d: &SimData, size: f64) -> f64 {
+    let v_fly = if d.vs1 > 20.0 { d.vs1 } else { 50.0 };
+    let running = d.rpm > 300.0 || d.n1 > 20.0;
+    let wash = if running { 0.8 * clamp01(d.throttle) * v_fly } else { 0.0 };
+    let v2 = d.ias.max(0.0) * d.ias.max(0.0) + wash * wash;
+    let held = clamp01(v2 / (v_fly * v_fly));
+    0.15 * size * (1.0 - held)
+}
+
+/// The stick shaker: a near-square 26 Hz rattle, mostly fore and aft, at `level` (0…1) × the profile's `size`.
+pub fn shaker_force(t: f64, level: f64, size: f64) -> V2 {
+    if level <= 0.0 || size <= 0.0 {
+        return ZERO;
+    }
+    let s = (3.0 * (t * 2.0 * PI * 26.0).sin()).tanh() / 3.0f64.tanh();
+    V2::new(0.15 * s, s) * 0.12 * size * level
 }
 
 fn demo_guns(i: &FlightIn) -> bool {
