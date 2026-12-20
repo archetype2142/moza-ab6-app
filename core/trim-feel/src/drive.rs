@@ -95,7 +95,7 @@ const CLUTCH_NM: f64 = 520.0;
 const REVERSE: f64 = 3.4;
 /// The most the shakes may push, of the force after strength: firm, as the base's own gates hold the lever hard,
 /// and always around zero.
-pub const CAP: f64 = 0.8;
+pub const CAP: f64 = 1.0;
 
 fn ratios(gears: u8) -> &'static [f64] {
     match gears {
@@ -307,16 +307,16 @@ impl Drive {
                 self.gear = self.lever;
                 self.grinding = false;
                 self.grind_for = 0.0;
-                self.clunk = 0.06;
-                self.clunk_size = 0.45;
+                self.clunk = 0.07;
+                self.clunk_size = 0.8;
                 let v = self.stick_vel;
                 self.clunk_dir = if v.length() > 0.2 { v * (-1.0 / v.length()) } else { V2::new(0.0, 1.0) };
                 // over-rev: the new gear would spin the engine far past the limiter
                 if self.engine_on && rpm_of(w_d.abs()) > LIMITER + 300.0 {
                     self.event("Over-rev: that gear is too low for this speed");
-                    self.clunk_size = 0.65;
+                    self.clunk_size = 1.0;
                     self.shunt = 0.7;
-                    self.shunt_size = 0.7;
+                    self.shunt_size = 1.0;
                 }
                 // pulling away isn't a gear change to judge
                 if self.v.abs() > 1.0 {
@@ -444,10 +444,10 @@ impl Drive {
                 if q < 0.8 && self.v.abs() > 1.0 {
                     // a knock, then the car lurching on its mounts
                     self.clunk = 0.12;
-                    self.clunk_size = 0.35 + 0.35 * (1.0 - q);
+                    self.clunk_size = 0.6 + 0.4 * (1.0 - q);
                     self.clunk_dir = V2::new(0.0, 1.0);
                     self.shunt = 0.6;
-                    self.shunt_size = self.shunt_size.max(0.2 + 0.5 * (1.0 - q));
+                    self.shunt_size = self.shunt_size.max(0.4 + 0.6 * (1.0 - q));
                 }
             }
         }
@@ -495,10 +495,10 @@ impl Drive {
         let spin = clamp01(rpm / IDLE);
         if self.engine_on || self.w_e > 1.0 {
             let rn = clamp01((rpm - IDLE) / (REDLINE - IDLE));
-            let hz = 12.0 + 22.0 * rn;
+            let hz = 9.0 + 18.0 * rn;
             self.phase = (self.phase + 2.0 * PI * hz * dt) % (2.0 * PI);
             let rough = if rpm < IDLE + 200.0 { 1.0 } else { 0.0 };
-            let mut amp = 0.09 + 0.06 * rough + 0.10 * rn * rn + 0.04 * clamp01(i.throttle);
+            let mut amp = 0.22 + 0.12 * rough + 0.22 * rn * rn + 0.10 * clamp01(i.throttle);
             if self.gear == 0 {
                 amp *= 1.3;
             }
@@ -507,21 +507,21 @@ impl Drive {
         }
         if self.crank > 0.0 {
             let c = (self.t * 2.0 * PI * 11.0).sin();
-            out += V2::new(0.14 * c, 0.08 * c);
+            out += V2::new(0.35 * c, 0.2 * c);
         }
         if self.cut && self.engine_on {
             self.lim_phase = (self.lim_phase + 2.0 * PI * 11.0 * dt) % (2.0 * PI);
-            out += V2::new(if self.lim_phase.sin() > 0.0 { 0.25 } else { -0.25 }, 0.0);
+            out += V2::new(if self.lim_phase.sin() > 0.0 { 0.55 } else { -0.55 }, 0.0);
         }
         if self.grinding {
             self.grind_phase = (self.grind_phase + 2.0 * PI * (46.0 + 6.0 * rng.uniform()) * dt) % (2.0 * PI);
             let fade = if self.grind_for > 2.0 { 0.5 } else { 1.0 };
             let s = self.grind_phase.sin();
-            box_part += V2::new(0.45 * s, 0.30 * (self.grind_phase * 1.5).sin()) * fade + rng.randn2() * 0.06;
+            box_part += V2::new(0.8 * s, 0.5 * (self.grind_phase * 1.5).sin()) * fade + rng.randn2() * 0.1;
         }
         let speed = self.v.abs();
         if speed > 0.3 {
-            let level = 0.03 + 0.09 * clamp01(speed / 40.0);
+            let level = 0.07 + 0.2 * clamp01(speed / 40.0);
             self.road = self.road * 0.85 + rng.randn2() * (level * 0.15 * 2.4);
             road_part += self.road;
             if self.status.distance_m >= self.next_joint {
@@ -531,11 +531,11 @@ impl Drive {
         }
         if self.joint > 0.0 {
             let p = 1.0 - self.joint / 0.03;
-            road_part += V2::new(0.0, 0.22 * (p * PI).sin() * clamp01(speed / 15.0));
+            road_part += V2::new(0.0, 0.5 * (p * PI).sin() * clamp01(speed / 15.0));
             self.joint -= dt;
         }
         if self.e > 0.2 && self.e < 0.9 && self.gear != 0 && i.throttle > 0.2 && self.v.abs() < 8.0 {
-            out += V2::new(0.0, 0.12 * (self.t * 2.0 * PI * 9.0).sin());
+            out += V2::new(0.0, 0.3 * (self.t * 2.0 * PI * 9.0).sin());
         }
         // lugging: too high a gear for the revs, under load
         let lug = self.engine_on && self.gear > 0 && self.e > 0.9 && rpm < 1400.0 && i.throttle > 0.3;
@@ -543,7 +543,7 @@ impl Drive {
             if !self.lugging {
                 self.event("Lugging: shift down");
             }
-            let size = 0.12 + 0.25 * clamp01((1400.0 - rpm) / 500.0);
+            let size = 0.3 + 0.45 * clamp01((1400.0 - rpm) / 500.0);
             box_part += V2::new(0.4, 1.0) * (size * (self.t * 2.0 * PI * 7.0).sin());
         }
         self.lugging = lug;
@@ -555,14 +555,14 @@ impl Drive {
             self.shunt_size = 0.0;
         }
         if self.clunk > 0.0 {
-            let total = if self.clunk_size > 0.5 { 0.12 } else { 0.06 };
+            let total = if self.clunk_size > 0.85 { 0.12 } else { 0.07 };
             let p = clamp01(1.0 - self.clunk / total);
             box_part += self.clunk_dir * (self.clunk_size * (p * PI).sin());
             self.clunk -= dt;
         }
         if self.stall_shudder > 0.0 {
             let p = 1.0 - self.stall_shudder / 0.7;
-            box_part += V2::new(0.0, 0.45 * (1.0 - p) * (p * 2.0 * PI * 4.0).sin());
+            box_part += V2::new(0.0, 0.9 * (1.0 - p) * (p * 2.0 * PI * 4.0).sin());
             self.stall_shudder -= dt;
         }
         let gain = clamp(i.shake, 0.0, 2.0);
@@ -589,7 +589,7 @@ impl Drive {
         st.clutch = self.e;
         st.throttle = clamp01(i.throttle);
         st.shift_light = clamp01((rpm - 0.80 * REDLINE) / (0.18 * REDLINE));
-        st.shake = clamp01(out.length() / 0.5);
+        st.shake = clamp01(out.length() / 0.8);
         out
     }
 }
@@ -627,7 +627,7 @@ mod tests {
         let peak = run(&mut d, &i, 2.0);
         let rpm = d.status().rpm;
         assert!((700.0..1200.0).contains(&rpm), "idle at {rpm}");
-        assert!(peak > 0.12 && peak < 0.4, "idle shake {peak}");
+        assert!(peak > 0.3 && peak < 0.8, "idle shake {peak}");
     }
 
     #[test]
@@ -678,7 +678,7 @@ mod tests {
         run(&mut d, &i, 0.1);
         i.clutch = 0.0;
         let peak = run(&mut d, &i, 0.6);
-        assert!(peak > 0.4, "a dumped clutch at high revs kicks: {peak}");
+        assert!(peak > 0.8, "a dumped clutch at high revs kicks: {peak}");
         assert!(d.status().shift_quality < 0.8);
     }
 
