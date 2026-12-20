@@ -25,7 +25,7 @@ pub mod travel;
 pub mod v2;
 
 pub use dcs::DcsFfb;
-pub use flight::{in_menu, DemoInput, LiveFeel, Note, Parts};
+pub use flight::{in_menu, DemoInput, FeelOptions, LiveFeel, Note, Parts};
 pub use hold::{magnitudes, mix, HoldState, StreamMagnitudes};
 pub use profile::{FeelSettings, SimFeel};
 pub use travel::{TravelLimits, TravelProbe, TravelStep};
@@ -75,6 +75,8 @@ pub struct FeelInput {
     /// "Custom" share (MOZA suggests 0.2). The autopilot following the stick wins over trim follow: while it flies
     /// the stick, the hold doesn't pull to the trim centre (the centre still tracks the trim, for the hand-back).
     pub trim_follow_ratio: f64,
+    /// Trim's own MSFS options (dynamic pressure, travel shrinking with speed).
+    pub options: FeelOptions,
 }
 
 impl Default for FeelInput {
@@ -85,6 +87,7 @@ impl Default for FeelInput {
             halted: false, connected: true, feel_sim: true, ap_moves_stick: true, demo: None,
             trim_follow: false,
             trim_follow_ratio: 1.0,
+            options: FeelOptions::default(),
         }
     }
 }
@@ -243,6 +246,7 @@ impl Feel {
             dcs_active: self.dcs.active(i.t),
             trim_follow: i.trim_follow,
             trim_follow_ratio: i.trim_follow_ratio,
+            options: i.options,
         };
         self.sim_force = self.flight.step(&fi, &mut self.rng, &mut self.notes);
     }
