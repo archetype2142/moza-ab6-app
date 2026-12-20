@@ -23,6 +23,52 @@ struct AircraftProfile: Identifiable, Equatable {
                 f.turbulence = 0.6; f.buffet = 0.7; f.ground = 0.7; f.engine = 0.5; f.systems = 0.7
                 f.stallOnWarning = true
             }),
+        // DCS World modules (matched on DCS's unit type, e.g. "F-16C_50", "A-10C_2"). When DCS's own force
+        // feedback is relayed these only shape Trim's extra effects; without it they're the whole feel.
+        AircraftProfile(id: "f16", name: "F-16C Viper",
+            detail: "Fly-by-wire side stick: very firm centre that barely gives, heavy per G up to 9 G, "
+                + "light with speed.",
+            match: ["f-16", "f16"],
+            feel: make { f in
+                f.centring = 0.75; f.gWeight = 0.9; f.gRange = 8; f.speedWeight = 0.2; f.rollShare = 0.6
+                f.turbulence = 0.5; f.buffet = 0.6; f.ground = 0.6; f.engine = 0.45; f.systems = 0.6
+                f.stallOnWarning = true
+            }),
+        AircraftProfile(id: "a10", name: "A-10C Warthog",
+            detail: "Hydraulic, conventional stick: solid centre, stiffens with speed, a big buffet before the "
+                + "stall, two fans humming behind you.",
+            match: ["a-10", "a10"],
+            feel: make { f in
+                f.centring = 0.5; f.gWeight = 0.7; f.gRange = 5; f.speedWeight = 0.6; f.rollShare = 0.5
+                f.turbulence = 0.7; f.buffet = 0.85; f.ground = 0.8; f.engine = 0.45; f.systems = 0.7
+                f.stallOnWarning = false
+            }),
+        AircraftProfile(id: "f14", name: "F-14 Tomcat",
+            detail: "Heavy mechanical stick: firm, loads up with G and speed, wing rock and buffet at high AoA.",
+            match: ["f-14", "f14"],
+            feel: make { f in
+                f.centring = 0.55; f.gWeight = 0.85; f.gRange = 6.5; f.speedWeight = 0.65; f.rollShare = 0.5
+                f.turbulence = 0.6; f.buffet = 0.9; f.ground = 0.75; f.engine = 0.5; f.systems = 0.7
+                f.stallOnWarning = false
+            }),
+        AircraftProfile(id: "warbird", name: "Warbird (P-51, Spitfire, Bf 109, Fw 190…)",
+            detail: "Cable-driven fighter: light centre, very heavy at speed, a strong stall buffet, the big "
+                + "piston engine pounding through the stick.",
+            match: ["p-51", "tf-51", "spitfire", "bf-109", "fw-190", "p-47", "mosquito", "i-16"],
+            feel: make { f in
+                f.centring = 0.3; f.gWeight = 0.7; f.gRange = 5; f.speedWeight = 0.9; f.rollShare = 0.5
+                f.turbulence = 0.8; f.buffet = 0.9; f.ground = 0.9; f.engine = 0.8; f.systems = 0.5
+                f.stallOnWarning = false
+            }),
+        AircraftProfile(id: "helo", name: "Helicopter (UH-1H, Mi-8, Ka-50, AH-64…)",
+            detail: "Cyclic on a light force-trim spring: almost no centring, little change with speed, the "
+                + "rotor's beat through everything.",
+            match: ["uh-1", "mi-8", "mi-24", "ka-50", "ah-64", "sa342", "oh-58", "ch-47"],
+            feel: make { f in
+                f.centring = 0.15; f.gWeight = 0.2; f.gRange = 3; f.speedWeight = 0.15; f.rollShare = 0.9
+                f.turbulence = 0.9; f.buffet = 0.6; f.ground = 0.6; f.engine = 0.8; f.systems = 0.6
+                f.stallOnWarning = false
+            }),
         AircraftProfile(id: "c172", name: "Cessna 172 Skyhawk",
             detail: "Light and cable-driven: soft centre, stiffens a lot with airspeed, a clear stall buffet, "
                 + "the engine's beat and a bumpy fixed-gear roll.",

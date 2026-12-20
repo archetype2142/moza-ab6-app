@@ -276,7 +276,7 @@ private struct DeckBoard<Settings: View>: View {
                 if let n = status.note {
                     Text(n).deckSys(11.5, .medium).foregroundStyle(Deck.amber).lineLimit(1)
                 }
-                lamp(status.live ? "MSFS \(status.perSecond)/s" : status.paused ? "MSFS paused" : "No data", on: status.live)
+                lamp(status.live ? "\(status.sim) \(status.perSecond)/s" : status.paused ? "\(status.sim) paused" : "No data", on: status.live)
                 lamp(status.stick, on: status.stickOn)
                 lamp(status.force, on: status.forceOn)
             }

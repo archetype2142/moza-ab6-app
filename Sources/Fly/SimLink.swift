@@ -38,6 +38,9 @@ struct SimData: Equatable {
     var com1: Double?, com1Stby: Double?, nav1: Double?, nav1Stby: Double?, xpdr: Int?
     var fuelFlow: Double?, oilT: Double?, oilP: Double?, fuelCap: Double?
     var title = "", atcID = ""
+    /// Which sim sent it: "msfs" (the default) or "dcs" (docs/dcs-contract.md §1).
+    var source = "msfs"
+    var isDCS: Bool { source == "dcs" }
     /// One entry per engine when the aircraft has more than one; the plain rpm/n1/… above are engine 1.
     var engines: [SimEngine] = []
     /// The loaded flight plan, departure to arrival (kept by SimLink between the packets that carry it).
@@ -247,6 +250,7 @@ final class SimLink {
         seq = n
         hostStatus = nil
         var data = SimData(sim)
+        if let src = (obj["src"] as? String) ?? (sim["src"] as? String) { data.source = src }
         // the route comes every few seconds; keep it between those packets until the plan changes
         if let r = data.route {
             keptRoute = r

@@ -128,6 +128,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(sendStick, forKey: "trim.sendStick"); if !sendStick { stickLink.release() } }
     }
     @ObservationIgnored let stickLink = StickLink()
+    /// DCS World's own force feedback, relayed from the PC (Fly/DCSForce.swift).
+    @ObservationIgnored let dcsForce = DCSForce()
     /// With the sim's autopilot on, the stick moves itself to where the autopilot has the controls.
     var apMovesStick = UserDefaults.standard.object(forKey: "trim.apMovesStick") as? Bool ?? true {
         didSet { UserDefaults.standard.set(apMovesStick, forKey: "trim.apMovesStick") }
@@ -149,6 +151,7 @@ final class AppModel {
         simLink.onAutopilot = { [weak self] n, on in self?.simAutopilotLight(n, on: on) }
         simLink.onAutopilotButtonMoved = { [weak self] old in if let old { self?.simAutopilotLight(old, on: false) } }
         simLink.start()
+        dcsForce.start()
         flight.run(self)
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sample() }

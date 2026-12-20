@@ -61,6 +61,8 @@ struct DeckStatus {
     var paused = false
     var text = ""
     var perSecond = 0
+    /// "MSFS" or "DCS": which sim is talking.
+    var sim = "MSFS"
     var stick = ""
     var stickOn = false
     var force = ""

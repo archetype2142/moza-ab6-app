@@ -14,6 +14,8 @@ struct HoldState {
     var streaming = false
     var reversals: [Double] = []          // times the stick's direction flipped at speed
     var lastSign = SIMD2<Double>(0, 0)
+    var acc = SIMD2<Double>(0, 0)
+    var lastVel = SIMD2<Double>(0, 0)
 }
 
 extension AppModel {
@@ -53,7 +55,15 @@ extension AppModel {
             shakeGuardUntil = now + 2
         }
 
-        let sim = simForce
+        // DCS's own force feedback, when the PC relays it (docs/dcs-contract.md §2). Like live MSFS, it switches
+        // Trim effects on by itself; Stop force still wins.
+        if !forceOn && !forceHalted && connected && dcsForce.active { setForce(true) }
+        h.acc = h.acc * 0.85 + (h.vel - h.lastVel) / max(dt, 0.001) * 0.15
+        h.lastVel = h.vel
+        let dcs = (forceOn && !forceHalted) ? dcsForce.force(now: now, pos: pos, vel: h.vel, acc: h.acc) : nil
+        if forceHalted { dcsForce.clear() }
+        var sim = simForce
+        if let dcs { sim = (sim ?? .zero) + dcs }
         let active = forceOn && !forceHalted && connected && (isTrimmed || sim != nil) && now >= shakeGuardUntil
         h.envelope = active ? min(1, h.envelope + dt / 0.8) : max(0, h.envelope - dt / 0.25)
 

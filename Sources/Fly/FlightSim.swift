@@ -692,6 +692,8 @@ final class FlightSim {
                      String(format: "feel speed %.0f onset %.2f flutter %.2f stall %.2f", live?.speed ?? 0, live?.onset ?? 0, live?.flutter ?? 0, stall)]
         lines.append(String(format: "ap: wants stick %@ taken over %@ takeover %.2f bank %.1f goal x %+.3f y %+.3f last let-go: %@",
                             model.apMovesStick ? "Y" : "n", apTakenOver ? "Y" : "n", takeover, d.bank, apGoal.x, apGoal.y, takeoverNote))
+        lines.append(String(format: "G load %.2f", load))
+        lines.append("source \(d.source) title \(d.title)  DCS force relay: \(model.dcsForce.active ? "on" : "off") lines \(model.dcsForce.count) running \(model.dcsForce.runningEffects)")
         lines.append(String(format: "ground gs %.1f kt rolled %.0f m rumble %.3f", d.groundKt, rolled, groundLevel))
         lines.append(String(format: "engine rpm %.0f n1 %.1f thr %.2f starter %@ shake %.3f", d.rpm, d.n1, d.throttle,
                             d.starter == true ? "Y" : "n", engineLevel))
@@ -843,17 +845,30 @@ final class FlightSim {
                 ghostTarget = nil
                 note("You have control. Fly it out from here.")
             }
+        } else if liveNow && model.dcsForce.active {
+            // DCS is driving the stick's feel itself (its own FFB, relayed): its springs, trim and forces replace
+            // Trim's spring and G model. Trim's effects below (runway, engine, airframe, turbulence) stay on top.
         } else if liveNow, let l = live {
             // live MSFS: the force builds over the whole travel instead of saturating a third of the way out,
             // and pulling G loads the stick by itself (a fighter's force per G), so 7 G takes a real pull
             let c = f.centring / 0.5
             let sf = max(0, min(1, ((l.speed / 160) * (l.speed / 160) - 0.2) / 1.3))
             let slack = 1 - 0.75 * stall
-            let kx = (0.15 * c + 0.3 * (f.speedWeight / 0.4) * (f.rollShare / 0.45) * sf) * slack
-            let ky = (0.2 * c + 0.3 * (f.speedWeight / 0.4) * sf) * slack
+            // G now stiffens the stick as well as pushing it back (2026-12-20: "as I pull harder Gs it's harder to
+            // pull", like the Fly demo). Before, G only added a steady forward push and the gradient never changed,
+            // so the jet felt the same at 1 G and 6 G. Now: stiffness = centring + speed + G, the spring is
+            // progressive (stiffer the further out), and a smaller per-G push stays on top. F/A-18 as tuned: ~0.15
+            // for a light pull at 1 G, ~0.75 holding 4 G, the 0.9 ceiling from ~5 G. Full travel is still reachable
+            // by hand: the ceiling is a firm push, not a wall.
             let flying = liveData.map { !$0.onGround && $0.ias > 40 } ?? false
-            let perG = flying ? 0.45 * (f.gWeight / 0.6) * max(-0.25, min(1, (load - 1) / max(1, f.gRange))) * slack : 0
-            out += SIMD2(-kx * stick.x, -ky * stick.y - perG)
+            let gw = f.gWeight / 0.6
+            let gLoad = flying ? max(-0.25, min(1.3, (load - 1) / max(1, f.gRange))) : 0
+            let gStiff = 0.5 * gw * max(0, gLoad)
+            let kx = (0.15 * c + 0.3 * (f.speedWeight / 0.4) * (f.rollShare / 0.45) * sf + gStiff * (f.rollShare / 0.45) * 0.4) * slack
+            let ky = (0.2 * c + 0.3 * (f.speedWeight / 0.4) * sf + gStiff) * slack
+            let perG = 0.25 * gw * gLoad * slack
+            func prog(_ v: Double) -> Double { v * (1 + 0.9 * abs(v)) }
+            out += SIMD2(-kx * prog(stick.x), -ky * prog(stick.y) - perG)
             // breakout: a fly-by-wire stick (and a heavy yoke) takes a definite push to leave centre, then the
             // gradient takes over. Only profiles firmer than a light aircraft get it (F/A-18 ≈ 0.05).
             let bo = max(0, f.centring - 0.35) * 0.2

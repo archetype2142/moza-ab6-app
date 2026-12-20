@@ -29,6 +29,7 @@ struct SimView: View {
         s.text = paused ? "In MSFS's menus, or paused. The deck wakes up when you're flying."
                         : model.feelSim || link.live ? link.status : "Feel the sim is off."
         s.perSecond = link.packetsPerSecond
+        s.sim = link.shown?.isDCS == true ? "DCS" : "MSFS"
         s.stick = stickText
         s.stickOn = model.sendStick && (link.pcStick.hasPrefix("vjoy") || link.pcStick == "xbox")
         s.force = forceText
