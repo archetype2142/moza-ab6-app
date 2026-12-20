@@ -8,11 +8,14 @@
 
 #![windows_subsystem = "windows"]
 
+mod base;
+mod bindings;
 mod dcs;
 mod feel;
 mod ffb;
 mod force;
 mod hid;
+mod serial;
 mod sim;
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +30,7 @@ pub const PORT: u16 = 47620;
 
 // ---- log ----------------------------------------------------------------------------------------------------
 
-fn data_dir(env: &str) -> std::path::PathBuf {
+pub fn data_dir(env: &str) -> std::path::PathBuf {
     let base = std::env::var(env).unwrap_or_else(|_| ".".into());
     let d = std::path::Path::new(&base).join("Trim");
     let _ = std::fs::create_dir_all(&d);
@@ -70,11 +73,30 @@ struct Settings {
     ap_moves_stick: bool,
     aircraft: String,
     tuned: HashMap<String, feel::SimFeel>,
+    /// Stick buttons as keys, mouse clicks or sim events (bindings.rs), and whether they're on.
+    bindings_on: bool,
+    bindings: HashMap<u32, bindings::Action>,
+    /// HID button id → base button 1–8, learnt in the window.
+    base_keys: HashMap<u32, u8>,
+    press_lights: HashMap<u8, base::PressLight>,
+    /// The base button that shows the sim's autopilot (green while engaged).
+    ap_light: Option<u8>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { strength: 0.35, feel_sim: true, ap_moves_stick: true, aircraft: "other".into(), tuned: HashMap::new() }
+        Settings {
+            strength: 0.35,
+            feel_sim: true,
+            ap_moves_stick: true,
+            aircraft: "other".into(),
+            tuned: HashMap::new(),
+            bindings_on: true,
+            bindings: HashMap::new(),
+            base_keys: HashMap::new(),
+            press_lights: HashMap::new(),
+            ap_light: None,
+        }
     }
 }
 
@@ -101,6 +123,16 @@ struct SimState {
     status: String,
     efb: Option<Value>,
     packets: u64,
+    /// The newest "sim" object as it came, for the flight deck (without the route, kept below).
+    raw: Option<Value>,
+    route: Value,
+    route_v: i64,
+    plan: Value,
+    near: Option<Value>,
+    airports: HashMap<String, Value>,
+    per_s: f64,
+    counted: u64,
+    counted_at: Option<Instant>,
 }
 
 struct App {
@@ -108,6 +140,7 @@ struct App {
     stick: Arc<hid::Stick>,
     ffb: Arc<ffb::Ffb>,
     dcs: Arc<dcs::Dcs>,
+    base: Arc<base::Base>,
     sim: Mutex<SimState>,
     settings: Mutex<Settings>,
     /// Ctrl+. or Stop: no force until Resume.
@@ -123,11 +156,14 @@ impl App {
     fn stop(&self, why: &str) {
         self.stopped.store(true, Ordering::SeqCst);
         self.ffb.stop_all();
+        // and the base's own output gate, like the Mac's emergency stop: the motors make no force at all
+        self.base.halt();
         log(&format!("force: stopped ({why})"));
     }
 
     fn resume(&self) {
         self.stopped.store(false, Ordering::SeqCst);
+        self.base.resume();
         log("force: resumed (it ramps back in)");
     }
 
@@ -157,6 +193,7 @@ fn force_loop(app: Arc<App>) {
     let mut streaming = false;
     let mut count_at = Instant::now();
     let mut last_reports = 0u64;
+    let mut last_ap: Option<(u8, bool)> = None;
     loop {
         std::thread::sleep(Duration::from_millis(10));
         let now_i = Instant::now();
@@ -216,6 +253,24 @@ fn force_loop(app: Arc<App>) {
         }
         *app.readout.lock().unwrap_or_else(|e| e.into_inner()) = model.readout.clone();
 
+        // the autopilot light on its base button
+        let ap_key = app.settings.lock().unwrap_or_else(|e| e.into_inner()).ap_light;
+        let ap_now = match (&data, fresh, ap_key) {
+            (Some(d), true, Some(n)) => Some((n, d.autopilot)),
+            _ => None,
+        };
+        if ap_now != last_ap {
+            if let Some((n, _)) = last_ap.filter(|(n, _)| Some(*n) != ap_key) {
+                app.base.autopilot_light(n, false);
+            }
+            if let Some((n, on)) = ap_now {
+                app.base.autopilot_light(n, on);
+            } else if let Some((n, true)) = last_ap {
+                app.base.autopilot_light(n, false);
+            }
+            last_ap = ap_now;
+        }
+
         if count_at.elapsed() >= Duration::from_secs(1) {
             let r = app.stick.reports.load(Ordering::Relaxed);
             *app.reports_per_s.lock().unwrap_or_else(|e| e.into_inner()) = (r - last_reports) as f64 / count_at.elapsed().as_secs_f64();
@@ -268,11 +323,15 @@ fn hotkey_thread(app: Arc<App>) {
 // ---- the window ---------------------------------------------------------------------------------------------
 
 fn open_window() {
+    open_page("", "560,860");
+}
+
+/// An Edge app window (no tabs or address bar) on one of Trim's pages; falls back to the default browser.
+fn open_page(path: &str, size: &str) {
     use std::os::windows::process::CommandExt;
-    let url = format!("http://127.0.0.1:{PORT}/");
-    // an Edge app window: no tabs or address bar; falls back to the default browser
+    let url = format!("http://127.0.0.1:{PORT}/{path}");
     let ok = std::process::Command::new("cmd")
-        .args(["/c", "start", "", "msedge", &format!("--app={url}"), "--window-size=560,820"])
+        .args(["/c", "start", "", "msedge", &format!("--app={url}"), &format!("--window-size={size}")])
         .creation_flags(0x0800_0000)
         .status()
         .map(|s| s.success())
@@ -296,8 +355,9 @@ fn state_json(app: &App) -> Value {
             "name": app.stick.name.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             "reports_per_s": *app.reports_per_s.lock().unwrap_or_else(|e| e.into_inner()),
             "axes": st.axes.iter().enumerate().map(|(i, _)| st.normalized(i)).collect::<Vec<_>>(),
-            "buttons": (0..128).filter(|n| st.buttons & (1u128 << n) != 0).map(|n| n + 1).collect::<Vec<_>>(),
+            "buttons": (0..128).filter(|n| st.buttons & (1u128 << n) != 0).collect::<Vec<_>>(),
             "hat": st.hat,
+            "serial": app.base.json(),
         },
         "sim": {
             "status": sim.status,
@@ -314,6 +374,7 @@ fn state_json(app: &App) -> Value {
         "force": {
             "dcs": app.ffb.handed_over(),
             "stopped": app.stopped.load(Ordering::SeqCst),
+            "gate_closed": app.base.gate_closed(),
             "strength": s.strength,
             "feel_sim": s.feel_sim,
             "ap_moves_stick": s.ap_moves_stick,
@@ -327,33 +388,83 @@ fn state_json(app: &App) -> Value {
             "feel": feel,
             "list": feel::PROFILES.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
         },
+        "buttons": {
+            "on": s.bindings_on,
+            "bindings": s.bindings.iter().map(|(id, a)| (id.to_string(), json!({"action": a, "summary": a.summary()}))).collect::<serde_json::Map<_, _>>(),
+            "base_keys": s.base_keys.iter().map(|(id, n)| (id.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+            "press_lights": s.press_lights.iter().map(|(n, l)| (n.to_string(), json!(l))).collect::<serde_json::Map<_, _>>(),
+            "ap_light": s.ap_light,
+        },
     })
+}
+
+/// The flight deck's view of the sim: everything MSFS sends, plus the EFB, nearby airports and airport records.
+fn deck_json(app: &App) -> Value {
+    let sim = app.sim.lock().unwrap_or_else(|e| e.into_inner());
+    let age = sim.latest_at.map(|t| t.elapsed().as_secs_f64());
+    let live = age.map_or(false, |a| a < 2.0) && sim.raw.as_ref().map_or(false, |r| r.get("menu").and_then(|m| m.as_bool()) != Some(true));
+    let s = app.settings.lock().unwrap_or_else(|e| e.into_inner());
+    let f = app.ffb.status();
+    json!({
+        "live": live,
+        "age": age,
+        "status": sim.status,
+        "per_s": sim.per_s,
+        "sim": sim.raw,
+        "route_v": sim.route_v,
+        "plan": sim.plan,
+        "efb": sim.efb,
+        "near": sim.near,
+        "airports": sim.airports,
+        "aircraft": s.aircraft,
+        "stick": app.stick.connected.load(Ordering::SeqCst),
+        "force": {"on": f.enabled && !app.stopped.load(Ordering::SeqCst), "stopped": app.stopped.load(Ordering::SeqCst)},
+    })
+}
+
+fn rgb(v: Option<&Value>) -> Result<[u8; 3], String> {
+    let a = v.and_then(|v| v.as_array()).ok_or("missing colour")?;
+    if a.len() != 3 {
+        return Err("a colour is [r, g, b]".into());
+    }
+    let mut c = [0u8; 3];
+    for (i, x) in a.iter().enumerate() {
+        c[i] = x.as_u64().ok_or("bad colour")?.min(255) as u8;
+    }
+    Ok(c)
 }
 
 fn command(app: &App, c: &Value) -> Result<(), String> {
     let cmd = c.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
     let num = || c.get("v").and_then(|v| v.as_f64()).ok_or("missing v".to_string());
+    let int = |k: &str| c.get(k).and_then(|v| v.as_i64());
+    let text = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let edit = |f: &dyn Fn(&mut Settings)| {
+        let mut s = app.settings.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut s);
+        save_settings(&s);
+    };
     match cmd {
         "stop" => app.stop("Stop button"),
         "resume" => app.resume(),
         "strength" => {
-            let mut s = app.settings.lock().unwrap_or_else(|e| e.into_inner());
-            s.strength = num()?.clamp(0.0, 1.0);
-            save_settings(&s);
+            let v = num()?.clamp(0.0, 1.0);
+            edit(&|s| s.strength = v);
         }
         "toggle" => {
-            let key = c.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let key = text("key");
             let mut s = app.settings.lock().unwrap_or_else(|e| e.into_inner());
-            match key {
+            match key.as_str() {
                 "feel_sim" => s.feel_sim = !s.feel_sim,
                 "ap_moves_stick" => s.ap_moves_stick = !s.ap_moves_stick,
+                "bindings_on" => s.bindings_on = !s.bindings_on,
                 _ => return Err(format!("unknown toggle {key}")),
             }
             save_settings(&s);
         }
         "profile" => app.pick(c.get("id").and_then(|v| v.as_str()).unwrap_or("other"), true),
         "feel" => {
-            let key = c.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let key = text("key");
             let v = num()?.clamp(0.0, 1.0);
             let mut s = app.settings.lock().unwrap_or_else(|e| e.into_inner());
             let id = s.aircraft.clone();
@@ -379,6 +490,88 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
             s.tuned.remove(&id);
             save_settings(&s);
         }
+
+        // ---- the base's own settings (serial) ----
+        "base_set" => {
+            let p = serial::Param::from_key(&text("key")).ok_or("unknown setting")?;
+            // the gate has its own buttons (Stop and Resume), so Resume can't be skipped past by a slider
+            if p == serial::Param::ForceGate {
+                return Err("use Stop and Resume for the gate".into());
+            }
+            app.base.set(p, num()?.round() as i64);
+        }
+        "base_restore" => app.base.restore(),
+        "base_rest_reset" => {
+            app.base.set(serial::Param::RestRoll, 100);
+            app.base.set(serial::Param::RestPitch, 100);
+        }
+        "calibrate" => {
+            if c.get("sure").and_then(|v| v.as_bool()) != Some(true) {
+                return Err("calibration needs sure: true".into());
+            }
+            let ffb = app.ffb.clone();
+            app.base.calibrate(move || ffb.stop_all());
+        }
+        "read_lights" => {
+            let b = app.base.clone();
+            std::thread::spawn(move || b.read_lights());
+        }
+        "key_color" => {
+            let n = int("n").ok_or("missing n")? as u8;
+            app.base.set_key(n, rgb(c.get("rgb"))?);
+        }
+        "all_keys" => app.base.set_all_keys(rgb(c.get("rgb"))?),
+        "row_effect" => app.base.set_row_effect(int("row").map(|r| r as usize), num()? as u8),
+        "row_brightness" => app.base.set_row_brightness(int("row").map(|r| r as usize), num()? as u8),
+        "grip" => {
+            let part = int("part").ok_or("missing part")? as usize;
+            let l: base::GripLight = serde_json::from_value(c.get("light").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            app.base.set_grip(part, l);
+        }
+        "press_light" => {
+            let n = int("n").ok_or("missing n")? as u8;
+            let l: Option<base::PressLight> = serde_json::from_value(c.get("light").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            edit(&|s| match &l {
+                Some(l) => { s.press_lights.insert(n, l.clone()); }
+                None => { s.press_lights.remove(&n); }
+            });
+        }
+        "ap_light" => {
+            let n = int("n").map(|n| n as u8).filter(|n| (1..=8).contains(n));
+            edit(&|s| s.ap_light = n);
+        }
+
+        // ---- buttons ----
+        "map_base" => {
+            let n = int("n").ok_or("missing n")? as u8;
+            let id = int("id").map(|i| i as u32);
+            edit(&|s| {
+                s.base_keys.retain(|_, v| *v != n);
+                if let Some(id) = id {
+                    s.base_keys.insert(id, n);
+                }
+            });
+        }
+        "bind" => {
+            let id = int("id").ok_or("missing id")? as u32;
+            let a: Option<bindings::Action> = serde_json::from_value(c.get("action").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            if let Some(bindings::Action::Sim { event, .. }) = &a {
+                if !sim::EVENTS.contains(&event.as_str()) {
+                    return Err(format!("{event} isn't a sim event Trim sends"));
+                }
+            }
+            edit(&|s| match &a {
+                Some(a) => { s.bindings.insert(id, a.clone()); }
+                None => { s.bindings.remove(&id); }
+            });
+        }
+
+        // ---- the flight deck ----
+        "sim" => {
+            let e = text("e");
+            sim::event(&e, int("v").unwrap_or(0));
+        }
+        "deck" => open_page("deck", "1400,880"),
         "quit" => {
             app.ffb.stop_all();
             log("trim: quit");
@@ -394,13 +587,21 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
 
 fn serve(app: Arc<App>, server: tiny_http::Server) {
     let html = include_str!("ui.html");
+    let deck = include_str!("deck.html");
     for mut req in server.incoming_requests() {
         let url = req.url().to_string();
         let json_header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+        let html_header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap();
         let resp = match (req.method(), url.as_str()) {
-            (tiny_http::Method::Get, "/") => tiny_http::Response::from_string(html)
-                .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap()),
+            (tiny_http::Method::Get, "/") => tiny_http::Response::from_string(html).with_header(html_header),
+            (tiny_http::Method::Get, "/deck") => tiny_http::Response::from_string(deck).with_header(html_header),
             (tiny_http::Method::Get, "/state") => tiny_http::Response::from_string(state_json(&app).to_string()).with_header(json_header),
+            (tiny_http::Method::Get, "/deck/state") => tiny_http::Response::from_string(deck_json(&app).to_string()).with_header(json_header),
+            (tiny_http::Method::Get, "/deck/route") => {
+                let r = app.sim.lock().unwrap_or_else(|e| e.into_inner()).route.clone();
+                tiny_http::Response::from_string(r.to_string()).with_header(json_header)
+            }
+            (tiny_http::Method::Get, "/meta") => tiny_http::Response::from_string(json!({"events": sim::EVENTS, "version": env!("CARGO_PKG_VERSION")}).to_string()).with_header(json_header),
             (tiny_http::Method::Post, "/cmd") => {
                 let mut body = String::new();
                 let _ = std::io::Read::read_to_string(req.as_reader(), &mut body);
@@ -429,12 +630,14 @@ fn main() {
 
     let stick = hid::Stick::new();
     let ffb = ffb::Ffb::new(stick.clone());
+    let base = base::Base::new();
     let app = Arc::new(App {
         started: Instant::now(),
         stick: stick.clone(),
         ffb: ffb.clone(),
         dcs: dcs::Dcs::start(),
-        sim: Mutex::new(SimState { status: "starting".into(), ..Default::default() }),
+        base: base.clone(),
+        sim: Mutex::new(SimState { status: "starting".into(), route: Value::Array(vec![]), plan: Value::Null, ..Default::default() }),
         settings: Mutex::new(load_settings()),
         stopped: AtomicBool::new(false),
         picked_by_hand: AtomicBool::new(false),
@@ -461,23 +664,74 @@ fn main() {
             }
         });
     }
+    base.start(stick.clone());
+    {
+        let a1 = app.clone();
+        let a2 = app.clone();
+        bindings::start(
+            stick.clone(),
+            move || {
+                let s = a1.settings.lock().unwrap_or_else(|e| e.into_inner());
+                bindings::Config {
+                    enabled: s.bindings_on,
+                    bindings: s.bindings.clone(),
+                    base_keys: s.base_keys.clone(),
+                    press_lights: s.press_lights.clone(),
+                }
+            },
+            |e, v| sim::event(e, v),
+            move |n, down, l| a2.base.key_light(n, down, l),
+        );
+    }
     {
         let app = app.clone();
         sim::listen(Box::new(move |s: &str| {
-            let Ok(v) = serde_json::from_str::<Value>(s) else { return };
+            let Ok(mut v) = serde_json::from_str::<Value>(s) else { return };
             let mut st = app.sim.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(simv) = v.get("sim") {
+            if let Some(simv) = v.get_mut("sim") {
                 if let Some(d) = force::SimData::from(simv) {
                     st.latest = Some(d);
                     st.latest_at = Some(Instant::now());
                     st.packets += 1;
                     st.status = "connected".into();
+                    // the route comes every 2 s; keep the last one, and keep it out of the per-packet copy
+                    if let Some(obj) = simv.as_object_mut() {
+                        if let Some(r) = obj.remove("route") {
+                            st.route = r;
+                        }
+                        if let Some(p) = obj.remove("plan") {
+                            st.plan = p;
+                        }
+                        if let Some(rv) = obj.get("route_v").and_then(|x| x.as_i64()) {
+                            st.route_v = rv;
+                        }
+                    }
+                    st.raw = Some(simv.clone());
+                    // packets a second, for the deck's status lamp
+                    st.counted += 1;
+                    let since = *st.counted_at.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= Duration::from_secs(1) {
+                        st.per_s = st.counted as f64 / since.elapsed().as_secs_f64();
+                        st.counted = 0;
+                        st.counted_at = Some(Instant::now());
+                    }
                 } else if let Some(s) = simv.get("st").and_then(|x| x.as_str()) {
                     st.status = s.to_string();
                 }
             }
             if let Some(e) = v.get("efb") {
                 st.efb = Some(e.clone());
+            }
+            if let Some(n) = v.get("near") {
+                st.near = Some(n.clone());
+            }
+            if let Some(a) = v.get("apt") {
+                if let Some(icao) = a.get("icao").and_then(|x| x.as_str()) {
+                    if st.airports.len() > 48 && !st.airports.contains_key(icao) {
+                        st.airports.clear();
+                    }
+                    st.airports.insert(icao.to_string(), a.clone());
+                }
             }
         }));
     }

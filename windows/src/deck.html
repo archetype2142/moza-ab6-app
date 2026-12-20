@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trim · Flight deck</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bezel:#0b0d0f; --glass:#05070a; --plate:#1b2127; --rule:#263039; --white:#eef3f7; --label:#8c99a6; --dim:#4b5661;
+    --cyan:#35d0f5; --green:#3ddc84; --amber:#ffb020; --red:#ff4d4d; --magenta:#e64dff;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bezel); color:var(--white); font:13px/1.35 "Segoe UI", system-ui, sans-serif; overflow:hidden; user-select:none; }
+  .num { font-family:"Cascadia Mono", Consolas, "Segoe UI", monospace; font-variant-numeric:tabular-nums; }
+  #app { display:grid; grid-template-rows:auto auto 1fr auto; gap:8px; height:100vh; padding:10px; }
+  .glass { background:var(--glass); border:1px solid var(--rule); border-radius:7px; }
+  .lbl { font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--label); }
+  .dimv { color:var(--dim); }
+
+  /* top bar */
+  #top { display:flex; align-items:center; gap:14px; padding:7px 14px; }
+  .radio { display:flex; align-items:center; gap:9px; }
+  .radio .act { font-size:17px; font-weight:700; }
+  .radio .sb { font-size:17px; font-weight:600; color:var(--cyan); }
+  .fields { display:flex; gap:24px; margin:0 auto; }
+  .field .v { font-size:16px; font-weight:700; } .field .u { font-size:9.5px; font-weight:700; color:var(--label); margin-left:2px; }
+  .vr { width:1px; height:30px; background:var(--rule); }
+
+  /* mode bar */
+  #modes { display:flex; align-items:center; gap:10px; }
+  #fma { display:flex; align-items:center; padding:5px 0; }
+  #fma > div { padding:0 14px; font-size:14px; font-weight:800; letter-spacing:.04em; min-width:96px; text-align:center; }
+  #fma > div + div { border-left:1px solid var(--rule); }
+  .chips { display:flex; gap:4px; }
+  .chip { font-size:11.5px; font-weight:800; letter-spacing:.08em; padding:7px 12px; border-radius:5px; background:var(--plate); color:var(--white); cursor:pointer; border:0; }
+  .chip.on { background:var(--cyan); color:var(--glass); }
+  .chip:disabled { color:var(--dim); cursor:default; }
+  #cautions { display:flex; gap:5px; }
+  .caution { font-size:11.5px; font-weight:800; letter-spacing:.08em; padding:6px 10px; border-radius:4px; background:var(--amber); color:#000; }
+  .caution.warn { background:var(--red); color:#fff; animation:blink .9s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:.35; } }
+  .lamps { display:flex; gap:16px; margin-left:auto; }
+  .lamp { display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--label); white-space:nowrap; }
+  .lamp i { width:6px; height:6px; border-radius:50%; background:var(--dim); }
+  .lamp.on { color:var(--white); } .lamp.on i { background:var(--green); }
+
+  /* middle */
+  #mid { display:grid; grid-template-columns: minmax(520px, 1fr) minmax(300px, 380px); gap:8px; min-height:0; }
+  #main { position:relative; min-height:0; overflow:hidden; }
+  #side { display:flex; flex-direction:column; gap:8px; min-height:0; overflow:auto; }
+  .inst { position:relative; flex:1 1 170px; min-height:150px; }
+  canvas { display:block; width:100%; height:100%; }
+  .box { padding:10px 12px; }
+  .resting { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  .resting div { background:rgba(0,0,0,.82); padding:16px 20px; border-radius:8px; max-width:420px; text-align:center; font-size:14px; }
+
+  /* keys */
+  .key { position:relative; font:inherit; font-size:11.5px; font-weight:700; letter-spacing:.03em; color:var(--white); background:var(--plate);
+         border:1px solid rgba(255,255,255,.06); border-radius:5px; padding:0 8px; min-height:34px; cursor:pointer; flex:1; }
+  .key:hover { background:#232b33; }
+  .key:active { transform:translateY(1px); }
+  .key.on::after { content:""; position:absolute; left:50%; top:4px; width:16px; height:3px; margin-left:-8px; border-radius:2px; background:var(--green); box-shadow:0 0 6px var(--green); }
+  .key.amberlamp.on::after { background:var(--amber); box-shadow:0 0 6px var(--amber); }
+  .key:disabled { color:var(--dim); cursor:default; }
+  .key.big { min-height:56px; font-size:15px; }
+  .key.held { background:var(--amber); color:#000; }
+  .keys { display:flex; gap:5px; }
+  .stack { display:flex; flex-direction:column; gap:8px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; padding:2px 0; }
+  .kv .k { color:var(--label); } .kv .v { font-weight:700; }
+  .bar { position:relative; height:6px; background:var(--rule); border-radius:3px; overflow:hidden; }
+  .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--white); }
+  .row { display:flex; align-items:center; gap:10px; }
+  .grow { flex:1; }
+
+  /* engine table */
+  table.eng { width:100%; border-collapse:collapse; }
+  table.eng td, table.eng th { text-align:right; padding:2px 4px; font-weight:600; }
+  table.eng th { font-size:10px; color:var(--label); letter-spacing:.06em; }
+  table.eng td:first-child, table.eng th:first-child { text-align:left; color:var(--label); font-size:10px; font-weight:700; letter-spacing:.06em; }
+  .lag { color:var(--amber); }
+
+  /* controller */
+  #ctl { display:flex; gap:14px; align-items:center; padding:9px; background:#15191c; flex-wrap:wrap; }
+  #ctl .keys .key { width:52px; flex:none; min-height:40px; }
+  .knobs { display:flex; gap:8px; margin-left:auto; }
+  .knob { display:flex; align-items:center; gap:6px; background:var(--glass); border:1px solid var(--rule); border-radius:6px; padding:4px 6px; }
+  .knob .kval { min-width:78px; text-align:center; cursor:ns-resize; }
+  .knob .kval b { font-size:16px; color:var(--cyan); display:block; } .knob .kval span { font-size:9.5px; color:var(--label); font-weight:700; letter-spacing:.08em; }
+  .knob button { width:30px; min-height:30px; padding:0; flex:none; }
+
+  /* views that scroll */
+  .scroll { position:absolute; inset:0; overflow:auto; padding:2px; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  .tabs { display:flex; gap:4px; margin-bottom:8px; flex-wrap:wrap; }
+  input[type=text], input[type=number], textarea { font:inherit; color:var(--white); background:#0f1317; border:1px solid var(--rule); border-radius:5px; padding:6px 8px; }
+  textarea { width:100%; min-height:240px; resize:vertical; user-select:text; }
+  input { user-select:text; }
+  .check { display:flex; align-items:center; gap:10px; padding:6px 4px; border-bottom:1px solid #141a20; cursor:pointer; }
+  .check .box2 { width:16px; height:16px; border:1.5px solid var(--label); border-radius:3px; flex:none; }
+  .check.done .box2 { background:var(--green); border-color:var(--green); }
+  .check.done .it { color:var(--label); text-decoration:line-through; }
+  .check .ac { margin-left:auto; color:var(--cyan); font-weight:600; }
+  .list a { display:flex; gap:12px; padding:4px 2px; cursor:pointer; color:inherit; text-decoration:none; }
+  .list a:hover { background:#10161b; }
+  .green { color:var(--green); } .amber { color:var(--amber); } .red { color:var(--red); } .cyan { color:var(--cyan); }
+  .note { color:var(--label); font-size:11.5px; }
+  .mapctl { position:absolute; right:10px; top:10px; display:flex; flex-direction:column; gap:4px; }
+  .mapctl .key { width:40px; flex:none; }
+  .mapinfo { position:absolute; left:10px; bottom:10px; background:rgba(0,0,0,.6); padding:6px 9px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top" class="glass">
+    <div class="radio"><span class="lbl">NAV1</span><span class="act num" id="nav1">–</span>
+      <button class="key" style="flex:none;width:30px" data-ev="NAV1_RADIO_SWAP" title="Swap NAV1 active and standby">⇄</button>
+      <span class="sb num" id="nav1sb">–</span></div>
+    <div class="fields" id="fields"></div>
+    <div class="radio"><span class="lbl">COM1</span><span class="act num" id="com1">–</span>
+      <button class="key" style="flex:none;width:30px" data-ev="COM_STBY_RADIO_SWAP" title="Swap COM1 active and standby">⇄</button>
+      <span class="sb num" id="com1sb">–</span></div>
+    <div class="vr"></div>
+    <div><div class="lbl">XPDR</div><div class="num" style="font-size:16px;font-weight:700" id="xpdr">–</div></div>
+  </div>
+
+  <div id="modes">
+    <div id="fma" class="glass"><div id="lat">–</div><div id="apyd"><span id="fap">AP</span>&nbsp;&nbsp;<span id="fyd">YD</span></div><div id="vert" class="num">–</div></div>
+    <div class="chips" id="chips">
+      <button class="chip" data-view="map">MAP</button><button class="chip" data-view="pfd">PFD</button>
+      <button class="chip" data-view="panel">PANEL</button><button class="chip" data-view="efb">EFB</button>
+    </div>
+    <div id="cautions"></div>
+    <div class="lamps"><div class="lamp" id="lsim"><i></i><span>No data</span></div><div class="lamp" id="lstick"><i></i><span>Stick</span></div><div class="lamp" id="lforce"><i></i><span>Force</span></div></div>
+  </div>
+
+  <div id="mid">
+    <div id="main" class="glass">
+      <div id="v-map" style="position:absolute;inset:0"><canvas id="map"></canvas>
+        <div class="mapctl"><button class="key" data-map="in" title="Zoom in">+</button><button class="key" data-map="out" title="Zoom out">−</button><button class="key" data-map="up" id="mapup" title="Track up or north up">TRK</button></div>
+        <div class="mapinfo num" id="mapinfo"></div></div>
+      <div id="v-pfd" style="position:absolute;inset:0;display:none"><canvas id="pfd"></canvas></div>
+      <div id="v-panel" class="scroll" style="display:none"></div>
+      <div id="v-efb" class="scroll" style="display:none;padding:10px"></div>
+      <div class="resting" id="resting" style="display:none"><div id="restingtext"></div></div>
+    </div>
+    <div id="side">
+      <div class="inst glass" id="adiwrap"><canvas id="adi"></canvas></div>
+      <div class="inst glass" id="hsiwrap"><canvas id="hsi"></canvas></div>
+      <div class="glass box" id="engine"></div>
+      <div class="glass box" id="systems"></div>
+    </div>
+  </div>
+
+  <div id="ctl" class="glass">
+    <div class="keys">
+      <button class="key" data-ev="AP_MASTER" id="kap">AP</button><button class="key" data-ev="YAW_DAMPER_TOGGLE" id="kyd">YD</button>
+      <span style="width:8px"></span>
+      <button class="key" data-ev="AP_HDG_HOLD" id="khdg">HDG</button><button class="key" data-ev="AP_NAV1_HOLD" id="knav">NAV</button><button class="key" data-ev="AP_APR_HOLD" id="kapr">APR</button>
+      <span style="width:8px"></span>
+      <button class="key" data-ev="AP_ALT_HOLD" id="kalt">ALT</button><button class="key" data-ev="AP_VS_HOLD" id="kvs">VS</button><button class="key" data-ev="FLIGHT_LEVEL_CHANGE" id="kflc">FLC</button>
+    </div>
+    <div class="knobs">
+      <div class="knob" data-knob="hdg"><button class="key" data-k="-1">−</button><div class="kval"><b class="num" id="nhdg">–</b><span>HDG</span></div><button class="key" data-k="1">+</button><button class="key" data-k="sync" style="width:auto;padding:0 8px">SYNC</button></div>
+      <div class="knob" data-knob="alt"><button class="key" data-k="-1">−</button><div class="kval"><b class="num" id="nalt">–</b><span>ALT FT</span></div><button class="key" data-k="1">+</button></div>
+      <div class="knob" data-knob="vs"><button class="key" data-k="-1">−</button><div class="kval"><b class="num" id="nvs">–</b><span>VS FPM</span></div><button class="key" data-k="1">+</button></div>
+      <div class="knob" data-knob="spd"><button class="key" data-k="-1">−</button><div class="kval"><b class="num" id="nspd">–</b><span>SPD KT</span></div><button class="key" data-k="1">+</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const store = { get(k, d) { try { const v = localStorage.getItem("trim.deck." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+                set(k, v) { localStorage.setItem("trim.deck." + k, JSON.stringify(v)); } };
+let S = null;          // the newest /deck/state
+let D = null;          // S.sim when live, else null
+let route = [];        // the flight plan's waypoints
+let routeV = -1;
+const trail = [];      // where the aircraft has been
+let view = store.get("view", "map");
+let efbTab = store.get("efbTab", "load");
+let mapNm = store.get("mapNm", 20);
+let trackUp = store.get("trackUp", true);
+let apOffAt = 0, apWas = false;
+const pending = {};    // knob values just set, shown until the sim reports them
+
+const send = (e, v = 0) => fetch("/cmd", { method: "POST", body: JSON.stringify({ cmd: "sim", e, v: Math.round(v) }) });
+const n = (k) => (D && typeof D[k] === "number") ? D[k] : null;
+const b = (k) => D ? !!D[k] && D[k] !== 0 : false;
+const fmt = (v, d = 0) => v == null || !isFinite(v) ? "–" : v.toFixed(d);
+const pad3 = v => v == null ? "–" : String(Math.round(((v % 360) + 360) % 360) || 360).padStart(3, "0");
+const hms = s => { if (s == null || !isFinite(s) || s <= 0) return "–"; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+                   return h ? `${h}:${String(m).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function setHTML(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+function distBrg(la1, lo1, la2, lo2) {
+  const r = Math.PI / 180, p1 = la1 * r, p2 = la2 * r, dl = (lo2 - lo1) * r;
+  const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  const nm = 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(a)));
+  const brg = (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / r + 360) % 360;
+  return { nm, brg };
+}
+const magnetic = t => (((t - (n("magvar") || 0)) % 360) + 360) % 360;
+
+// ---- polling ------------------------------------------------------------------------------------------------
+
+async function poll() {
+  try {
+    const r = await fetch("/deck/state");
+    S = await r.json();
+    D = S.live ? S.sim : null;
+    if (S.route_v !== routeV) {
+      routeV = S.route_v;
+      fetch("/deck/route").then(r => r.json()).then(r => { route = Array.isArray(r) ? r : []; });
+    }
+    if (D && typeof D.lat === "number" && !(Math.abs(D.lat) < .01 && Math.abs(D.lon) < .01)) {
+      const last = trail[trail.length - 1];
+      if (!last || distBrg(last[0], last[1], D.lat, D.lon).nm > 0.05) { trail.push([D.lat, D.lon]); if (trail.length > 3000) trail.shift(); }
+    }
+    const ap = b("ap");
+    if (apWas && !ap) apOffAt = Date.now();
+    apWas = ap;
+  } catch { S = null; D = null; }
+  setTimeout(poll, 66);
+}
+
+// ---- top bar, modes, cautions ---------------------------------------------------------------------------------
+
+function freq(v, d) { return v == null || v < 1 ? "–" : v.toFixed(d); }
+function updateTop() {
+  $("nav1").textContent = freq(n("nav1"), 2); $("nav1sb").textContent = freq(n("nav1_sb"), 2);
+  $("com1").textContent = freq(n("com1"), 3); $("com1sb").textContent = freq(n("com1_sb"), 3);
+  const x = n("xpdr"); $("xpdr").textContent = x == null ? "–" : String(Math.round(x)).padStart(4, "0");
+  $("xpdr").className = "num " + ([7500, 7600, 7700].includes(x) ? "red" : "");
+  const ff = n("ff"), fuel = n("fuel");
+  const f = [["GS", fmt(n("gs")), "KT"], ["TRK", n("trk") == null ? "–" : pad3(n("trk")) + "°", ""], ["TAS", fmt(n("tas")), "KT"]];
+  if (D && !b("gnd") && n("agl") < 2500) f.push(["AGL", fmt(Math.round(n("agl") / 10) * 10), "FT"]);
+  f.push(["FUEL ETE", ff > 0.5 && fuel != null ? hms(fuel / ff * 3600) : "–", ""], ["DEST ETE", hms(n("dest_ete")), ""]);
+  setHTML($("fields"), f.map(([l, v, u]) => `<div class="field"><div class="lbl">${l}</div><span class="v num ${v === "–" ? "dimv" : ""}">${v}</span>${u ? `<span class="u">${u}</span>` : ""}</div>`).join(""));
+
+  let lat = null, vert = null;
+  if (D) {
+    if (b("ap_apr")) lat = "APR"; else if (b("ap_nav")) lat = b("gps_fp") ? "GPS" : "NAV"; else if (b("ap_hdg")) lat = "HDG"; else if (b("ap")) lat = "ROL";
+    if (b("ap_alt")) vert = `ALT <span class="cyan">${n("ap_alt_v") > 0 ? fmt(n("ap_alt_v")) + "FT" : ""}</span>`;
+    else if (b("ap_vs")) vert = `VS <span class="cyan">${(n("ap_vs_v") >= 0 ? "+" : "") + fmt(n("ap_vs_v"))}FPM</span>`;
+    else if (b("ap_flc")) vert = `FLC <span class="cyan">${fmt(n("ap_spd_v"))}KT</span>`;
+    else if (b("ap")) vert = "PIT";
+  }
+  $("lat").textContent = lat || "–"; $("lat").className = lat ? "green" : "dimv";
+  setHTML($("vert"), vert || "–"); $("vert").className = "num " + (vert ? "green" : "dimv");
+  $("fap").className = b("ap") ? "green" : "dimv"; $("fyd").className = b("ap_yd") ? "green" : "dimv";
+
+  // cautions, loudest first
+  const c = [];
+  if (D) {
+    const air = !b("gnd"), agl = n("agl") ?? 99999, vs = n("vs") ?? 0;
+    if (b("stall")) c.push(["STALL", 1, "The stall warning is sounding: lower the nose, add power"]);
+    if (b("over")) c.push(["OVERSPEED", 1, "Past the aircraft's maximum speed"]);
+    if (air && ((agl < 1000 && vs < -2000) || (agl < 500 && vs < -1200))) c.push(["PULL UP", 1, "Sinking fast close to the ground"]);
+    else if (air && agl < 2500 && vs < -3000) c.push(["SINK RATE", 0, "Descending fast below 2,500 ft above the ground"]);
+    if (air && b("gear_retract") && (n("gear_pct") ?? 1) < 0.98 && agl < 1000 && vs < -300 && (n("ias") ?? 0) < 250) c.push(["GEAR", 0, "Low, slow and descending with the gear not down"]);
+    const cap = n("fuel_cap"), ff = n("ff"), fuel = n("fuel");
+    if (cap > 0 && fuel / cap < 0.15) c.push(["LOW FUEL", 0, "Less than 15% fuel left"]);
+    else if (ff > 0.5 && fuel / ff < 1 / 3) c.push(["LOW FUEL", 0, "Less than 20 minutes of fuel at this burn"]);
+    if (b("pbrake") && (n("gs") ?? 0) > 5) c.push(["PARK BRK", 0, "Moving with the parking brake set"]);
+    if (Date.now() - apOffAt < 6000 && !b("ap")) c.push(["AP OFF", 0, "The autopilot just disconnected"]);
+  }
+  setHTML($("cautions"), c.map(([t, w, h]) => `<span class="caution ${w ? "warn" : ""}" title="${h}">${t}</span>`).join(""));
+
+  const live = S && S.live, paused = S && S.sim && S.sim.menu;
+  lamp("lsim", live ? `MSFS ${Math.round(S.per_s)}/s` : paused ? "MSFS paused or in menus" : S ? (S.status === "connected" ? "MSFS: no flight" : "MSFS: " + S.status) : "Trim isn't answering", live);
+  lamp("lstick", S && S.stick ? "Stick" : "No stick", S && S.stick);
+  lamp("lforce", S && S.force.stopped ? "Force stopped" : S && S.force.on ? "Force on" : "Force off", S && S.force.on);
+  for (const [id, k] of [["kap", "ap"], ["kyd", "ap_yd"], ["khdg", "ap_hdg"], ["knav", "ap_nav"], ["kapr", "ap_apr"], ["kalt", "ap_alt"], ["kvs", "ap_vs"], ["kflc", "ap_flc"]])
+    $(id).classList.toggle("on", b(k));
+  const now = Date.now();
+  const shown = (k, v) => pending[k] && now < pending[k].until ? pending[k].v : v;
+  $("nhdg").textContent = D ? pad3(shown("hdg", n("ap_hdg_v"))) + "°" : "–";
+  $("nalt").textContent = D ? fmt(shown("alt", n("ap_alt_v"))) : "–";
+  $("nvs").textContent = D ? (n("ap_vs_v") >= 0 ? "+" : "") + fmt(n("ap_vs_v")) : "–";
+  $("nspd").textContent = D ? fmt(n("ap_spd_v")) : "–";
+}
+function lamp(id, text, on) { const e = $(id); e.classList.toggle("on", !!on); e.querySelector("span").textContent = text; }
+
+// ---- the main display -------------------------------------------------------------------------------------------
+
+function hasPosition() { return D && D.flying !== false && typeof D.lat === "number" && (Math.abs(D.lat) > .01 || Math.abs(D.lon) > .01); }
+function briefing() { return S && !S.live && route.length > 1; }
+function mainView() {
+  if (briefing() && view !== "panel" && view !== "efb") return "map";
+  if (view === "map" && !hasPosition()) return "pfd";
+  return view;
+}
+function restingText() {
+  if (!S) return "Trim isn't answering. Is it still running?";
+  if (S.sim && S.sim.menu) return "MSFS is in its menus or paused.";
+  if (S.status === "connected") return "Waiting for a flight.";
+  if (S.status === "no dll" || S.status === "no_dll") return "SimConnect.dll wasn't found. Is MSFS installed?";
+  return "Waiting for Microsoft Flight Simulator…";
+}
+function updateMain() {
+  const v = mainView();
+  for (const k of ["map", "pfd", "panel", "efb"]) $("v-" + k).style.display = k === v ? "" : "none";
+  for (const c of document.querySelectorAll(".chip")) {
+    c.classList.toggle("on", c.dataset.view === v);
+    c.disabled = c.dataset.view === "map" && !hasPosition() && !briefing();
+  }
+  const rest = !S || (!S.live && (v === "pfd" || v === "panel" || (v === "map" && !briefing())));
+  $("resting").style.display = rest ? "" : "none";
+  $("restingtext").textContent = restingText();
+  $("adiwrap").style.display = $("hsiwrap").style.display = v === "pfd" ? "none" : "";
+  if (v === "panel") panel();
+  if (v === "efb") efb();
+  engine(); systems();
+}
+
+// ---- canvases ---------------------------------------------------------------------------------------------------
+
+function ctx2d(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height];
+}
+const C = { white: "#eef3f7", label: "#8c99a6", dim: "#4b5661", cyan: "#35d0f5", green: "#3ddc84", amber: "#ffb020", red: "#ff4d4d", magenta: "#e64dff", sky: "#1f5fa8", ground: "#6b4a2b" };
+
+function attitude(g, cx, cy, R, pitch, bank, clip) {
+  // sky and ground, the horizon tilted by bank and moved by pitch (pitch + = nose up)
+  g.save();
+  clip();
+  g.translate(cx, cy); g.rotate(-bank * Math.PI / 180);
+  const ppd = R / 22; // pixels per degree
+  const off = pitch * ppd;
+  g.fillStyle = C.sky; g.fillRect(-R * 4, -R * 4 + off, R * 8, R * 4);
+  g.fillStyle = C.ground; g.fillRect(-R * 4, off, R * 8, R * 4);
+  g.strokeStyle = C.white; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-R * 4, off); g.lineTo(R * 4, off); g.stroke();
+  g.fillStyle = C.white; g.font = `${Math.max(9, R * .09)}px Segoe UI`; g.textAlign = "left"; g.textBaseline = "middle";
+  for (let p = -30; p <= 30; p += 5) {
+    if (!p) continue;
+    const y = off - p * ppd, w = p % 10 ? R * .14 : R * .3;
+    if (Math.abs(y) > R * 1.2) continue;
+    g.beginPath(); g.moveTo(-w, y); g.lineTo(w, y); g.stroke();
+    if (!(p % 10)) g.fillText(String(Math.abs(p)), w + 4, y);
+  }
+  g.restore();
+  // bank scale
+  g.save(); g.translate(cx, cy); g.strokeStyle = C.white; g.lineWidth = 1.5;
+  for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const r1 = R * .86, r2 = R * (a % 30 ? .8 : .76), t = (a - 90) * Math.PI / 180;
+    g.beginPath(); g.moveTo(Math.cos(t) * r1, Math.sin(t) * r1); g.lineTo(Math.cos(t) * r2, Math.sin(t) * r2); g.stroke();
+  }
+  g.rotate(-bank * Math.PI / 180);
+  g.fillStyle = C.white; g.beginPath(); g.moveTo(0, -R * .75); g.lineTo(-7, -R * .66); g.lineTo(7, -R * .66); g.fill();
+  g.restore();
+  // the aircraft symbol
+  g.save(); g.translate(cx, cy); g.strokeStyle = "#ffd23f"; g.lineWidth = 4; g.lineCap = "round";
+  g.beginPath(); g.moveTo(-R * .45, 0); g.lineTo(-R * .16, 0); g.lineTo(-R * .1, R * .06); g.moveTo(R * .45, 0); g.lineTo(R * .16, 0); g.lineTo(R * .1, R * .06); g.stroke();
+  g.fillStyle = "#ffd23f"; g.beginPath(); g.arc(0, 0, 3, 0, 7); g.fill();
+  g.restore();
+}
+
+function drawADI() {
+  const [g, w, h] = ctx2d($("adi"));
+  g.clearRect(0, 0, w, h);
+  const R = Math.min(w, h) / 2 - 8, cx = w / 2, cy = h / 2;
+  if (!D) { g.fillStyle = C.dim; g.font = "12px Segoe UI"; g.textAlign = "center"; g.fillText("ATTITUDE", cx, cy); return; }
+  attitude(g, cx, cy, R, -(n("pitch") || 0), -(n("bank") || 0), () => { g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip(); });
+  g.strokeStyle = C.rule || "#263039"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke();
+}
+// MSFS's PLANE PITCH is + nose down and BANK + left; the drawings take nose-up and right-wing-down as +.
+
+function compass(g, cx, cy, R, hdg, opts) {
+  const rot = -hdg * Math.PI / 180;
+  g.save(); g.translate(cx, cy);
+  g.fillStyle = "#0a0e12"; g.beginPath(); g.arc(0, 0, R, 0, 7); g.fill();
+  g.rotate(rot);
+  g.strokeStyle = C.white; g.fillStyle = C.white; g.lineWidth = 1.3; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `600 ${Math.max(10, R * .11)}px Segoe UI`;
+  for (let a = 0; a < 360; a += 5) {
+    const t = (a - 90) * Math.PI / 180, l = a % 10 ? R * .05 : R * .09;
+    g.beginPath(); g.moveTo(Math.cos(t) * R, Math.sin(t) * R); g.lineTo(Math.cos(t) * (R - l), Math.sin(t) * (R - l)); g.stroke();
+    if (a % 30 === 0) {
+      g.save(); g.rotate(a * Math.PI / 180); g.fillText(({ 0: "N", 90: "E", 180: "S", 270: "W" })[a] ?? String(a / 10), 0, -R * .78); g.restore();
+    }
+  }
+  // heading bug
+  if (opts.bug != null) { g.save(); g.rotate(opts.bug * Math.PI / 180); g.fillStyle = C.cyan; g.fillRect(-7, -R, 14, R * .07); g.restore(); }
+  // bearing to the next waypoint
+  if (opts.course != null) {
+    g.save(); g.rotate(opts.course * Math.PI / 180); g.strokeStyle = C.magenta; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, R * .62); g.lineTo(0, -R * .62); g.stroke();
+    g.fillStyle = C.magenta; g.beginPath(); g.moveTo(0, -R * .7); g.lineTo(-8, -R * .56); g.lineTo(8, -R * .56); g.fill(); g.restore();
+  }
+  // track
+  if (opts.track != null) { g.save(); g.rotate(opts.track * Math.PI / 180); g.fillStyle = C.green; g.beginPath(); g.arc(0, -R * .9, 3.5, 0, 7); g.fill(); g.restore(); }
+  g.restore();
+  // lubber line and aircraft
+  g.save(); g.translate(cx, cy);
+  g.fillStyle = C.white; g.beginPath(); g.moveTo(0, -R - 2); g.lineTo(-7, -R - 12); g.lineTo(7, -R - 12); g.fill();
+  g.strokeStyle = C.white; g.lineWidth = 2.5;
+  g.beginPath(); g.moveTo(0, -R * .2); g.lineTo(0, R * .22); g.moveTo(-R * .17, 0); g.lineTo(R * .17, 0); g.moveTo(-R * .07, R * .18); g.lineTo(R * .07, R * .18); g.stroke();
+  g.restore();
+}
+
+function drawHSI() {
+  const [g, w, h] = ctx2d($("hsi"));
+  g.clearRect(0, 0, w, h);
+  const R = Math.min(w, h - 26) / 2 - 16, cx = w / 2, cy = (h - 22) / 2 + 22;
+  if (!D) { g.fillStyle = C.dim; g.font = "12px Segoe UI"; g.textAlign = "center"; g.fillText("COMPASS", cx, h / 2); return; }
+  const hdg = n("hdg") || 0, mv = n("magvar") || 0;
+  const wp = n("wp_dist") > 0 ? n("wp_brg") : null;
+  compass(g, cx, cy, R, hdg, { bug: n("ap_hdg_v"), course: wp == null ? null : wp - mv, track: n("trk") == null ? null : n("trk") - mv });
+  g.fillStyle = C.white; g.font = "700 15px Cascadia Mono, Consolas"; g.textAlign = "center"; g.textBaseline = "top";
+  g.fillText(pad3(hdg) + "°", cx, 2);
+  g.font = "600 11px Segoe UI"; g.textAlign = "left"; g.fillStyle = C.label;
+  if (wp != null) { g.fillStyle = C.magenta; g.fillText(`WP ${fmt(n("wp_dist"), 1)} NM  ${hms(n("wp_ete"))}`, 8, 4); }
+  const wind = n("wind"), wd = n("wind_dir");
+  if (wind >= 1) { g.fillStyle = C.label; g.textAlign = "right"; g.fillText(`${pad3(wd)}° / ${fmt(wind)} KT`, w - 8, 4); }
+}
+
+function tape(g, x, y, w, h, value, step, major, fmtv, right, bug) {
+  g.save();
+  g.fillStyle = "rgba(10,14,18,.78)"; g.fillRect(x, y, w, h); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  const ppu = h / (step * 8);
+  g.strokeStyle = C.white; g.fillStyle = C.white; g.lineWidth = 1.3; g.font = "600 12px Cascadia Mono, Consolas"; g.textBaseline = "middle";
+  g.textAlign = right ? "left" : "right";
+  const lo = Math.floor((value - step * 5) / step) * step;
+  for (let v = lo; v <= value + step * 5; v += step) {
+    if (v < 0 && !right) continue;
+    const yy = y + h / 2 - (v - value) * ppu;
+    const isMajor = Math.abs(v % major) < 1e-6;
+    const lx = right ? x : x + w, l = isMajor ? 12 : 6;
+    g.beginPath(); g.moveTo(lx, yy); g.lineTo(right ? lx + l : lx - l, yy); g.stroke();
+    if (isMajor) g.fillText(fmtv(v), right ? x + 16 : x + w - 16, yy);
+  }
+  if (bug != null) {
+    const yy = Math.max(y + 6, Math.min(y + h - 6, y + h / 2 - (bug - value) * ppu));
+    g.fillStyle = C.cyan; const bx = right ? x : x + w; g.fillRect(right ? bx : bx - 6, yy - 6, 6, 12);
+  }
+  g.restore();
+  // the readout box
+  g.fillStyle = "#000"; g.strokeStyle = C.white; g.lineWidth = 1.5;
+  g.fillRect(x + 2, y + h / 2 - 15, w - 4, 30); g.strokeRect(x + 2, y + h / 2 - 15, w - 4, 30);
+  g.fillStyle = C.white; g.font = "700 16px Cascadia Mono, Consolas"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(fmtv(value, true), x + w / 2, y + h / 2 + 1);
+}
+
+function drawPFD() {
+  const [g, w, h] = ctx2d($("pfd"));
+  g.clearRect(0, 0, w, h);
+  if (!D) return;
+  const cx = w / 2, cy = h * .45, R = Math.min(w * .42, h * .5);
+  attitude(g, cx, cy, R, -(n("pitch") || 0), -(n("bank") || 0), () => { g.beginPath(); g.rect(0, 0, w, h * .82); g.clip(); });
+  const tw = Math.max(70, w * .085), th = h * .62, ty = cy - th / 2;
+  tape(g, w * .12, ty, tw, th, n("ias") || 0, 10, 20, (v, box) => box ? fmt(v) : String(v), false, b("ap_flc") ? n("ap_spd_v") : null);
+  tape(g, w * .88 - tw - 10, ty, tw + 10, th, n("alt") || 0, 100, 500, (v, box) => box ? fmt(Math.round(v / 10) * 10) : String(v), true, n("ap_alt_v"));
+  // vertical speed
+  const vs = n("vs") || 0;
+  g.fillStyle = C.white; g.font = "600 12px Cascadia Mono, Consolas"; g.textAlign = "left";
+  g.fillText(`${vs >= 0 ? "+" : ""}${fmt(Math.round(vs / 10) * 10)} FPM`, w * .88 - tw - 10, ty + th + 16);
+  g.fillText(`G ${fmt(n("g"), 2)}   AOA ${fmt(n("aoa"), 1)}°`, w * .12, ty + th + 16);
+  // heading below
+  compass(g, cx, h * .82 + R * .55, R * .5, n("hdg") || 0, { bug: n("ap_hdg_v"), track: n("trk") == null ? null : n("trk") - (n("magvar") || 0) });
+}
+
+// ---- the moving map ---------------------------------------------------------------------------------------------
+
+function drawMap() {
+  const [g, w, h] = ctx2d($("map"));
+  g.fillStyle = "#07121a"; g.fillRect(0, 0, w, h);
+  const brief = !S || !S.live;
+  let cLat, cLon, up = 0;
+  if (!brief && hasPosition()) {
+    cLat = D.lat; cLon = D.lon;
+    up = trackUp ? (n("trk") ?? n("hdg_t") ?? 0) : 0;
+  } else if (route.length > 1) {
+    const la = route.map(p => p.lat), lo = route.map(p => p.lon);
+    cLat = (Math.min(...la) + Math.max(...la)) / 2; cLon = (Math.min(...lo) + Math.max(...lo)) / 2;
+    const span = distBrg(Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)).nm;
+    mapFit = Math.max(5, span * .6);
+  } else return;
+  const nm = brief && route.length > 1 ? mapFit : mapNm;
+  const cy0 = brief ? h / 2 : h * .62;
+  const ppn = Math.min(w, h) / 2 / nm; // pixels per nm
+  const rot = -up * Math.PI / 180;
+  const P = (la, lo) => {
+    const dx = (lo - cLon) * 60 * Math.cos(cLat * Math.PI / 180), dy = (la - cLat) * 60;
+    const x = dx * Math.cos(rot) - dy * Math.sin(rot), y = dx * Math.sin(rot) + dy * Math.cos(rot);
+    return [w / 2 + x * ppn, cy0 - y * ppn];
+  };
+  // range rings
+  g.strokeStyle = "rgba(140,153,166,.25)"; g.lineWidth = 1; g.fillStyle = C.label; g.font = "11px Segoe UI";
+  for (const f of [.5, 1]) { const r = nm * f * ppn; g.beginPath(); g.arc(w / 2, cy0, r, 0, 7); g.stroke(); g.fillText(`${+(nm * f).toFixed(1)}`, w / 2 + r * .72 + 4, cy0 - r * .72); }
+  // trail
+  if (trail.length > 1) { g.strokeStyle = "rgba(53,208,245,.55)"; g.lineWidth = 2; g.beginPath(); trail.forEach((p, i) => { const [x, y] = P(p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
+  // route
+  if (route.length > 1) {
+    g.strokeStyle = C.magenta; g.lineWidth = 3; g.beginPath(); route.forEach((p, i) => { const [x, y] = P(p.lat, p.lon); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+    g.font = "600 11px Segoe UI";
+    for (const p of route) { const [x, y] = P(p.lat, p.lon); g.fillStyle = C.white; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillStyle = C.white; g.fillText(p.id || "", x + 6, y - 6); }
+  }
+  // the active leg
+  if (D && n("wp_dist") > 0 && D.wp_next_lat) {
+    const [x1, y1] = P(D.wp_prev_lat, D.wp_prev_lon), [x2, y2] = P(D.wp_next_lat, D.wp_next_lon);
+    g.strokeStyle = C.magenta; g.lineWidth = 5; g.globalAlpha = .55; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.globalAlpha = 1;
+  }
+  // nearby airports
+  if (S && Array.isArray(S.near)) {
+    g.font = "600 11px Segoe UI";
+    for (const a of S.near) { const [x, y] = P(a.lat, a.lon); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+      g.strokeStyle = C.cyan; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fillStyle = C.cyan; g.fillText(a.id, x + 9, y + 4); }
+  }
+  // the aircraft
+  if (!brief && hasPosition()) {
+    g.save(); g.translate(w / 2, cy0); g.rotate(((n("hdg_t") ?? 0) - up) * Math.PI / 180);
+    g.fillStyle = C.white; g.strokeStyle = "#000"; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(0, -14); g.lineTo(3, -4); g.lineTo(13, 2); g.lineTo(13, 5); g.lineTo(3, 2); g.lineTo(2, 9); g.lineTo(6, 12); g.lineTo(6, 14); g.lineTo(0, 12);
+    g.lineTo(-6, 14); g.lineTo(-6, 12); g.lineTo(-2, 9); g.lineTo(-3, 2); g.lineTo(-13, 5); g.lineTo(-13, 2); g.lineTo(-3, -4); g.closePath(); g.fill(); g.stroke();
+    g.restore();
+    // north arrow
+    g.save(); g.translate(28, 28); g.rotate(-up * Math.PI / 180); g.fillStyle = C.white; g.beginPath(); g.moveTo(0, -12); g.lineTo(6, 6); g.lineTo(0, 2); g.lineTo(-6, 6); g.fill();
+    g.font = "700 10px Segoe UI"; g.textAlign = "center"; g.fillText("N", 0, 18); g.restore();
+  }
+  $("mapup").textContent = trackUp ? "TRK" : "N";
+  const info = [];
+  if (brief && route.length > 1) info.push(`Briefing: ${route[0].id || ""} → ${route[route.length - 1].id || ""}`);
+  if (D && n("wp_dist") > 0) info.push(`Next ${fmt(n("wp_dist"), 1)} nm · ${hms(n("wp_ete"))}`);
+  if (D && n("xtk") != null && Math.abs(n("xtk")) > 0.05) info.push(`XTK ${fmt(Math.abs(n("xtk")), 2)} nm ${n("xtk") > 0 ? "R" : "L"}`);
+  info.push(`${brief && route.length > 1 ? fmt(mapFit) : mapNm} nm`);
+  $("mapinfo").textContent = info.join("   ");
+}
+let mapFit = 20;
+
+// ---- engine and systems -----------------------------------------------------------------------------------------
+
+function bar(f, color = "var(--white)") { return `<div class="bar"><i style="width:${Math.max(0, Math.min(1, f ?? 0)) * 100}%;background:${color}"></i></div>`; }
+function kv(k, v, cls = "") { return `<div class="kv"><span class="k">${k}</span><span class="v num ${v === "–" ? "dimv" : cls}">${v}</span></div>`; }
+function engine() {
+  const e = D && Array.isArray(D.eng) ? D.eng : [];
+  let h = `<div class="row"><span class="lbl">Engine</span><span class="grow"></span><span class="note">${esc(D?.title || "")}</span></div>`;
+  if (e.length > 1) {
+    const turb = e.some(x => (x.n1 ?? 0) > .5);
+    const pw = e.map(x => turb ? x.n1 : x.rpm), top = Math.max(...pw.map(v => v ?? 0));
+    const lag = v => v != null && top > 1 && v < top * (turb ? .95 : .93);
+    h += `<table class="eng num"><tr><th></th>${e.map((_, i) => `<th>ENG ${i + 1}</th>`).join("")}</tr>
+      <tr><td>${turb ? "N1 %" : "RPM"}</td>${pw.map(v => `<td class="${lag(v) ? "lag" : ""}">${fmt(v, turb ? 1 : 0)}</td>`).join("")}</tr>
+      <tr><td>THR %</td>${e.map(x => `<td>${fmt(x.thr == null ? null : x.thr * 100)}</td>`).join("")}</tr>
+      <tr><td>FF GPH</td>${e.map(x => `<td>${fmt(x.ff)}</td>`).join("")}</tr>
+      <tr><td>OIL °F</td>${e.map(x => `<td>${fmt(x.oil_t)}</td>`).join("")}</tr>
+      <tr><td>OIL PSI</td>${e.map(x => `<td>${fmt(x.oil_p)}</td>`).join("")}</tr></table>`;
+  } else {
+    const turb = (n("n1") ?? 0) > .5;
+    h += `<div class="cols" style="margin-top:6px"><div>${kv(turb ? "N1" : "RPM", turb ? fmt(n("n1"), 1) + "%" : fmt(n("rpm")), n("n1") > 102 ? "red" : "")}${bar(turb ? n("n1") / 110 : n("rpm") / 2800)}</div>
+          <div>${kv("THR", D ? fmt(n("thr") * 100) + "%" : "–")}${bar(n("thr"))}</div></div>`;
+  }
+  const cap = n("fuel_cap"), low = cap > 0 && n("fuel") / cap < .15;
+  h += `<div style="margin-top:6px">${kv("Fuel", D ? fmt(n("fuel")) + " gal" : "–", low ? "amber" : "")}${bar(cap ? n("fuel") / cap : null, low ? "var(--amber)" : "var(--white)")}</div>`;
+  h += kv(e.length > 1 ? "Total flow" : "Fuel flow", n("ff") == null ? "–" : fmt(n("ff"), n("ff") < 100 ? 1 : 0) + " gph");
+  if (e.length <= 1) h += `<div class="cols">${kv("Oil T", D && n("oil_t") != null ? fmt(n("oil_t")) + " °F" : "–")}${kv("Oil P", D && n("oil_p") != null ? fmt(n("oil_p")) + " psi" : "–")}</div>`;
+  setHTML($("engine"), h);
+}
+
+function key(title, ev, on, extra = "") { return `<button class="key ${on ? "on" : ""} ${extra}" data-ev="${ev}" ${D ? "" : "disabled"}>${title}</button>`; }
+function flapText() { if (!D) return "–"; const fn = n("flap_n"); return fn > 0 ? (n("flap_idx") === 0 ? "UP" : `${n("flap_idx")}/${fn}`) : fmt(n("flaps") * 100) + "%"; }
+function gearText() { const p = n("gear_pct"); return p == null ? "GEAR" : p > .98 ? "DOWN" : p < .02 ? "UP" : "MOVING"; }
+function systems() {
+  if (mainView() === "panel") { setHTML($("systems"), ""); $("systems").style.display = "none"; return; }
+  $("systems").style.display = "";
+  const p = n("gear_pct"), col = p == null ? "#1b2127" : p > .98 ? C.green : p < .02 ? "#1b2127" : C.red;
+  const sq = `<i style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${col};${p > .98 ? `box-shadow:0 0 5px ${col}` : ""}"></i>`;
+  const t = Math.max(-1, Math.min(1, n("trim_e") ?? 0));
+  let h = `<div class="row" style="gap:14px">`;
+  if (!D || b("gear_retract")) h += `<div style="display:grid;justify-items:center;gap:4px">${sq}<div style="display:flex;gap:10px">${sq}${sq}</div></div>
+      <div class="stack" style="gap:4px"><span class="lbl">Gear</span>${key(gearText(), "GEAR_TOGGLE", false)}</div>`;
+  h += `<div class="stack grow" style="gap:4px"><div class="row"><span class="lbl">Flaps</span><span class="grow"></span><b class="num">${flapText()}</b></div>
+        <div class="keys">${key("▲ UP", "FLAPS_DECR")}${key("▼ DN", "FLAPS_INCR")}</div></div></div>
+    <div class="row" style="margin-top:8px"><span class="lbl">Trim</span><div class="grow" style="position:relative;height:18px"><div style="position:absolute;left:0;right:0;top:8px;height:3px;background:var(--rule)"></div>
+      <div style="position:absolute;left:50%;top:3px;width:1.5px;height:12px;background:var(--label)"></div>
+      ${D ? `<div style="position:absolute;top:0;left:calc(${(.5 + t / 2) * 100}% - 5px);border:5px solid transparent;border-top:7px solid var(--white)"></div>` : ""}</div>
+      <button class="key" style="flex:none;width:34px" data-ev="ELEV_TRIM_DN" title="Nose down" ${D ? "" : "disabled"}>↓</button><button class="key" style="flex:none;width:34px" data-ev="ELEV_TRIM_UP" title="Nose up" ${D ? "" : "disabled"}>↑</button></div>
+    <div class="keys" style="margin-top:8px">${key("NAV", "TOGGLE_NAV_LIGHTS", b("l_nav"))}${key("BCN", "TOGGLE_BEACON_LIGHTS", b("l_bcn"))}${key("STRB", "STROBES_TOGGLE", b("l_strb"))}${key("LAND", "LANDING_LIGHTS_TOGGLE", b("l_land"))}${key("TAXI", "TOGGLE_TAXI_LIGHTS", b("l_taxi"))}</div>
+    <div class="keys" style="margin-top:5px">${key("PARK BRK", "PARKING_BRAKES", b("pbrake"), "amberlamp")}${key("PAUSE", "PAUSE_TOGGLE", false)}</div>`;
+  setHTML($("systems"), h);
+}
+
+// ---- the panel: start-up, electrical, lights, controls ------------------------------------------------------
+
+function panel() {
+  const running = D ? (D.running != null ? b("running") : (n("rpm") > 400 || n("n1") > 15)) : null;
+  const piston = (n("eng_type") ?? 0) === 0 && (n("n1") ?? 0) < 1;
+  const mags = D && D.mag_l != null ? (b("mag_l") ? 2 : 0) + (b("mag_r") ? 1 : 0) : null;
+  const volts = n("volts");
+  const start = `<div class="glass box stack"><div class="row"><span class="lbl">Engine start</span><span class="grow"></span>
+      <b class="${running ? "green" : "dimv"}" style="letter-spacing:.08em;font-size:11.5px">${running === true ? "RUNNING" : running === false ? "STOPPED" : "–"}</b></div>
+    <div class="keys">${key("AUTO START", "ENGINE_AUTO_START", running, "big")}<button class="key big" style="flex:none;width:130px;font-size:13px" data-ev="ENGINE_AUTO_SHUTDOWN" ${D ? "" : "disabled"}>SHUT DOWN</button></div>
+    ${piston ? `<div class="stack" style="gap:6px"><span class="lbl">Magnetos</span><div class="keys">
+        ${key("OFF", "MAGNETO_OFF", mags === 0, "magoff")}${key("R", "MAGNETO_RIGHT", mags === 1)}${key("L", "MAGNETO_LEFT", mags === 2)}${key("BOTH", "MAGNETO_BOTH", mags === 3)}
+        <button class="key ${b("starter") ? "held" : ""}" data-crank="1" title="Hold to crank the engine; let go when it catches" ${D ? "" : "disabled"}>START</button></div></div>
+      <div class="stack" style="gap:6px"><div class="row"><span class="lbl">Mixture</span><span class="grow"></span><b class="num">${D && n("mixture") != null ? fmt(n("mixture") * 100) + "%" : "–"}</b></div>
+        ${bar(n("mixture"), "rgba(255,77,77,.9)")}
+        <div class="keys">${key("IDLE CUT-OFF", "MIXTURE_LEAN")}<button class="key" style="flex:none;width:40px" data-ev="MIXTURE_DECR" title="Lean a little" ${D ? "" : "disabled"}>−</button><button class="key" style="flex:none;width:40px" data-ev="MIXTURE_INCR" title="Richen a little" ${D ? "" : "disabled"}>+</button>${key("FULL RICH", "MIXTURE_RICH")}</div></div>` : ""}
+    <div class="keys"><button class="key ${D && (D.fs_pump1 != null ? b("fs_pump1") : b("fuel_pump")) ? "on" : ""}" data-ev="FUELSYSTEM_PUMP_TOGGLE" data-v="1" ${D ? "" : "disabled"}>FUEL PUMP</button>${key("FUEL BOTH", "FUEL_SELECTOR_ALL")}</div></div>`;
+  const elec = `<div class="glass box stack"><div class="row"><span class="lbl">Electrical</span><span class="grow"></span>${volts != null ? `<b class="num ${volts < 22 && volts > 1 ? "amber" : ""}">${fmt(volts, 1)} V</b>` : ""}</div>
+    <div class="keys">${key("BATTERY", "TOGGLE_MASTER_BATTERY", b("bat"), "big")}${key("ALTERNATOR", "TOGGLE_MASTER_ALTERNATOR", b("alt_sw"), "big")}${key("AVIONICS", "TOGGLE_AVIONICS_MASTER", b("avionics"), "big")}</div></div>`;
+  const lights = `<div class="glass box stack"><span class="lbl">Lights and heat</span><div class="keys">
+    ${key("BEACON", "TOGGLE_BEACON_LIGHTS", b("l_bcn"))}${key("NAV", "TOGGLE_NAV_LIGHTS", b("l_nav"))}${key("STROBE", "STROBES_TOGGLE", b("l_strb"))}${key("TAXI", "TOGGLE_TAXI_LIGHTS", b("l_taxi"))}${key("LANDING", "LANDING_LIGHTS_TOGGLE", b("l_land"))}${key("PITOT HT", "PITOT_HEAT_TOGGLE", b("pitot"))}</div></div>`;
+  const fn = n("flap_n") || 0, fr = n("flaps");
+  let ticks = ""; for (let i = 0; i <= fn && fn > 0; i++) ticks += `<div style="position:absolute;left:${i / fn * 100}%;top:7px;width:1.5px;height:16px;background:var(--label)"></div>`;
+  const ctrls = `<div class="glass box"><div class="row" style="align-items:flex-start;gap:18px">
+    <div class="stack grow"><div class="row"><span class="lbl">Flaps</span><span class="grow"></span><b class="num">${flapText()}</b></div>
+      <div style="position:relative;height:30px"><div style="position:absolute;left:0;right:0;top:13px;height:4px;background:var(--rule);border-radius:2px"></div>${ticks}
+      ${fr != null ? `<div style="position:absolute;left:0;top:13px;height:4px;width:${fr * 100}%;background:var(--white);border-radius:2px"></div><div style="position:absolute;left:calc(${fr * 100}% - 6px);top:9px;width:12px;height:12px;border-radius:50%;background:var(--white)"></div>` : ""}</div>
+      <div class="keys">${key("FLAPS UP", "FLAPS_DECR")}${key("FLAPS DOWN", "FLAPS_INCR")}</div></div>
+    <div class="stack grow"><div class="row"><span class="lbl">Elevator trim</span><span class="grow"></span><b class="num">${D ? ((n("trim_e") >= 0 ? "+" : "") + fmt(n("trim_e") * 100)) + "%" : "–"}</b></div>
+      <div style="height:30px;display:flex;align-items:center"><div class="grow">${bar(D ? .5 + (n("trim_e") ?? 0) / 2 : null)}</div></div>
+      <div class="keys">${key("NOSE DOWN", "ELEV_TRIM_DN")}${key("NOSE UP", "ELEV_TRIM_UP")}</div></div>
+    <div class="stack" style="width:170px"><span class="lbl">Ground</span>${key("PARK BRAKE", "PARKING_BRAKES", b("pbrake"), "amberlamp")}
+      ${b("gear_retract") ? key("GEAR " + gearText(), "GEAR_TOGGLE", n("gear_pct") > .98) : ""}${key("PAUSE", "PAUSE_TOGGLE", false)}</div></div></div>`;
+  const wide = $("main").clientWidth > 900;
+  setHTML($("v-panel"), `<div class="stack">${wide ? `<div class="cols" style="align-items:start">${start}<div class="stack">${elec}${lights}</div></div>` : start + elec + lights}${ctrls}</div>`);
+}
+
+// ---- the EFB ----------------------------------------------------------------------------------------------------
+
+const CHECK = {
+  piston: stick => [
+    ["Before start", [["Parking brake", "Set"], ["Fuel selector", "Both"], ["Circuit breakers", "In"], ["Avionics", "Off"], ["Battery", "On"], ["Fuel quantity", "Check"], ["Beacon", "On"]]],
+    ["Engine start", [["Mixture", "Rich"], ["Throttle", "Open ¼ inch"], ["Fuel pump", stick ? "On" : "On for priming, then off"], ["Propeller area", "Clear"], ["Magnetos", "Start, release to Both"], ["Oil pressure", "Rising in 30 s"], ["Alternator", "On"], ["Avionics", "On"]]],
+    ["Before takeoff", [["Parking brake", "Set"], ["Flight controls", "Free and correct"], ["Trim", "Takeoff"], ["Run-up", "1800 RPM: mags, carb heat, gauges"], ["Altimeter", "Set"], ["Flaps", "0–10°"], ["Lights", "Landing, strobes on"], ["Transponder", "Alt"]]],
+    ["Cruise", [["Power", "Set"], ["Mixture", "Lean for altitude"], ["Fuel", "Check balance"], ["Trim", "Set"]]],
+    ["Before landing", [["Fuel selector", "Both"], ["Mixture", "Rich"], ["Fuel pump", stick ? "On" : "As required"], ["Landing light", "On"], ["Flaps", "As required"], ["Speed", stick ? "70 kt final" : "65 kt final"]]],
+    ["Shutdown", [["Parking brake", "Set"], ["Avionics", "Off"], ["Mixture", "Idle cut-off"], ["Magnetos", "Off"], ["Alternator and battery", "Off"]]],
+  ],
+  turboprop: twin => [
+    ["Before start", [["Parking brake", "Set"], ["Battery", "On"], ["Fuel quantity", "Check"], ["Fuel pumps", "On"], ["Beacon", "On"], ["Condition lever", "Cut-off"], ["Power lever", "Idle"]]],
+    ["Engine start", [["Starter", "Engage"], ["Ng above 13%", "Condition to ground idle"], ["ITT", "Watch, stay in limits"], ["Ng at idle", "Starter off"], ["Generator", "On"], ["Avionics", "On"], [twin ? "Both engines" : "Engine", "Gauges in the green"]]],
+    ["Before takeoff", [["Flight controls", "Free and correct"], ["Trim", "Takeoff"], ["Flaps", "Takeoff"], ["Condition", "Flight idle / max"], ["Altimeter", "Set"], ["Transponder", "Alt"], ["Lights", "Landing, strobes on"]]],
+    ["Climb and cruise", [["Torque and ITT", "Within limits"], ["Pressurisation", twin ? "N/A" : "Check"], ["Ice protection", "As required"], ["Fuel balance", "Check"]]],
+    ["Before landing", [["Altimeter", "Set"], ["Gear", twin ? "Fixed" : "Down, three green"], ["Flaps", "As required"], ["Condition", "Max"], ["Landing light", "On"]]],
+    ["Shutdown", [["Parking brake", "Set"], ["Power", "Idle, 1 min"], ["Avionics", "Off"], ["Condition", "Cut-off"], ["Generator and battery", "Off"]]],
+  ],
+  sf50: () => [
+    ["Before start", [["Parking brake", "Set"], ["Battery", "On"], ["Fuel quantity and balance", "Check"], ["Beacon", "On"], ["Throttle", "Idle"]]],
+    ["Engine start", [["Engine", "Start"], ["N1, N2, ITT", "Rising, in limits"], ["Generator", "On"], ["Avionics", "On"], ["Flight plan", "Loaded"]]],
+    ["Before takeoff", [["Trim", "Takeoff"], ["Flaps", "Takeoff"], ["Altimeter", "Set"], ["Ice protection", "As required"], ["Lights", "Landing, strobes on"], ["Autopilot", "Set up"]]],
+    ["Before landing", [["Gear", "Down, three green"], ["Flaps", "Landing"], ["Speed", "Vref"], ["Landing light", "On"]]],
+    ["Shutdown", [["Parking brake", "Set"], ["Throttle", "Off"], ["Avionics and battery", "Off"]]],
+  ],
+  fa18: () => [
+    ["Before start", [["Parking brake", "Set"], ["Battery", "On"], ["Canopy", "Closed"], ["Fuel", "Check"]]],
+    ["Engine start", [["APU", "On, ready"], ["Right engine crank", "Right, throttle to idle at 25%"], ["Left engine crank", "Left, throttle to idle at 25%"], ["APU", "Off"], ["Generators", "On"]]],
+    ["Before takeoff", [["Flaps", "Half"], ["Trim", "Takeoff"], ["Launch bar", "Up"], ["Altimeter", "Set"], ["Lights", "As required"], ["Weapons", "Safe"]]],
+    ["Before landing", [["Gear", "Down"], ["Flaps", "Full"], ["Hook", "As required"], ["AoA", "On speed, 8.1°"]]],
+    ["Shutdown", [["Parking brake", "Set"], ["Throttles", "Off"], ["Battery", "Off"]]],
+  ],
+  generic: () => [
+    ["Before start", [["Parking brake", "Set"], ["Battery", "On"], ["Fuel", "Check"], ["Beacon", "On"]]],
+    ["Engine start", [["Engines", "Start"], ["Gauges", "Green"], ["Avionics", "On"]]],
+    ["Before takeoff", [["Flight controls", "Free and correct"], ["Trim", "Takeoff"], ["Flaps", "Takeoff"], ["Altimeter", "Set"], ["Lights", "On"]]],
+    ["Before landing", [["Gear", "Down"], ["Flaps", "Landing"], ["Landing light", "On"]]],
+    ["Shutdown", [["Parking brake", "Set"], ["Engines", "Off"], ["Battery", "Off"]]],
+  ],
+};
+function checklist(id) {
+  switch (id) {
+    case "c172": case "da40": case "piston": return CHECK.piston(id === "da40");
+    case "pc12": case "turboprop": return CHECK.turboprop(false);
+    case "c408": return CHECK.turboprop(true);
+    case "sf50": return CHECK.sf50();
+    case "fa18": return CHECK.fa18();
+    default: return CHECK.generic();
+  }
+}
+function glideRatio() {
+  const id = S?.aircraft;
+  const r = { c172: 9, da40: 10, pc12: 11, sf50: 12, c408: 9, fa18: 0 }[id];
+  if (r !== undefined) return r;
+  const et = S?.efb?.engine_type;
+  return et === 0 ? 9 : et === 5 ? 11 : et === 2 ? 30 : 0;
+}
+const TANKS = [["c", "Center"], ["c2", "Center 2"], ["c3", "Center 3"], ["lm", "Left main"], ["la", "Left aux"], ["lt", "Left tip"], ["rm", "Right main"], ["ra", "Right aux"], ["rt", "Right tip"], ["x1", "External 1"], ["x2", "External 2"]];
+const RWY_DES = ["", "L", "R", "C", "W", "A", "B"], COMPASS8 = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const SURF = { 0: "Concrete", 1: "Grass", 2: "Water", 3: "Grass (bumpy)", 4: "Asphalt", 5: "Short grass", 6: "Long grass", 7: "Hard turf", 8: "Snow", 9: "Ice", 10: "Urban", 11: "Forest", 12: "Dirt", 13: "Coral", 14: "Gravel", 15: "Oil treated", 16: "Steel mats", 17: "Bituminous", 18: "Brick", 19: "Macadam", 20: "Planks", 21: "Sand", 22: "Shale", 23: "Tarmac" };
+const FREQ = ["", "ATIS", "Multicom", "Unicom", "CTAF", "Ground", "Tower", "Clearance", "Approach", "Departure", "Center", "FSS", "AWOS", "ASOS", "Clearance (pre-taxi)", "Remote clearance"];
+const rwyId = (num, des) => (num >= 1 && num <= 36 ? String(num).padStart(2, "0") : num >= 37 && num <= 44 ? COMPASS8[num - 37] : num ? String(num) : "") + (RWY_DES[des] ?? "");
+const efbPending = {};
+const asked = {};
+let aptSel = store.get("apt", "");
+function askAirport(icao) {
+  const c = String(icao || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!c || c.length > 8) return;
+  aptSel = c; store.set("apt", c);
+  if (!asked[c] || Date.now() - asked[c] > 60000) { asked[c] = Date.now(); send("AIRPORT:" + c); }
+}
+
+function efb() {
+  const host = $("v-efb");
+  if (host.contains(document.activeElement) && document.activeElement.tagName !== "BUTTON") return; // don't redraw under a field being typed in
+  const tabs = [["load", "FUEL & LOAD"], ["wx", "WEATHER"], ["apt", "AIRPORTS"], ["perf", "PERFORMANCE"], ["list", "CHECKLIST"], ["notes", "NOTES"]];
+  let h = `<div class="tabs">${tabs.map(([k, t]) => `<button class="chip ${efbTab === k ? "on" : ""}" data-efb="${k}">${t}</button>`).join("")}</div>`;
+  const e = S?.efb;
+  if (!e && efbTab !== "list" && efbTab !== "notes") h += `<div class="note">Waiting for the EFB data from MSFS…</div>`;
+  else h += ({ load: efbLoad, wx: efbWx, apt: efbApt, perf: efbPerf, list: efbList, notes: efbNotes })[efbTab](e || {});
+  setHTML(host, h);
+  if (efbTab === "notes") { const t = $("notes"); if (t && !t._wired) { t._wired = 1; t.value = store.get("notes", ""); t.oninput = () => store.set("notes", t.value); } }
+}
+function shownEfb(e, key) { const p = efbPending[key]; const v = e[key] ?? 0; if (p) { if (Math.abs(p.v - v) < .6 || Date.now() > p.until) delete efbPending[key]; else return p.v; } return v; }
+function efbLoad(e) {
+  const tanks = TANKS.filter(([k]) => (e["tankcap_" + k] ?? 0) > .05);
+  let h = `<div class="cols" style="align-items:start"><div class="glass box stack"><span class="lbl">Fuel</span>`;
+  if (!tanks.length) h += `<div class="note">No tanks reported yet.</div>`;
+  for (const [k, name] of tanks) {
+    const key = "tank_" + k, cap = e["tankcap_" + k], g = shownEfb(e, key);
+    h += `<div><div class="row"><span>${name}</span><span class="grow"></span><span class="num">${fmt(g, 1)} / ${fmt(cap, 0)} gal</span></div>${bar(g / cap, "var(--cyan)")}
+      <div class="keys" style="margin-top:4px">${[0, .25, .5, .75, 1].map(f => `<button class="key" data-tank="${key}" data-gal="${(cap * f).toFixed(2)}">${f * 100}%</button>`).join("")}</div></div>`;
+  }
+  if (tanks.length) h += `<div class="keys">${[.25, .5, .75, 1].map(f => `<button class="key" data-fillall="${f}">ALL ${f * 100}%</button>`).join("")}</div>`;
+  h += `</div><div class="stack"><div class="glass box stack"><span class="lbl">Payload</span>`;
+  const count = Math.min(12, e.pl_n ?? 0), names = e.pl_names || [];
+  if (!count) h += `<div class="note">This aircraft reports no payload stations.</div>`;
+  for (let i = 1; i <= count; i++) {
+    const key = "pl_w" + i, w = shownEfb(e, key);
+    h += `<div class="row"><span class="grow">${esc(names[i - 1] || "Station " + i)}</span>
+      ${[-50, -10].map(s => `<button class="key" style="flex:none;width:44px" data-station="${i}" data-lb="${Math.max(0, w + s)}">${s}</button>`).join("")}
+      <b class="num" style="width:70px;text-align:right">${fmt(w)} lb</b>
+      ${[10, 50].map(s => `<button class="key" style="flex:none;width:44px" data-station="${i}" data-lb="${w + s}">+${s}</button>`).join("")}</div>`;
+  }
+  const tot = e.w_total, max = e.w_max;
+  h += `</div><div class="glass box stack"><span class="lbl">Weight and balance</span>${kv("Empty", fmt(e.w_empty) + " lb")}${kv("Fuel", fmt(e.w_fuel) + " lb")}
+    ${kv("Total", fmt(tot) + " lb", max && tot > max ? "red" : "")}${kv("Max gross", fmt(max) + " lb")}${max ? bar(tot / max, tot > max ? "var(--red)" : "var(--green)") : ""}
+    ${kv("Centre of gravity", e.cg == null ? "–" : fmt(e.cg, 1) + "% MAC")}
+    ${max && tot > max ? `<div class="red">Over maximum gross weight by ${fmt(tot - max)} lb.</div>` : ""}</div></div></div>`;
+  return h;
+}
+function efbWx(e) {
+  const pa = e.pres_alt, t = e.oat;
+  const da = pa != null && t != null ? pa + 120 * (t - (15 - 1.98 * pa / 1000)) : null;
+  const prec = e.precip & 4 ? "Rain" : e.precip & 8 ? "Snow" : "None";
+  const vis = e.vis_m == null ? "–" : e.vis_m >= 9999 ? "10 km +" : e.vis_m >= 5000 ? fmt(e.vis_m / 1000) + " km" : fmt(e.vis_m) + " m";
+  const qnh = e.qnh_mb;
+  return `<div class="cols" style="align-items:start"><div class="glass box stack"><span class="lbl">At the aircraft</span>
+    ${kv("Wind", D && n("wind") >= 1 ? `${pad3(n("wind_dir"))}° / ${fmt(n("wind"))} kt` : "Calm")}${kv("Temperature", t == null ? "–" : fmt(t) + " °C")}
+    ${kv("Visibility", vis)}${kv("In cloud", e.in_cloud ? "Yes" : "No")}${kv("Precipitation", prec)}
+    ${kv("Pressure altitude", pa == null ? "–" : fmt(pa) + " ft")}${kv("Density altitude", da == null ? "–" : fmt(da) + " ft", da != null && pa != null && da - pa > 2000 ? "amber" : "")}</div>
+    <div class="glass box stack"><span class="lbl">Altimeter</span>${kv("Sea-level pressure (QNH)", qnh == null ? "–" : `${fmt(qnh)} hPa · ${fmt(qnh / 33.8639, 2)} inHg`)}
+    ${kv("Set on the altimeter", e.baro_set == null ? "–" : fmt(e.baro_set, 2) + " inHg", qnh && e.baro_set && Math.abs(e.baro_set - qnh / 33.8639) > .015 ? "amber" : "")}
+    ${kv("Indicated altitude", e.ind_alt == null ? "–" : fmt(e.ind_alt) + " ft")}
+    <button class="key" data-ev="BAROMETRIC" ${D ? "" : "disabled"}>SET TO QNH</button></div></div>`;
+}
+function efbApt(e) {
+  const g = glideRatio(), glide = g > 0 && D && !b("gnd") ? n("agl") / 6076 * g : null;
+  const plan = S?.plan || {};
+  let h = `<div class="row" style="margin-bottom:8px">${plan.dep ? `<button class="key" style="flex:none;width:130px" data-apt="${esc(plan.dep)}">DEP ${esc(plan.dep)}</button>` : ""}
+    ${plan.dest ? `<button class="key" style="flex:none;width:130px" data-apt="${esc(plan.dest)}">DEST ${esc(plan.dest)}</button>` : ""}
+    <input type="text" id="aptq" placeholder="ICAO" style="width:110px" maxlength="8"><button class="key" style="flex:none;width:60px" data-aptgo="1">GO</button></div>`;
+  if (aptSel) {
+    const a = S?.airports?.[aptSel];
+    h += `<div class="glass box stack" style="margin-bottom:8px">`;
+    if (!a) h += `<div class="note">${asked[aptSel] ? `Asking the sim about ${esc(aptSel)}…` : esc(aptSel)}</div>`;
+    else {
+      h += `<div class="row"><b class="num cyan" style="font-size:18px">${esc(a.icao)}</b><span>${esc(a.name || "")}</span><span class="grow"></span><span class="num note">Elev ${fmt(a.elev)} ft</span></div>`;
+      if (hasPosition()) { const db = distBrg(D.lat, D.lon, a.lat, a.lon); h += kv("From here", `${fmt(db.nm, 1)} nm  ${pad3(magnetic(db.brg))}°`); }
+      const wind = n("wind") ?? 0, wfrom = n("wind_dir") ?? 0;
+      const ends = []; const rw = (a.runways || []).map(r => {
+        const es = [{ id: rwyId(r.p_num, r.p_des), hdg: r.hdg }]; if (r.s_num > 0) es.push({ id: rwyId(r.s_num, r.s_des), hdg: (r.hdg + 180) % 360 });
+        es.forEach(x => { x.head = wind * Math.cos((wfrom - x.hdg) * Math.PI / 180); x.cross = wind * Math.sin((wfrom - x.hdg) * Math.PI / 180); ends.push(x); });
+        return { r, es };
+      });
+      const best = wind >= 3 && ends.length ? ends.reduce((m, x) => x.head > m.head ? x : m).id : null;
+      h += `<span class="lbl">Runways</span>${rw.length ? "" : `<div class="note">None reported.</div>`}`;
+      for (const { r, es } of rw) h += `<div style="padding:3px 0"><div class="row"><b class="num">${es.map(x => x.id).join("/")}</b><span class="num note">${fmt(r.len_ft)} × ${fmt(r.wid_ft)} ft</span><span class="note">${SURF[r.surface] ?? "Surface " + r.surface}</span></div>
+        <div class="row num" style="gap:16px">${es.map(x => `<span><b class="${x.id === best ? "green" : ""}">${x.id}</b> <span class="${x.head >= 0 ? "green" : "amber"}" title="${x.head >= 0 ? "Headwind" : "Tailwind"}">${x.head >= 0 ? "▼" : "▲"}${fmt(Math.abs(x.head))}</span> <span class="note" title="Crosswind">${x.cross >= 0 ? "◀" : "▶"}${fmt(Math.abs(x.cross))}</span>${x.id === best ? ' <b class="green" style="font-size:10px">BEST</b>' : ""}</span>`).join("")}</div></div>`;
+      const fr = (a.freqs || []).map(f => ({ kind: FREQ[f.type] || "Frequency", mhz: f.hz / 1e6, name: f.name || "" })).filter(f => f.mhz > 100 && f.mhz < 140);
+      if (fr.length) h += `<span class="lbl">Frequencies</span>` + fr.map(f => `<div class="row"><span style="width:110px">${f.kind}</span><span class="note grow">${esc(f.name)}</span><b class="num green">${f.mhz.toFixed(3)}</b>
+        <button class="key" style="flex:none;width:86px;min-height:24px;font-size:10px" data-ev="COM_STBY_RADIO_SET_HZ" data-v="${Math.round(f.mhz * 1e6)}" ${D ? "" : "disabled"}>COM1 STBY</button></div>`).join("");
+    }
+    h += `</div>`;
+  }
+  const near = Array.isArray(S?.near) ? S.near : [];
+  h += `<div class="glass box"><div class="row"><span class="lbl">Nearest airports</span><span class="grow"></span>${glide != null ? `<span class="green">Glide range ${fmt(glide, 1)} nm</span>` : ""}</div><div class="list">`;
+  if (!near.length) h += `<div class="note">${S?.sim?.menu ? "Shown once the flight starts." : "Waiting for the sim's list (every 30 s in flight)."}</div>`;
+  for (const a of near) h += `<a data-apt="${esc(a.id)}"><b class="num ${a.id === aptSel ? "cyan" : ""}" style="width:64px">${esc(a.id)}</b><span class="num" style="width:70px;text-align:right">${fmt(a.dist, 1)} nm</span>
+      <span class="num note" style="width:50px;text-align:right">${pad3(magnetic(a.brg))}°</span><span class="num note">${fmt(a.elev)} ft</span><span class="grow"></span>${glide != null && a.dist <= glide ? '<b class="green" style="font-size:10px">IN GLIDE</b>' : ""}</a>`;
+  return h + `</div></div>`;
+}
+function efbPerf(e) {
+  const kt = v => v > 1 ? fmt(v) + " kt" : "–";
+  const kind = (() => { const en = e.engines ?? 0; switch (e.engine_type) { case 1: return en > 1 ? "Twin jet" : "Jet"; case 5: return en > 1 ? "Twin turboprop" : "Turboprop"; case 0: return en > 1 ? "Piston twin" : "Piston single"; case 3: return "Helicopter"; case 2: return "Glider"; default: return "Aircraft"; } })();
+  let h = `<div class="cols" style="align-items:start"><div class="stack"><div class="glass box stack"><div class="row"><span class="lbl">Speeds</span><span class="grow"></span><span class="note">${kind}</span></div>
+    ${kv("Stall, landing config (Vs0)", kt(n("vs0")))}${kv("Stall, clean (Vs1)", kt(n("vs1")))}${kv("Rotate", kt(e.v_rot > 1 ? e.v_rot : e.v_to))}${kv("Climb", kt(e.v_climb))}
+    ${kv("Approach (1.3 × Vs0)", kt(n("vs0") * 1.3), "cyan")}${kv("Cruise (design)", kt(n("vc")))}${kv("Never exceed", kt(n("vne")), "red")}
+    <div class="note">From the aircraft's own design numbers in MSFS.</div></div>`;
+  const tanks = TANKS.reduce((s, [k]) => s + ((e["tankcap_" + k] ?? 0) > .05 ? (e["tank_" + k] ?? 0) : 0), 0);
+  const fuel = tanks > 0 ? tanks : (n("fuel") ?? 0), ff = n("ff") ?? 0, hours = ff > .1 ? fuel / ff : Infinity, gs = n("gs") ?? 0;
+  const ete = n("dest_ete"), atDest = ete > 0 && ff > .1 ? fuel - ff * ete / 3600 : null, reserve = ff * .75;
+  h += `<div class="glass box stack"><span class="lbl">Fuel</span>${kv("On board", fmt(fuel, 1) + " gal")}${kv("Flow", ff > .1 ? fmt(ff, 1) + " gal/h" : "–")}
+    ${kv("Endurance", isFinite(hours) ? hms(hours * 3600) : "–")}${kv("Range at this ground speed", isFinite(hours) && gs > 20 ? fmt(hours * gs) + " nm" : "–")}
+    ${atDest != null ? kv("At destination", fmt(atDest, 1) + " gal", atDest < reserve ? "red" : "green") + (atDest < reserve ? `<div class="red">Under the 45-minute reserve (${fmt(reserve, 1)} gal).</div>` : "") : ""}</div></div><div class="stack">`;
+  // descent to the destination
+  const plan = S?.plan || {}, ap = plan.dest && S?.airports?.[plan.dest];
+  const dest = ap ? { id: ap.icao, lat: ap.lat, lon: ap.lon, elev: ap.elev } : route.length ? { id: route[route.length - 1].id, lat: route[route.length - 1].lat, lon: route[route.length - 1].lon, elev: route[route.length - 1].alt } : null;
+  if (plan.dest && !ap && D) askAirportQuiet(plan.dest);
+  h += `<div class="glass box stack"><span class="lbl">Descent (3°)</span>`;
+  if (dest && hasPosition()) {
+    const field = dest.elev ?? 0, tgtIn = store.get("descentTarget", ""), target = tgtIn !== "" && !isNaN(+tgtIn) ? +tgtIn : field + 1000;
+    const lose = (n("alt") ?? 0) - target, dist = distBrg(D.lat, D.lon, dest.lat, dest.lon).nm, need = Math.max(0, lose / 318), start = dist - need;
+    h += `<div class="row">Level at <input type="number" id="dtarget" style="width:90px" placeholder="${fmt(field + 1000)}" value="${esc(tgtIn)}"> ft over ${esc(dest.id)}</div>
+      ${kv("To " + esc(dest.id), fmt(dist, 1) + " nm")}${kv("Descent needs", `${fmt(need, 1)} nm  (${fmt(Math.max(0, lose))} ft)`)}${kv("Vertical speed for 3°", fmt(gs * 5.3) + " fpm")}
+      <b class="${lose <= 0 ? "note" : start > 2 ? "green" : "amber"}">${lose <= 0 ? "At or below the target." : start > 0 ? `Start down in ${fmt(start, 1)} nm.` : "Start down now."}</b>`;
+  } else h += `<div class="note">Needs a flight plan and the aircraft's position.</div>`;
+  h += `</div>`;
+  const g = glideRatio();
+  if (g > 0) {
+    h += `<div class="glass box stack"><span class="lbl">Engine failure</span>`;
+    if (D && !b("gnd")) {
+      const r = n("agl") / 6076 * g, nn = Array.isArray(S?.near) ? S.near[0] : null;
+      h += kv(`Glide range (about ${g}:1)`, fmt(r, 1) + " nm", "green") + (nn ? kv("Nearest airport", `${esc(nn.id)}  ${fmt(nn.dist, 1)} nm`, nn.dist <= r ? "green" : "amber") : "");
+    } else h += `<div class="note">Shown in the air.</div>`;
+    h += `</div>`;
+  }
+  return h + `</div></div>`;
+}
+function askAirportQuiet(icao) { const c = String(icao).toUpperCase(); if (!asked[c] || Date.now() - asked[c] > 60000) { asked[c] = Date.now(); send("AIRPORT:" + c); } }
+function efbList() {
+  const id = S?.aircraft || "other", secs = checklist(id), done = new Set(store.get("checks." + id, []));
+  let h = `<div class="row" style="margin-bottom:6px"><span class="note grow">Trim's short checklist for the sim, not the aircraft's official one.</span><button class="key" style="flex:none;width:80px" data-checkreset="1">RESET</button></div><div class="cols" style="align-items:start">`;
+  for (const [title, items] of secs) {
+    const all = items.every(([it]) => done.has(title + "|" + it));
+    h += `<div class="glass box"><div class="row"><span class="lbl">${title}</span><span class="grow"></span>${all ? '<b class="green" style="font-size:10px">COMPLETE</b>' : ""}</div>` +
+      items.map(([it, ac]) => `<div class="check ${done.has(title + "|" + it) ? "done" : ""}" data-check="${esc(title + "|" + it)}"><span class="box2"></span><span class="it">${esc(it)}</span><span class="ac">${esc(ac)}</span></div>`).join("") + `</div>`;
+  }
+  return h + `</div>`;
+}
+let timerStart = store.get("timerStart", 0), timerHeld = store.get("timerHeld", 0);
+function efbNotes() {
+  const t = timerHeld + (timerStart ? (Date.now() - timerStart) / 1000 : 0);
+  return `<div class="glass box stack" style="margin-bottom:8px"><span class="lbl">Timer</span><div class="row"><b class="num" style="font-size:30px;width:150px">${hms(Math.max(t, .001)) === "–" ? "0:00" : hms(t)}</b>
+    <button class="key" style="flex:none;width:90px" data-timer="go">${timerStart ? "STOP" : "START"}</button><button class="key" style="flex:none;width:80px" data-timer="reset">RESET</button></div></div>
+    <div class="glass box stack"><span class="lbl">Scratchpad</span><textarea id="notes" placeholder="Clearances, frequencies, anything. Kept between flights."></textarea></div>`;
+}
+
+// ---- input --------------------------------------------------------------------------------------------------------
+
+document.addEventListener("click", ev => {
+  const t = ev.target.closest("[data-ev],[data-view],[data-map],[data-efb],[data-tank],[data-fillall],[data-station],[data-apt],[data-aptgo],[data-check],[data-checkreset],[data-timer],[data-k]");
+  if (!t || t.disabled) return;
+  const d = t.dataset;
+  if (d.ev) {
+    send(d.ev, +(d.v || 0));
+    // the 2024 C172 flips its right magneto back on a second after the first OFF
+    if (d.ev === "MAGNETO_OFF") setTimeout(() => send("MAGNETO_OFF"), 1500);
+  }
+  else if (d.view) { view = d.view; store.set("view", view); }
+  else if (d.map) {
+    if (d.map === "up") { trackUp = !trackUp; store.set("trackUp", trackUp); }
+    else { const steps = [1, 2, 5, 10, 20, 40, 80, 160, 320]; let i = steps.indexOf(mapNm); if (i < 0) i = 4; i += d.map === "in" ? -1 : 1; mapNm = steps[Math.max(0, Math.min(steps.length - 1, i))]; store.set("mapNm", mapNm); }
+  }
+  else if (d.efb) { efbTab = d.efb; store.set("efbTab", efbTab); $("v-efb")._h = null; }
+  else if (d.tank) setTank(d.tank, +d.gal);
+  else if (d.fillall) { const e = S?.efb || {}; for (const [k] of TANKS) if ((e["tankcap_" + k] ?? 0) > .05) setTank("tank_" + k, e["tankcap_" + k] * +d.fillall); }
+  else if (d.station) { const v = Math.max(0, Math.min(5000, +d.lb)); efbPending["pl_w" + d.station] = { v, until: Date.now() + 4000 }; send("SET:pl_w" + d.station, v * 100); }
+  else if (d.apt) askAirport(d.apt);
+  else if (d.aptgo) { const q = $("aptq"); if (q) { askAirport(q.value); q.value = ""; } }
+  else if (d.check) { const id = S?.aircraft || "other", k = "checks." + id, s = new Set(store.get(k, [])); s.has(d.check) ? s.delete(d.check) : s.add(d.check); store.set(k, [...s]); }
+  else if (d.checkreset) store.set("checks." + (S?.aircraft || "other"), []);
+  else if (d.timer === "go") { if (timerStart) { timerHeld += (Date.now() - timerStart) / 1000; timerStart = 0; } else timerStart = Date.now(); store.set("timerStart", timerStart); store.set("timerHeld", timerHeld); }
+  else if (d.timer === "reset") { timerStart = 0; timerHeld = 0; store.set("timerStart", 0); store.set("timerHeld", 0); }
+  else if (d.k) knob(t.closest(".knob").dataset.knob, d.k === "sync" ? "sync" : +d.k, ev.shiftKey);
+});
+function setTank(key, gal) {
+  const cap = S?.efb?.["tankcap_" + key.slice(5)] ?? 0, v = Math.max(0, Math.min(cap, gal));
+  efbPending[key] = { v, until: Date.now() + 4000 };
+  send("SET:" + key, v * 100);
+}
+document.addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.target.id === "aptq") { askAirport(ev.target.value); ev.target.value = ""; } });
+document.addEventListener("input", ev => { if (ev.target.id === "dtarget") store.set("descentTarget", ev.target.value); });
+// hold START to crank
+document.addEventListener("pointerdown", ev => { const t = ev.target.closest("[data-crank]"); if (t && !t.disabled) { t.classList.add("held"); send("MAGNETO_START"); const up = () => { t.classList.remove("held"); send("MAGNETO_BOTH"); removeEventListener("pointerup", up); }; addEventListener("pointerup", up); } });
+// scroll on a knob's value turns it
+for (const k of document.querySelectorAll(".knob")) k.addEventListener("wheel", ev => { ev.preventDefault(); knob(k.dataset.knob, ev.deltaY < 0 ? 1 : -1, ev.shiftKey); }, { passive: false });
+$("map").addEventListener("wheel", ev => { ev.preventDefault(); document.querySelector(`[data-map="${ev.deltaY < 0 ? "in" : "out"}"]`).click(); }, { passive: false });
+
+function knob(which, step, big) {
+  if (!D) return;
+  const now = Date.now(), cur = (k, v) => pending[k] && now < pending[k].until ? pending[k].v : v;
+  if (which === "hdg") {
+    let h = step === "sync" ? Math.round(n("hdg")) : Math.round(cur("hdg", n("ap_hdg_v"))) + step * (big ? 10 : 1);
+    h = ((h % 360) + 360) % 360; pending.hdg = { v: h, until: now + 1500 }; send("HEADING_BUG_SET", h || 360);
+  } else if (which === "alt") {
+    const v = Math.min(60000, Math.max(0, Math.round(cur("alt", n("ap_alt_v")) / 100) * 100 + step * (big ? 1000 : 100)));
+    pending.alt = { v, until: now + 1500 }; send("AP_ALT_VAR_SET_ENGLISH", v);
+  } else if (which === "vs") send(step > 0 ? "AP_VS_VAR_INC" : "AP_VS_VAR_DEC");
+  else if (which === "spd") for (let i = 0; i < (big ? 5 : 1); i++) send(step > 0 ? "AP_SPD_VAR_INC" : "AP_SPD_VAR_DEC");
+  updateTop();
+}
+
+// ---- frames -------------------------------------------------------------------------------------------------------
+
+let slow = 0;
+function frame() {
+  const v = mainView();
+  if (v === "map") drawMap();
+  if (v === "pfd") drawPFD();
+  else { drawADI(); drawHSI(); }
+  if (performance.now() - slow > 150) { slow = performance.now(); updateTop(); updateMain(); }
+  requestAnimationFrame(frame);
+}
+poll();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
