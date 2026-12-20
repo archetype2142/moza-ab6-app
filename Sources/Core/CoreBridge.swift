@@ -53,7 +53,8 @@ final class CoreBridge {
         }
         for k in ["trim.aircraft"] { if let s = d.string(forKey: k) { out[k] = s } }
         for k in ["trim.feelSim", "trim.sendStick", "trim.apMovesStick", "trim.leversToSim", "trim.reverseSlider",
-                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim"] {
+                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim",
+                  "trim.dynPressure", "trim.travelShrink"] {
             if let v = d.object(forKey: k) as? Bool { out[k] = v }
         }
         if d.object(forKey: "trim.simAPButton") != nil { out["trim.simAPButton"] = d.integer(forKey: "trim.simAPButton") }
@@ -113,7 +114,8 @@ final class CoreBridge {
         }
         if let s = o["trim.aircraft"] as? String { d.set(s, forKey: "trim.aircraft") }
         for k in ["trim.feelSim", "trim.sendStick", "trim.apMovesStick", "trim.leversToSim", "trim.reverseSlider",
-                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim"] {
+                  "trim.reverseDial", "trim.flySound", "trim.thumbAsHat", "trim.followSimTrim",
+                  "trim.dynPressure", "trim.travelShrink"] {
             if let b = o[k] as? Bool { d.set(b, forKey: k) }
         }
         if let n = o["trim.simAPButton"] as? Int { d.set(n, forKey: "trim.simAPButton") }
@@ -214,6 +216,7 @@ final class CoreBridge {
         m.update(\.thumbAsHat, c.thumbAsHat)
         m.update(\.followSimTrim, c.followSimTrim)
         m.update(\.followSimTrimRatio, c.followSimTrimRatio)
+        m.update(\.travelShrink, c.travelShrink)
         m.update(\.apMovesStick, c.apMovesStick)
         m.update(\.leversToSim, c.leversToSim)
         m.update(\.reverseSlider, c.reverseSlider)
@@ -488,12 +491,16 @@ extension SimFeel {
         centring = f.centring; gRange = f.gRange; stallOnWarning = f.stallOnWarning
         trimPitch = f.trimPitch; trimRoll = f.trimRoll; droop = f.droop; shaker = f.shaker; brakes = f.brakes
         shimmy = f.shimmy; rateDamping = f.rateDamping
+        shakerAoa = f.shakerAoa; shakerHz = f.shakerHz; onsetAoa = f.onsetAoa; stallAoa = f.stallAoa; rotor = f.rotor
+        propDiameter = f.propDiameter; transonic = f.transonic; transonicMach = f.transonicMach; weapons = f.weapons
     }
     var core: TrimCore.SimFeel {
         TrimCore.SimFeel(gWeight: gWeight, speedWeight: speedWeight, rollShare: rollShare, turbulence: turbulence,
                          buffet: buffet, guns: guns, ground: ground, engine: engine, systems: systems, centring: centring,
                          gRange: gRange, stallOnWarning: stallOnWarning, trimPitch: trimPitch, trimRoll: trimRoll,
-                         droop: droop, shaker: shaker, brakes: brakes, shimmy: shimmy, rateDamping: rateDamping)
+                         droop: droop, shaker: shaker, brakes: brakes, shimmy: shimmy, rateDamping: rateDamping,
+                         shakerAoa: shakerAoa, shakerHz: shakerHz, onsetAoa: onsetAoa, stallAoa: stallAoa, rotor: rotor,
+                         propDiameter: propDiameter, transonic: transonic, transonicMach: transonicMach, weapons: weapons)
     }
 }
 

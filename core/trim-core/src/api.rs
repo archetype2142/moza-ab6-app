@@ -206,6 +206,9 @@ record! {
         /// PC measured from it (trimfollow.rs). On by default.
         pub follow_sim_trim: bool,
         pub follow_sim_trim_ratio: f64,
+        /// Speed feel from dynamic pressure (on by default) and travel that shrinks with speed (off by default).
+        pub dyn_pressure: bool,
+        pub travel_shrink: bool,
         pub teach_order: Vec<String>,
         /// The sim events a button can send (trim-sims' list; anything else is refused on the PC).
         pub sim_events: Vec<String>,
@@ -234,6 +237,8 @@ pub enum Flag {
     FlySound,
     ThumbAsHat,
     FollowSimTrim,
+    DynPressure,
+    TravelShrink,
     BindingsOn,
     RowsLinked,
 }

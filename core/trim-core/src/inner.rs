@@ -131,6 +131,8 @@ impl Inner {
                     Flag::FlySound => st.fly_sound = on,
                     Flag::ThumbAsHat => st.thumb_as_hat = on,
                     Flag::FollowSimTrim => st.follow_sim_trim = on,
+                    Flag::DynPressure => st.dyn_pressure = on,
+                    Flag::TravelShrink => st.travel_shrink = on,
                     Flag::BindingsOn => st.bindings_on = on,
                     Flag::RowsLinked => {
                         drop(s);

@@ -329,6 +329,7 @@ fn state_json(app: &App) -> Value {
             "ap_moves_stick": c.ap_moves_stick,
             "follow_sim_trim": c.follow_sim_trim,
             "follow_sim_trim_ratio": c.follow_sim_trim_ratio,
+            "travel_shrink": c.travel_shrink,
             "readout": {
                 "live": s.live_now,
                 "why_not": why_not(&s, &c, sim.as_ref()),
@@ -447,6 +448,7 @@ fn command(app: &App, c: &Value) -> Result<(), String> {
                 "feel_sim" => (Flag::FeelSim, !c.feel_sim),
                 "ap_moves_stick" => (Flag::ApMovesStick, !c.ap_moves_stick),
                 "follow_sim_trim" => (Flag::FollowSimTrim, !c.follow_sim_trim),
+                "travel_shrink" => (Flag::TravelShrink, !c.travel_shrink),
                 "bindings_on" => (Flag::BindingsOn, !c.bindings_on),
                 _ => return Err(format!("unknown toggle {key}")),
             };

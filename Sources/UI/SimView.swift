@@ -134,6 +134,8 @@ struct SimSettings: View {
                    $model.apMovesStick)
             toggle("Stick follows sim trim", "The stick rests where the sim's elevator and aileron trim put it, and goes to the sim measured from there, so the trim isn't counted twice.",
                    $model.followSimTrim)
+            toggle("Travel shrinks with speed", "As airspeed builds, a firm wall closes in on the stick's travel, as the air loads a real elevator and ailerons.",
+                   $model.travelShrink)
             if model.followSimTrim {
                 knob("Trim follow", "How much of the sim's trim the stick follows. 100% moves it as far as the trim (as MOZA's Full); MOZA suggests 20% for a lighter touch.", $model.followSimTrimRatio)
             }

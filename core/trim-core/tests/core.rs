@@ -42,6 +42,7 @@ const MAC: &str = r#"{
   "trim.thumbAsHat": false,
   "trim.followSimTrim": false,
   "trim.followSimTrimRatio": 0.2,
+  "trim.travelShrink": true,
   "trim.simAPButton": 3,
   "trim.travel": "{\"left\":0.8,\"right\":0.9,\"forward\":0.73,\"back\":1}",
   "trim.baseOriginal": {"overall": 70, "spring": 50},
@@ -327,6 +328,13 @@ fn settings_go_back_to_the_mac_keys_and_read_the_same() {
     assert_eq!(a.follow_sim_trim_ratio, 0.2, "trim.followSimTrimRatio imported");
     assert_eq!(settings::import_mac(&serde_json::json!({})).follow_sim_trim_ratio, 1.0, "Full by default");
     assert_eq!(settings::export_mac(&a)["trim.followSimTrimRatio"], serde_json::json!(0.2));
+    // trim-feel's options: dynamic pressure on, travel shrink off unless the user turned it on; rate damping off
+    let d = settings::import_mac(&serde_json::json!({}));
+    assert!(d.dyn_pressure && !d.travel_shrink);
+    assert!(a.dyn_pressure && a.travel_shrink, "trim.travelShrink imported");
+    let o = a.feel_options();
+    assert!(o.dyn_pressure && o.travel_shrink && !o.rate_damping);
+    assert_eq!(settings::export_mac(&a)["trim.travelShrink"], serde_json::json!(true));
     assert!(settings::import_mac(&serde_json::json!({})).thumb_as_hat, "on by default, as the Swift app");
     assert_eq!(settings::export_mac(&a)["trim.thumbAsHat"], serde_json::json!(false));
     let out = settings::export_mac(&a);

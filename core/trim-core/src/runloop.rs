@@ -354,7 +354,7 @@ impl Loop {
             s.dcs_active = st.dcs_active;
             let p = &out.parts;
             s.parts = [("hold/AP", p.held), ("bumps", p.bumps), ("effects", p.effects), ("controls", p.controls), ("shaker", p.shaker),
-                       ("wheels", p.wheels), ("jolt", p.jolt), ("total", p.total)]
+                       ("wheels", p.wheels), ("rotor", p.rotor), ("aero", p.aero), ("jolt", p.jolt), ("total", p.total)]
                 .into_iter()
                 .map(|(n, v)| ForcePart { name: n.into(), x: v.x, y: v.y })
                 .collect();
@@ -497,6 +497,7 @@ fn record_tick(s: &mut crate::state::State, i: &FeelInput, o: &trim_feel::FeelOu
         "connected": i.connected,
         "trimFollow": i.trim_follow,
         "trimFollowRatio": i.trim_follow_ratio,
+        "options": i.options,
     });
     let trimmed = s.trimmed();
     let Some(r) = s.recorder.as_mut() else { return };
