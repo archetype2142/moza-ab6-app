@@ -1083,3 +1083,24 @@ fn brake_shudder_grows_with_brakes_and_groundspeed() {
     assert_eq!(peak_at(30.0, false).1, 0.0, "no brakes, no shudder");
     assert_eq!(peak_at(0.5, true).1, 0.0, "standing still");
 }
+
+#[test]
+fn rate_damping_resists_the_aircrafts_own_rotation() {
+    let d = SimData { ias: 120.0, vc: 120.0, ..cruise() };
+    // pitching up at 15°/s and rolling right at 45°/s: pushed forward and left, half of full each at q = 1
+    let p = flight::damping_push(V2::new(45.0, 15.0), &d, 0.6);
+    assert!(near(p.x, -0.15 * 0.6 * 0.5, 1e-12) && near(p.y, -0.15 * 0.6 * 0.5, 1e-12), "{p:?}");
+    // capped at full rate, and the dynamic pressure scale (half the speed, a quarter of the push; 1.5× at most)
+    let p = flight::damping_push(V2::new(-400.0, 0.0), &d, 1.0);
+    assert!(near(p.x, 0.15, 1e-12) && p.y == 0.0);
+    let slow = flight::damping_push(V2::new(0.0, 30.0), &SimData { ias: 60.0, ..d.clone() }, 1.0);
+    assert!(near(slow.y, -0.15 * 0.25, 1e-12));
+    let fast = flight::damping_push(V2::new(0.0, 30.0), &SimData { ias: 400.0, ..d.clone() }, 1.0);
+    assert!(near(fast.y, -0.15 * 1.5, 1e-12));
+    // reference speed from VS1 when there's no VC
+    let ga = flight::damping_push(V2::new(0.0, 30.0), &SimData { vc: 0.0, vs1: 50.0, ias: 120.0, ..d.clone() }, 1.0);
+    assert!(near(ga.y, -0.15, 1e-12));
+    // until SimData carries the body rates, the engine adds none
+    let mut r = Run::new(d, c172_msfs());
+    assert_eq!(r.steps(100).parts.controls, V2::default());
+}

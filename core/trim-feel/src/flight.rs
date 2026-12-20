@@ -204,6 +204,8 @@ pub struct Flight {
     pub trim_centre: V2,
     /// Elevator droop's push (+ back), smoothed.
     pub droop: f64,
+    /// Rate damping's push, smoothed.
+    pub damping: V2,
     /// The stick shaker's on-level (0…1), and the wheel effects' phases.
     pub shaker_level: f64,
     pub(crate) shudder_phase: f64,
@@ -223,7 +225,7 @@ impl Default for Flight {
             live_hold_until: 0.0, live_note: None, ap_flying: false, ap_taken_over: false, ghost_target: None,
             ghost_stick: ZERO, takeover: 0.0, ghost_vel: ZERO, takeover_note: "none".into(), ap_ail: 0.0,
             ap_elev: 0.0, ap_goal: ZERO, ghost_on: false, ghost_push: ZERO, ghost_i: ZERO, force: ZERO,
-            trim_centre: ZERO, droop: 0.0, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
+            trim_centre: ZERO, droop: 0.0, damping: ZERO, shaker_level: 0.0, shudder_phase: 0.0, shimmy_phase: 0.0,
         }
     }
 }
@@ -298,6 +300,7 @@ impl Flight {
         if !self.live_now {
             self.trim_centre = glide(self.trim_centre, ZERO, TRIM_FOLLOW_RATE * dt);
             self.droop = 0.0;
+            self.damping = ZERO;
             self.shaker_level = 0.0;
         }
         if self.live_now {
@@ -459,6 +462,13 @@ impl Flight {
         // (throttle, with the engine running) counts like airspeed. Gone by the stall speed.
         let droop = if msfs && f.droop > 0.0 { droop_push(d, f.droop) } else { 0.0 };
         self.droop += (droop - self.droop) * k;
+        // rate damping: the stick resists the aircraft's own pitch and roll rate, as air loads do (scaled by
+        // dynamic pressure against the aircraft's reference speed)
+        let damping = match (msfs && f.rate_damping > 0.0, body_rates(d)) {
+            (true, Some(rates)) => damping_push(rates, d, f.rate_damping),
+            _ => ZERO,
+        };
+        self.damping += (damping - self.damping) * k;
         // the shaker runs while the sim's stall warning is on, in the air (shakers are inhibited on the ground)
         let shaking = msfs && f.shaker > 0.0 && d.stall_warning && !d.on_ground;
         self.shaker_level += ((if shaking { 1.0 } else { 0.0 }) - self.shaker_level) * (dt / 0.03).min(1.0);
@@ -735,7 +745,7 @@ impl Flight {
         let (mut controls, mut shaker, mut wheels) = (ZERO, ZERO, ZERO);
         if self.live_now && !self.dcs_driving {
             if live_spring {
-                controls = V2::new(0.0, self.droop).clamp(-0.2, 0.2);
+                controls = (V2::new(0.0, self.droop) + self.damping).clamp(-0.2, 0.2);
             }
             shaker = shaker_force(t, self.shaker_level, f.shaker);
             if let Some(d) = self.live_data.take() {
@@ -814,6 +824,22 @@ fn brake_pedals(_d: &SimData) -> (f64, f64) {
 /// The nose wheel on the ground (GEAR IS ON GROUND:0). Not in SimData yet: unknown until then.
 fn nose_on_ground(_d: &SimData) -> Option<bool> {
     None
+}
+
+/// The aircraft's pitch and roll rates, deg/s, in the stick's sense (x + rolling right, y + pitching up), from
+/// ROTATION VELOCITY BODY Z and X. Not in SimData yet (asked of trim-proto/trim-sims): None until then.
+fn body_rates(_d: &SimData) -> Option<V2> {
+    None
+}
+
+/// Rate damping's push for `rates` (deg/s, x + rolling right, y + pitching up): against the rotation, full at
+/// 90°/s of roll and 30°/s of pitch, × dynamic pressure against the aircraft's reference speed (VC, else 2.4 × VS1,
+/// else 120 kt; up to 1.5×), × 0.15 × the knob.
+pub fn damping_push(rates: V2, d: &SimData, size: f64) -> V2 {
+    let v_ref = if d.vc > 30.0 { d.vc } else if d.vs1 > 20.0 { d.vs1 * 2.4 } else { 120.0 };
+    let q = ((d.ias.max(0.0) / v_ref) * (d.ias.max(0.0) / v_ref)).min(1.5);
+    let r = V2::new(rates.x / 90.0, rates.y / 30.0).clamp(-1.0, 1.0);
+    r * (-0.15 * size * q)
 }
 
 /// Elevator droop's push (+ back): `size` × the share of the tail not yet held up by airflow. Airflow is airspeed
