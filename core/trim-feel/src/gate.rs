@@ -16,9 +16,9 @@ pub const NONE: i8 = i8::MIN;
 /// Half the width of the rail and of each channel.
 pub const HALF: f64 = 0.05;
 /// How far forward or back a gear sits from the rail.
-pub const THROW: f64 = 0.42;
+pub const THROW: f64 = 0.55;
 /// The outermost columns' x.
-pub const SPAN: f64 = 0.36;
+pub const SPAN: f64 = 0.45;
 /// Wall stiffness: force per stick unit past a wall.
 const WALL_K: f64 = 14.0;
 /// The most the gate pushes.
@@ -147,8 +147,10 @@ impl GateFeel {
             self.channel = Some((c, end));
         }
 
-        // cancel the base's own centring, so the slots and walls are Trim's alone
-        let mut f = p * BASE_SPRING;
+        // past the notch, cancel the base's own centring so a gear holds; before it, the base's spring helps
+        // keep the lever in neutral
+        let depth = p.y.abs() / THROW;
+        let mut f = p * (BASE_SPRING * clamp01((depth - 0.45) / 0.2));
 
         // the walls: the rail, or the one channel the lever is in (a missing end is solid)
         let (x0, x1, y0, y1) = match self.channel {
@@ -171,27 +173,28 @@ impl GateFeel {
             f += d * WALL_K + n * (0.08 * into_wall.max(0.0));
         }
 
-        let depth = p.y.abs() / THROW;
         let away = if p.y < 0.0 { -1.0 } else { 1.0 }; // toward the slot end
         match self.channel {
             Some((c, end)) if g.cols[c][end] != NONE => {
                 // going in: a light return, the notch, then a pull into the slot; in gear: held in the slot until
                 // pulled back past OUT_AT
+                // out of neutral: a firm hold back toward the rail, building to the notch at 40%, then a pull in
                 let along = if self.gear != 0 {
-                    (0.35 + 1.5 * (1.0 - depth).max(0.0) * THROW).min(0.6)
-                } else if depth < 0.3 {
-                    -0.06 * (depth / 0.3)
+                    (0.45 + 1.5 * (1.0 - depth).max(0.0) * THROW).min(0.7)
+                } else if depth < 0.25 {
+                    -(0.3 + 0.1 * depth / 0.25)
                 } else if depth < 0.5 {
-                    -0.22 * (std::f64::consts::PI * (depth - 0.3) / 0.2).sin()
+                    -(0.4 + 0.15 * (std::f64::consts::PI * (depth - 0.25) / 0.25).sin())
                 } else {
-                    (0.3 + 1.5 * (1.0 - depth).max(0.0) * THROW).min(0.55)
+                    (0.4 + 1.5 * (1.0 - depth).max(0.0) * THROW).min(0.65)
                 };
                 f.y += along * away;
                 f.x += (g.col_x(c) - p.x) * 4.0;
             }
             _ => {
-                // neutral: the middle of the rail, a soft pull toward the middle columns
-                f.y += -p.y * 2.5;
+                // neutral: held on the rail (a detent the shakes can't push the lever out of), a soft pull toward
+                // the middle columns
+                f.y += (-p.y * 10.0).clamp(-0.4, 0.4);
                 let mid = 0.5 * (g.col_x(0) + g.col_x(g.n.max(1) as usize - 1));
                 f.x += ((mid - p.x) * 0.5).clamp(-0.1, 0.1);
             }
